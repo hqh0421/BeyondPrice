@@ -5,10 +5,10 @@ ENV PYTHONPATH=/opt/beyondprice/app \
     PYTHONUNBUFFERED=1
 
 WORKDIR /opt/beyondprice
-RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/beyondprice
+RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/beyondprice /var/log/beyondprice
 
 COPY LICENSE docker/entrypoint.py ./
-COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py ./app/beyondprice/
+COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py app/beyondprice/operations.py ./app/beyondprice/
 COPY app/beyondprice/data/__init__.py app/beyondprice/data/catalog.py app/beyondprice/data/fixtures.py ./app/beyondprice/data/
 COPY app/beyondprice/jobs/__init__.py ./app/beyondprice/jobs/
 COPY app/beyondprice/research/__init__.py ./app/beyondprice/research/

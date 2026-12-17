@@ -11,9 +11,9 @@
 
 Docker 端口冲突时，PowerShell 在启动前运行 `$env:BP_PORT='18765'`，随后改用 http://127.0.0.1:18765。选择 1024–65535 内空闲端口；容器与宿主端口须一致，不能只修改端口映射。Compose 在项目独立网桥中启动一个非 root 进程，根文件系统只读；仅宿主 127.0.0.1 发布端口。应用不调用外部模型或行情源，网桥本身并非断网沙箱。
 
-Docker 使用项目专属的 `research` 命名卷，挂载于 `/var/lib/beyondprice`。SQLite 保存问题、作业和证据，**并非加密存储，请勿输入敏感内容**。运行 `docker compose down` 停止并保留卷；同一项目重建后可按原 run_id 读回记录。不可随意使用 `down -v`，这会删除卷。Docker 和原生数据互不共享。
+Docker 使用项目专属的 `research` 命名卷，挂载于 `/var/lib/beyondprice`。SQLite 保存问题、作业和证据，**并非加密存储，请勿输入敏感内容**。运行 `docker compose down` 停止并保留卷；同一项目重建后可按原 run_id 读回记录。不可随意使用 `down -v`，这会删除卷。Docker 和原生数据互不共享。运行日志与研究数据分开，查看路径、关联方式和保留规则见[本机运行日志](operational-logs.md)。
 
-开发者可用宿主 Python 3.11+ 执行 `python scripts/verify-docker.py`。脚本使用随机项目名、临时端口和专用卷，从宿主机检查页面、同源边界、A 股证据、BTC 缺口，再替换容器核对报告、证据和幂等记录，最后只回收本次验收资源。新增运行文件时须同时更新 `.dockerignore` 和 `Dockerfile` 的显式清单，否则镜像中不可见。
+开发者可用宿主 Python 3.11+ 执行 `python scripts/verify-docker.py`。脚本使用随机项目名、临时端口和专用卷，从宿主机检查页面、同源边界、A 股证据、BTC 缺口，再替换容器核对报告、证据、幂等记录和脱敏日志，最后只回收本次验收资源。新增运行文件时须同时更新 `.dockerignore` 和 `Dockerfile` 的显式清单，否则镜像中不可见。
 
 ## 研究历史
 

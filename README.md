@@ -29,6 +29,6 @@ docker compose ps
 - app/contracts/：公开合成结构样例。
 - frontend/：无构建依赖、同源加载的模块化 Web 界面。
 - scripts/：本机启动脚本与 Docker 隔离验收。
-- docs/public/：可公开的使用和接口文档。
+- docs/public/：可公开的使用和接口文档，包括[按模块和日期查看本机运行日志](docs/public/operational-logs.md)。
 
 [Apache License 2.0](LICENSE) 适用于本项目可授权的自有代码。品牌标识保留权利；仓内标识用于原样显示本应用，不构成商标授权、背书或重命名许可。市场数据、第三方标识和商业服务的权限另行核验。此发布包含自有实现与合成样例，不含第三方行情或交易记录。

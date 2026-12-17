@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import time
@@ -17,7 +18,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def exercise(port, recreate):
+def exercise(port, recreate, read_operational):
     def request(path, *, body=None, headers=None, status=200):
         con = HTTPConnection("127.0.0.1", port, timeout=5)
         try:
@@ -26,10 +27,14 @@ def exercise(port, recreate):
             response = con.getresponse()
             raw = response.read()
             require(response.status == status, f"{path}: expected {status}, got {response.status}")
+            trace_id = response.getheader("X-Request-ID", "")
+            require(bool(re.fullmatch(r"[a-f0-9]{32}", trace_id)), "missing local request correlation")
             if path.startswith("/api/"):
                 obj = json.loads(raw)
                 if status < 300:
                     require(obj.get("synthetic") is True, f"{path}: missing synthetic marker")
+                else:
+                    require(obj.get("request_id") == trace_id, "error/header request IDs differ")
                 return obj
             return raw
         finally:
@@ -124,6 +129,28 @@ def exercise(port, recreate):
     require(request(history_api + "?view=archived")["runs"] == [] and
             request(history_api + "?" + urlencode({"q": "%_"}))["runs"] == [restored], "restored record missing")
 
+    sentinel = "BP_PROBE_PRIVATE_QUERY_NOT_FOR_LOGS"
+    fail_id = request("/api/v1/nonexistent/" + sentinel + "?probe=" + sentinel, status=404)["request_id"]
+    deadline = time.monotonic()+8
+    while time.monotonic()<deadline:
+        entries=read_operational()
+        if any(x.get("request_id")==fail_id for x in entries):
+            break
+        time.sleep(0.1)
+    failed=next((x for x in entries if x.get("request_id")==fail_id),None)
+    require(failed and failed["route"]=="unmatched" and failed["error_code"]=="NOT_FOUND", "unsanitized or missing failed route")
+    require(all(x.get("schema_version")==1 and x["timestamp"].endswith("+00:00") for x in entries), "invalid log record schema")
+    initial = [x for x in entries if x.get("run_id")==report["run_id"] and x.get("job_id")==report["job_id"]]
+    require(any(x["module"]=="http" and x["method"]=="POST" and x["status"]==202 for x in initial),
+            "no original HTTP trace after Compose recreation")
+    require(any(x["module"]=="worker" and x["event"]=="finished" and x["job_status"]=="succeeded" for x in initial),
+            "no correlated worker finish after Compose recreation")
+    require(not any(x.get("route") in {"/api/v1/ready","/api/v1/health"} and x.get("status")==200 for x in entries),
+            "successful health probes should not consume log quota")
+    encoded=json.dumps(entries,ensure_ascii=False)
+    require(not any(value in encoded for value in (sentinel,equity["question"],title,"original-before-recreate")),
+            "private text leaked to operational logs")
+
 
 def main():
     # Do not let an inherited remote engine or builder receive the local build.
@@ -139,7 +166,7 @@ def main():
         port = sock.getsockname()[1]
     project = "bpcheck-" + uuid4().hex[:12]
     print(f"Local Docker verification: {project} on 127.0.0.1:{port}", flush=True)
-    env = dict(os.environ, BP_PORT=str(port), COMPOSE_DISABLE_ENV_FILE="1")
+    env = dict(os.environ, BP_PORT=str(port), BP_OPERATIONAL_LOGS="1", COMPOSE_DISABLE_ENV_FILE="1")
 
     def compose(*args, capture=False):
         return subprocess.run(
@@ -152,14 +179,30 @@ def main():
         published = compose("port", "workspace", str(port), capture=True).strip()
         require(published == f"127.0.0.1:{port}", "unexpected published address")
 
+    def read_operational():
+        query = """from pathlib import Path
+import json
+import os
+import stat
+root=Path('/var/log/beyondprice/operational-v1')
+files=sorted(root.glob('*/*.jsonl'))
+assert os.getuid()==10001
+assert not Path('/var/lib/beyondprice/operational-v1').exists()
+for file in files:
+    assert stat.S_IMODE(file.stat().st_mode)==0o600
+    assert file.name.split('.')[0] in {'http','worker'} and len(file.parent.name)==10
+print(json.dumps([json.loads(line) for f in files for line in f.read_text().splitlines()]))
+"""
+        return json.loads(compose("exec", "-T", "workspace", "python", "-B", "-c", query, capture=True))
+
     try:
         compose("build", "--builder", "default")
         start("--no-build")
-        exercise(port, lambda: start("--no-build", "--force-recreate"))
+        exercise(port, lambda: start("--no-build", "--force-recreate"), read_operational)
     finally:
         # Only this invocation's randomly named Compose project and test volume.
         compose("down", "--volumes", "--rmi", "local")
-    print("PASS: loopback, Web assets, boundaries, both markets, recent history search and archive, original job recovery, evidence and idempotency after recreation")
+    print("PASS: loopback, Web assets, boundaries, both markets, recent history search and archive, original job recovery, evidence, idempotency and sanitized operational logs after recreation")
 
 
 if __name__ == "__main__":

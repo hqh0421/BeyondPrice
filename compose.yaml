@@ -13,6 +13,7 @@ services:
     pids_limit: 128
     environment:
       BP_PORT: "${BP_PORT:-8765}"
+      BP_OPERATIONAL_LOGS: "${BP_OPERATIONAL_LOGS:-1}"
     ports:
       - target: ${BP_PORT:-8765}
         published: "${BP_PORT:-8765}"
@@ -20,9 +21,11 @@ services:
         protocol: tcp
     volumes:
       - research:/var/lib/beyondprice
+      - operational_logs:/var/log/beyondprice
 
 volumes:
   research:
+  operational_logs:
 
 networks:
   default:

@@ -1,5 +1,6 @@
 """Durable local research orchestration; no network providers."""
 from threading import Event, Thread
+from time import perf_counter_ns
 from uuid import uuid4
 
 from .data import DataError, get_snapshot
@@ -12,8 +13,9 @@ TERMINAL = frozenset({"succeeded", "partial", "failed", "cancelled"})
 class ResearchWorker:
     """One worker. Durable discovery and lease fencing belong to JobRepository."""
 
-    def __init__(self, repo: JobRepository, demo_wait: float = 0.4):
+    def __init__(self, repo: JobRepository, demo_wait: float = 0.4, *, operational=None):
         self.repo = repo
+        self.operational = operational
         self.demo_wait = max(0.0, min(demo_wait, 4.0))
         self.stopping, self.wake = Event(), Event()
         self.owner = "local-" + uuid4().hex
@@ -36,9 +38,14 @@ class ResearchWorker:
                     self._execute(job_id)
             except Exception:
                 # A malformed or unavailable local DB must not spill internals into the response.
+                self._log("iteration_failed", error_code="WORKER_LOOP_ERROR")
                 self.stopping.wait(0.25)
             self.wake.wait(0.08)
             self.wake.clear()
+
+    def _log(self, event, **fields):
+        if self.operational:
+            self.operational.emit("worker", event, **fields)
 
     def _execute(self, job_id):
         try:
@@ -48,18 +55,30 @@ class ResearchWorker:
         if not claim:
             return
         token = claim["claim_token"]
+        started = perf_counter_ns()
+        trace = {"job_id": job_id, "run_id": claim["run_id"], "attempt": claim["attempt"]}
+        self._log("reclaimed" if claim["attempt"] > 1 else "claimed", job_status="running", **trace)
+
+        def duration():
+            return (perf_counter_ns()-started)//1_000_000
+
+        def commit(status, result=None):
+            self.repo.finish(SCOPE, job_id, token, status=status, result=result)
+            self._log("finished", job_status=status, duration_ms=duration(),
+                      error_code=(result or {}).get("error_code"), **trace)
 
         def finish(status, result=None):
             try:
-                self.repo.finish(SCOPE, job_id, token, status=status, result=result)
+                commit(status, result)
             except ConflictError:
                 if self.repo.get_job(SCOPE, job_id)["status"] == "cancel_requested":
                     try:
-                        self.repo.finish(SCOPE, job_id, token, status="cancelled")
+                        commit("cancelled")
                     except ConflictError:
                         pass
 
         if self.stopping.wait(self.demo_wait):
+            self._log("interrupted", job_status="running", duration_ms=duration(), **trace)
             return  # Lease recovery handles an interrupted local process, not a user cancellation.
         state = self.repo.get_job(SCOPE, job_id)["status"]
         if state == "cancel_requested":

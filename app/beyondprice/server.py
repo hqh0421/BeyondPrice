@@ -6,6 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import sys
+from time import perf_counter_ns
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
@@ -14,6 +16,7 @@ from .jobs import (
     ActiveResearchError, ConflictError, HistoryActiveError, HistoryConflictError, InvalidCursorError,
     JobRepository, NotFoundError,
 )
+from .operations import OperationalLogs, WARN, route_template
 from .worker import ResearchWorker, SCOPE
 
 
@@ -38,10 +41,17 @@ class Problem(Exception):
         self.status, self.code, self.message, self.retryable = status, code, message, retryable
 
 
+class LocalHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # http.server otherwise prints full tracebacks (not an allowlisted log).
+        return
+
+
 def make_handler(
     repo: JobRepository,
     worker: ResearchWorker,
     static_root: Path,
+    operational: OperationalLogs | None = None,
 ):
     static_root = static_root.resolve()
 
@@ -63,12 +73,16 @@ def make_handler(
 
         def _serve(self, method):
             self.request_id = uuid4().hex
+            started = perf_counter_ns()
+            self._op_route, self._op_status, self._op_code = "unmatched", 500, None
+            self._op_ids = {}
             try:
                 self._boundary(method)
                 uri = urlsplit(self.path)
                 if uri.scheme or uri.netloc or uri.fragment:
                     raise Problem(400, "INVALID_TARGET", "只接受本机相对请求。")
                 path = unquote(uri.path, errors="strict")
+                self._op_route = route_template(path, method)
                 if path.startswith("/api/"):
                     if method == "HEAD":
                         raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
@@ -104,9 +118,23 @@ def make_handler(
             except (UnicodeError, ValueError):
                 self._error(400, "INVALID_REQUEST", "请求格式不正确。")
             except (BrokenPipeError, ConnectionResetError):
-                return
+                self._op_status, self._op_code = 499, "CLIENT_DISCONNECTED"
             except Exception:
                 self._error(500, "LOCAL_ERROR", "本地服务暂时无法处理请求。", True)
+            finally:
+                routine_read = self._op_route in {"/", "/static/*", "/api/v1/health", "/api/v1/ready"} or (
+                    method == "GET" and self._op_route in {"/api/v1/jobs/{job_id}", "/api/v1/jobs/{job_id}/events"}
+                )
+                if operational and (self._op_status >= 400 or not routine_read):
+                    operational.emit(
+                        "http", "request", request_id=self.request_id, route=self._op_route,
+                        status=self._op_status, method=method, error_code=self._op_code,
+                        duration_ms=(perf_counter_ns()-started)//1_000_000, **self._op_ids,
+                    )
+
+        def _correlate(self, authorized_record):
+            self._op_ids.update((key, authorized_record[key]) for key in ("run_id", "job_id")
+                                if key in authorized_record)
 
         def _boundary(self, method):
             port = self.server.server_address[1]
@@ -165,7 +193,9 @@ def make_handler(
                 cursor = qs.get("after", [None])[0]
                 return 200, {**repo.history_page(SCOPE, view, query, cursor), "synthetic": True}
             if method == "POST" and len(tail) == 2 and tail[0] == "research-history":
-                return 200, {"run": repo.edit_history(SCOPE, self._id(tail[1]), self._read_json()), "synthetic": True}
+                record = repo.edit_history(SCOPE, self._id(tail[1]), self._read_json())
+                self._correlate(record)
+                return 200, {"run": record, "synthetic": True}
             if method == "GET" and tail == ["research-workspace"]:
                 known = {item["id"] for item in list_instruments()}
                 return 200, {**repo.workspace_runs(SCOPE, known), "synthetic": True}
@@ -175,6 +205,7 @@ def make_handler(
                 return self._new_run()
             if method == "GET" and len(tail) in (2, 3) and tail[0] == "research-runs":
                 run = repo.get_run(SCOPE, self._id(tail[1]))
+                self._correlate(run)
                 save = run.get("result") or {}
                 report = save.get("report")
                 if len(tail) == 3 and tail[2] == "evidence":
@@ -187,13 +218,19 @@ def make_handler(
             if len(tail) in (2, 3) and tail[0] == "jobs":
                 job_id = self._id(tail[1])
                 if method == "GET" and len(tail) == 2:
-                    return 200, {**repo.get_job(SCOPE, job_id), "synthetic": True}
+                    record = repo.get_job(SCOPE, job_id)
+                    self._correlate(record)
+                    return 200, {**record, "synthetic": True}
                 if len(tail) == 3 and method == "GET" and tail[2] == "events":
-                    return 200, repo.events(SCOPE, job_id, after=qs.get("after", [None])[0])
+                    events = repo.events(SCOPE, job_id, after=qs.get("after", [None])[0])
+                    self._correlate({"job_id": job_id})
+                    return 200, events
                 if len(tail) == 3 and method == "POST" and tail[2] == "cancel":
                     if self._read_json(required=False):
                         raise Problem(422, "UNEXPECTED_FIELDS", "取消请求无需额外字段。")
-                    return 200, {**repo.request_cancel(SCOPE, job_id), "synthetic": True}
+                    record = repo.request_cancel(SCOPE, job_id)
+                    self._correlate(record)
+                    return 200, {**record, "synthetic": True}
             raise Problem(404, "NOT_FOUND", "没有此接口。")
 
         def _new_run(self):
@@ -223,6 +260,7 @@ def make_handler(
                 "as_of": context["as_of"],
                 "snapshot_id": context["snapshot_id"],
             }, exclusive_instrument=True)
+            self._correlate(receipt)
             worker.wake.set()
             return 202, {**receipt, "synthetic": True}
 
@@ -242,6 +280,7 @@ def make_handler(
             self._reply(200, STATIC[file.suffix.lower()], file.read_bytes(), head=head)
 
         def _error(self, status, code, message, retryable=False):
+            self._op_code = code
             self._json(status, {"code": code, "message": message, "retryable": retryable, "request_id": self.request_id})
 
         def _json(self, status, obj):
@@ -249,7 +288,9 @@ def make_handler(
             self._reply(status, "application/json; charset=utf-8", data, head=self.command == "HEAD")
 
         def _reply(self, status, content_type, data, head=False):
+            self._op_status = status
             self.send_response(status)
+            self.send_header("X-Request-ID", self.request_id)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
@@ -268,11 +309,12 @@ def make_handler(
 def create_server(
     db: Path, port: int = 8765, *, static_root: Path | None = None,
     demo_wait: float = 0.4, bind_host: str = "127.0.0.1",
+    operational: OperationalLogs | None = None,
 ):
     db.parent.mkdir(parents=True, exist_ok=True)
     repo = JobRepository(db)
-    worker = ResearchWorker(repo, demo_wait)
-    server = ThreadingHTTPServer((bind_host, port), make_handler(repo, worker, static_root or ROOT / "frontend"))
+    worker = ResearchWorker(repo, demo_wait, operational=operational)
+    server = LocalHTTPServer((bind_host, port), make_handler(repo, worker, static_root or ROOT / "frontend", operational))
     return server, worker
 
 
@@ -280,21 +322,37 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="BeyondPrice 0.1 local synthetic research pilot (loopback only)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=ROOT / ".local" / "research.sqlite3")
+    parser.add_argument("--log-dir", type=Path, help="parent directory for local operational-v1 journals")
+    parser.add_argument("--no-operational-logs", action="store_true", help="disable operational logs, not research data")
     args = parser.parse_args(argv)
-    serve(args.db.resolve(), args.port)
+    serve(args.db.resolve(), args.port, log_dir=args.log_dir, logs_enabled=not args.no_operational_logs)
 
 
-def serve(db: Path, port: int, *, bind_host: str = "127.0.0.1"):
-    server, worker = create_server(db, port, bind_host=bind_host)
-    worker.start()
-    print(f"BeyondPrice 0.1.0 · synthetic pilot · http://127.0.0.1:{server.server_address[1]}", flush=True)
+def serve(db: Path, port: int, *, bind_host: str = "127.0.0.1",
+          log_dir: Path | None = None, logs_enabled: bool = True):
+    operational = None
+    if logs_enabled:
+        try:
+            operational = OperationalLogs(log_dir or (db.parent / "logs"))
+        except Exception:
+            try:
+                sys.stderr.write(WARN)
+            except (OSError, AttributeError, ValueError):
+                pass
     try:
-        server.serve_forever(poll_interval=0.1)
-    except KeyboardInterrupt:
-        pass
+        server, worker = create_server(db, port, bind_host=bind_host, operational=operational)
+        worker.start()
+        print(f"BeyondPrice 0.1.0 · synthetic pilot · http://127.0.0.1:{server.server_address[1]}", flush=True)
+        try:
+            server.serve_forever(poll_interval=0.1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            worker.stop()
+            server.server_close()
     finally:
-        worker.stop()
-        server.server_close()
+        if operational:
+            operational.close()
 
 
 if __name__ == "__main__":

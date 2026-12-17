@@ -5,6 +5,7 @@
 !app/beyondprice/__init__.py
 !app/beyondprice/server.py
 !app/beyondprice/worker.py
+!app/beyondprice/operations.py
 !app/beyondprice/data/__init__.py
 !app/beyondprice/data/catalog.py
 !app/beyondprice/data/fixtures.py

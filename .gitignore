@@ -22,6 +22,7 @@ credentials*.json
 config/*local*
 data/private/
 logs/
+operational-v1/
 uploads/
 
 # 本机验收（保留文件，不发布）

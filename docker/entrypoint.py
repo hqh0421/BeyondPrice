@@ -28,7 +28,8 @@ def main():
     from beyondprice.server import serve
 
     os.umask(0o077)
-    serve(Path("/var/lib/beyondprice/research.sqlite3"), port, bind_host="0.0.0.0")
+    serve(Path("/var/lib/beyondprice/research.sqlite3"), port, bind_host="0.0.0.0",
+          log_dir=Path("/var/log/beyondprice"), logs_enabled=os.environ.get("BP_OPERATIONAL_LOGS", "1") != "0")
 
 
 if __name__ == "__main__":
