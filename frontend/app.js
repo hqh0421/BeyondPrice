@@ -1,6 +1,6 @@
 
 import { api, ApiError, protocol, newKey } from './api.js';
-import { MARKETS, marketOf, normalizeInstruments, state, TERMINAL, titleFor, instrument, visibleDraft, visibleRun, asUTC, onlyObjects } from './model.js';
+import { MARKETS, marketOf, normalizeInstruments, state, TERMINAL, titleFor, instrument, visibleDraft, visibleRun, asUTC, onlyObjects, instrumentBusy } from './model.js';
 import { $, paint, paintDrawer } from './view.js';
 
 const watching=new Set();
@@ -43,6 +43,7 @@ function openDrawer(type,id,origin) {
  paintDrawer(state,type,id);
  if(!el.open)el.showModal();
  $('#drawer-title')?.focus({preventScroll:true});
+ if(type==='history')loadHistory();
  if(type==='evidence'){
   const r=visibleRun(state);
   if(r&&r.report&&r.evidenceData===undefined&&!r.evidenceLoading)readEvidence(r);
@@ -67,7 +68,7 @@ async function loadInstruments() {
   state.selectedId=chosen.id;state.market=marketOf(chosen);
   state.initialized=true;
  } catch (error) {state.instrumentsError=error;}
- finally {state.loading=false;redraw();}
+ finally {state.loading=false;redraw(drawer?.type==='history');}
 }
 function selectInstrument(id, origin) {
  const item=state.items.find(x=>x.id===id);if(!item)return;
@@ -87,6 +88,38 @@ function changeMarket(m) {
  if(drawer)closeDrawer();
  redraw();
  document.querySelector('[data-action=market][data-v="'+m+'"]')?.focus({preventScroll:true});
+}
+async function loadHistory(refreshAfter=false) {
+ const h=state.history;
+ if(h.loading){if(refreshAfter)h.reload=true;return;}
+ h.loading=true;h.reload=false;h.error=null;
+ if(drawer?.type==='history')paintDrawer(state,'history');
+ try {h.records=await api.history();}
+ catch(error){h.error=error;h.records=[];}
+ finally {
+  h.loading=false;
+  if(drawer?.type==='history'){
+   if(h.reload)loadHistory();
+   else paintDrawer(state,'history');
+  }
+ }
+}
+function reopenHistory(id, live=false) {
+ const r=currentRun(id);
+ const summary=live?(r&&!TERMINAL.has(r.status)?r:null):state.history.records.find(entry=>entry.runId===id);
+ if(!summary||!state.items.some(item=>item.id===summary.instrumentId))return;
+ if(!live&&instrumentBusy(state,summary.instrumentId))return;
+ if(r&&(r.jobId!==summary.jobId||r.instrumentId!==summary.instrumentId)){
+  state.history.error=protocol('记录与本页任务不一致，已停止打开。');
+  paintDrawer(state,'history');return;
+ }
+ const entry=r||{...summary,fromHistory:true,report:null,error:null,events:[],seenEvents:new Set(),cursor:null,paused:false};
+ state.runs.set(id,entry);
+ state.openRuns.set(entry.instrumentId,id);
+ selectInstrument(entry.instrumentId,'history');
+ const thread=$('#main .thread');if(thread)thread.scrollTop=0;
+ if(!live)observe(entry);
+ flash(live?'已返回正在处理的任务':'已打开原研究记录，没有发起新研究');
 }
 function recordDraft(name, value) {
  if(!state.selectedId)return;
@@ -126,7 +159,7 @@ async function submit() {
   if(knownRejected)state.pendingKeys.delete(slot);
   state.draftErrors.set(item.id,error);
  } finally {
-  state.submits.delete(item.id);redraw();
+  state.submits.delete(item.id);redraw(drawer?.type==='history');
  }
 }
 function assertIds(r, dto) {
@@ -157,13 +190,31 @@ async function readEvents(r) {
  } catch {r.eventsUnavailable=true;}
  finally {r.eventsBusy=false;if(visibleRun(state)===r&&state.mode==='desk')redraw();}
 }
+function matchesHistory(report,r) {
+ const item=state.items.find(x=>x.id===r.instrumentId);
+ if(!item||report.synthetic!==true||report.question!==r.question)return false;
+ if(report.as_of==null||report.scope_key==null){
+  return report.result==='abstained'&&report.as_of==null&&report.scope_key==null&&
+   Array.isArray(report.evidence)&&!report.evidence.length&&Array.isArray(report.facts)&&!report.facts.length;
+ }
+ const expectedSuffix=':'+item.instrument_type+':'+item.id+':'+item.quote_currency;
+ return Date.parse(report.as_of)===Date.parse(r.asOf)&&typeof report.scope_key==='string'&&
+  report.scope_key.startsWith(item.market+':')&&report.scope_key.endsWith(expectedSuffix);
+}
 async function readReport(r) {
  if(r.reportBusy)return;r.reportBusy=true;
+ if(visibleRun(state)===r&&!r.report)redraw();
  try {
   const detail=await api.run(r.runId);assertIds(r,detail);
   if(TERMINAL.has(detail.status)){
    r.status=detail.status;
-   if(detail.status==='succeeded'||detail.status==='partial')r.report=detail.report&&typeof detail.report==='object'&&!Array.isArray(detail.report)?detail.report:null;
+   if(detail.status==='succeeded'||detail.status==='partial'){
+    const report=detail.report;
+    if(report&&r.fromHistory&&!matchesHistory(report,r)){
+     throw protocol('报告与这次研究的问题或资料时点不符，未展示返回内容。');
+    }
+    r.report=report&&typeof report==='object'&&!Array.isArray(report)?report:null;
+   }
    else r.report=null;
    if((detail.status==='succeeded'||detail.status==='partial')&&!r.report)r.error=protocol('服务已结束，但暂未提供可核对的报告。');
    else r.error=null;
@@ -185,6 +236,7 @@ async function observe(r) {
  if(watching.has(r.runId))return;
  r.paused=false;r.error=null;
  watching.add(r.runId);
+ const wasActive=!TERMINAL.has(r.status);
  let failures=0, startAt=Date.now(),tries=0;
  try {
   if(TERMINAL.has(r.status)){
@@ -200,7 +252,7 @@ async function observe(r) {
     const j=await api.job(r.jobId);assertIds(r,j);
     if(r.status!=='cancel_requested'||TERMINAL.has(j.status)||j.status==='cancel_requested')r.status=j.status;
     failures=0;r.error=null;readEvents(r);
-    if(visibleRun(state)===r)redraw();
+    if(visibleRun(state)===r)redraw(drawer?.type==='history');
     if(TERMINAL.has(r.status)){
      if(r.status==='succeeded'||r.status==='partial')await readReport(r);
      break;
@@ -211,7 +263,11 @@ async function observe(r) {
    }
    await wait(failures?1600:820);
   }
- }finally{watching.delete(r.runId);if(visibleRun(state)===r)redraw();}
+ }finally{
+  watching.delete(r.runId);
+  if(visibleRun(state)===r)redraw(drawer?.type==='history');
+  if(wasActive&&TERMINAL.has(r.status)&&drawer?.type==='history')loadHistory(true);
+ }
 }
 async function cancel(r) {
  if(!r||r.cancelling||TERMINAL.has(r.status)||r.status==='cancel_requested')return;
@@ -266,11 +322,9 @@ document.addEventListener('click',e=>{
  case 'history':openDrawer('history',undefined,b);break;
  case 'evidence':openDrawer('evidence',id,b);break;
  case 'drawer-close':closeDrawer();break;
- case 'open-history':{
-  const r=currentRun(id);if(!r)return;
-  state.openRuns.set(r.instrumentId,r.runId);
-  selectInstrument(r.instrumentId,'history');flash('已打开该记录的原标的');break;
- }
+ case 'open-history':reopenHistory(id);break;
+ case 'open-active':reopenHistory(id,true);break;
+ case 'retry-history':loadHistory();break;
  }
 });
 if(location.protocol==='file:'){

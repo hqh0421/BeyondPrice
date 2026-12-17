@@ -127,11 +127,17 @@ dialog::backdrop{background:#111a1749}
 .evidence-card h3{font-size:17px}
 .evidence-card blockquote{background:var(--rail);border-radius:6px;border-left:2px solid #69756c;padding:9px 11px;white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0}
 .evidence-value{font-size:16px}
-.record{justify-content:space-between;text-align:left;width:100%;padding:7px 3px;border-radius:0;border-bottom:1px solid var(--line)}
+.history-section{margin:12px 0 17px}
+.history-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.history-section h3{font-size:13px}
+.record{justify-content:space-between;text-align:left;width:100%;padding:8px;border-radius:5px;border-bottom:1px solid var(--line)}
+.record[aria-current=true]{background:var(--rail)}
+.record .record-state{white-space:nowrap}
+.record svg{flex:none}
 .record:hover{background:var(--hover)}
 .record span{flex:1;min-width:0}
 .record strong,.record small{display:block}
-.record strong{overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.record strong{font-size:13px;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .record small{color:var(--soft);font-size:11px}
 .feedback{position:fixed;z-index:6;left:50%;bottom:19px;transform:translateX(-50%);padding:7px 10px;border-radius:7px;background:var(--dark);color:white;font-size:12px;opacity:0;pointer-events:none}
 .feedback.show{opacity:1}

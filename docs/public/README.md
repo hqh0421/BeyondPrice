@@ -15,6 +15,10 @@ Docker 使用项目专属的 `research` 命名卷，挂载于 `/var/lib/beyondpr
 
 开发者可用宿主 Python 3.11+ 执行 `python scripts/verify-docker.py`。脚本使用随机项目名、临时端口和专用卷，从宿主机检查页面、同源边界、A 股证据、BTC 缺口，再替换容器核对报告、证据和幂等记录，最后只回收本次验收资源。新增运行文件时须同时更新 `.dockerignore` 和 `Dockerfile` 的显式清单，否则镜像中不可见。
 
+## 研究历史
+
+桌面工作台右上角打开「研究历史」，可跨 A 股和加密货币查看当前数据库里最近 30 条已结束的研究。选择一条会切换到原标的，并读取当时保留的报告与证据；刷新页面或重建容器后仍可打开。已失败或停止的研究不展示报告。正在运行的任务保留在当前页，不会被同标的的旧报告覆盖。这里只能回看研究，不是会话、同步或删除管理。
+
 ## 合成样本
 
 A 股样例：标的 DEMO-CN-EQUITY-A。合成报告在 2026-12-14T01:00:00Z 首次可见，2026-12-18T01:00:00Z 更正；更正生成新快照，旧研究保留当时资料。
@@ -24,6 +28,7 @@ BTC 样例：标的 BTC-USDT。合成场所与交易对固定；2026-12-17T07:00
 | --- | --- |
 | GET /api/v1/health, GET /api/v1/instruments | 服务和合成标的 |
 | GET /api/v1/ready | 工作线程存活且能查询 SQLite 时 200，否则 503；非交易或行情检查 |
+| GET /api/v1/research-runs | 只读近期已结束研究，最多 30 条；按创建时间、记录编号倒序，不含报告与任务载荷，不接受查询参数 |
 | POST /api/v1/research-runs | JSON instrument_id 和 question，as_of 可选，需 Idempotency-Key |
 | GET /api/v1/research-runs/{id}, GET /api/v1/research-runs/{id}/evidence | 作业对应报告与冻结证据 |
 | GET /api/v1/jobs/{id}, GET /api/v1/jobs/{id}/events?after=… | 状态和基于游标的进度 |

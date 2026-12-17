@@ -34,10 +34,15 @@ export function asUTC(value) {
 export const visibleDraft = (state,id) => state.drafts.get(id)||{question:'',asOf:''};
 export const visibleRun = state => state.runs.get(state.openRuns.get(state.selectedId));
 export const instrument = state => state.items.find(x=>x.id===state.selectedId);
+export const instrumentBusy = (state,id) => {
+ const current=state.runs.get(state.openRuns.get(id));
+ return state.submits.has(id)||Boolean(current&&!TERMINAL.has(current.status));
+};
 export const state = {
  mode:'learn',market:'stock',selectedId:null, items:[], loading:true, initialized:false, instrumentsError:null,
  drafts:new Map(), runs:new Map(), openRuns:new Map(), submits:new Map(), pendingKeys:new Map(),
- draftErrors:new Map(), mobileMarketOpen:false
+ draftErrors:new Map(), mobileMarketOpen:false,
+ history:{loading:false,records:[],error:null}
 };
 export function questionIdeas(item) {
  return marketOf(item)==='crypto' ? ['这个截止时点 BTC 现货有哪些可核对的价格资料？','这份快照缺哪些市场结构信息？']:

@@ -21,7 +21,7 @@ docker compose ps
 .\scripts\run-local.ps1
 ```
 
-其他平台可设置 `PYTHONPATH=app` 后运行 `python -m beyondprice.server`。两种方式的数据库各自独立。端口、存储和验收见[公开使用与接口说明](docs/public/README.md)。
+其他平台可设置 `PYTHONPATH=app` 后运行 `python -m beyondprice.server`。两种方式的数据库各自独立。在「研究历史」中可重新打开当前数据库保留的最近 30 条已结束研究与原证据。端口、存储和验收见[公开使用与接口说明](docs/public/README.md)。
 
 0.1.0 本地预览仅使用**合成数据**。A 股演示公告在披露前不可见，更正不覆盖原快照；BTC 演示仅用同场所已确认的现货数据，缺一根也不补造。规则结果 verified 只表示在这份合成资料中可以核对，不是真实行情验证。本项目当前没有外部模型、实时行情、真实账户、下单和自动交易；也不提供投资建议。
 

@@ -1,5 +1,5 @@
 
-import { MARKETS, marketOf, instrument, visibleRun, visibleDraft, titleFor, onlyObjects, qualityLabel, scopeLabel, sampleCutoff, questionIdeas, TERMINAL } from './model.js';
+import { MARKETS, marketOf, instrument, visibleRun, visibleDraft, titleFor, onlyObjects, qualityLabel, scopeLabel, sampleCutoff, questionIdeas, TERMINAL, instrumentBusy } from './model.js';
 
 export const $ = q => document.querySelector(q);
 const escMap={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -46,6 +46,7 @@ function citations(list){
 const reportEvidence=r=>onlyObjects(r?.evidenceData||r?.report?.evidence);
 function report(r){
  const value=r.report;
+ if(!value&&r.reportBusy)return '<div class="blank-note" role="status">正在读取已保存的报告…</div>';
  if(!value)return `<div class="blank-note">服务还没提供可读取的报告。${btn('retry-report','重新读取',r.runId,'outline')}</div>`;
  const quality=Object.hasOwn(qualityLabel,value.result)?qualityLabel[value.result]:null;
  if(!quality)return `<div class="notice" role="alert">报告状态未被识别。没有呈现未验证内容。${btn('retry-report','重新读取',r.runId,'outline')}</div>`;
@@ -98,7 +99,7 @@ export function paint(state) {
  document.body.classList.toggle('market-open',state.mobileMarketOpen);
  $('#market-panel').innerHTML=rail(state);
  const item=instrument(state), r=visibleRun(state);
- $('#top').innerHTML=`<div class="crumb"><button type="button" data-action="mobile-market" class="icon-only mobile-button" aria-label="${state.mobileMarketOpen?'关闭标的栏':'打开标的栏'}" aria-expanded="${state.mobileMarketOpen}">${icon('panel',19)}</button><span>价格之外</span>${icon('chev',12)}<strong>AI 投研</strong></div><div class="top-actions">${tag('合成样本 · 只读')}${btn('history','本次记录',undefined,'outline','clock','aria-haspopup="dialog"')}</div>`;
+ $('#top').innerHTML=`<div class="crumb"><button type="button" data-action="mobile-market" class="icon-only mobile-button" aria-label="${state.mobileMarketOpen?'关闭标的栏':'打开标的栏'}" aria-expanded="${state.mobileMarketOpen}">${icon('panel',19)}</button><span>价格之外</span>${icon('chev',12)}<strong>AI 投研</strong></div><div class="top-actions">${tag('合成样本 · 只读')}${btn('history','研究历史',undefined,'outline','clock','aria-haspopup="dialog"')}</div>`;
  if(!item) {
   main.innerHTML=`<section class="landing"><span class="agent-mark">${icon('layers',18)}</span><h1>价格之外</h1><p>${state.loading?'正在读取标的…':state.instrumentsError?'未取得合成标的。':'请选择有样本资料的市场与标的。'}</p>${notice(state.instrumentsError)}${state.instrumentsError?btn('retry-instruments','重试读取',undefined,'primary') :''}</section>`;
   return;
@@ -129,15 +130,32 @@ function evidenceDetails(item) {
  ${!raw&&val===undefined?'<p class="muted">该证据只提供标识和来源，服务未返回正文或数值。</p>':''}
  </article>`;
 }
+const recordTime=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+function recentResearch(state,items){
+ const h=state.history, current=visibleRun(state);
+ const active=[...state.runs.values()].filter(r=>!TERMINAL.has(r.status)).reverse();
+ const render=(entry,live)=>{
+  const item=items.find(i=>i.id===entry.instrumentId);
+  const blocked=!item?'等待可用标的':!live&&instrumentBusy(state,entry.instrumentId)?'此标的正在研究':'';
+  const time=Number.isFinite(entry.createdAt)?new Date(entry.createdAt):null;
+  return `<button type="button" class="record" data-action="${live?'open-active':'open-history'}" data-v="${txt(entry.runId)}" aria-current="${current?.runId===entry.runId}" ${blocked?'disabled':''}>
+  <span><strong>${txt(entry.question||'研究记录')}</strong><small>${txt(item?.name||entry.instrumentId)}${time?' · <time datetime="'+txt(time.toISOString())+'" title="'+txt(time.toISOString())+'">'+txt(recordTime.format(time))+'</time>':''}</small></span>
+  <small class="record-state">${txt(blocked||toolStatus(entry))}</small>${icon('chev',14)}</button>`;
+ };
+ return `<p class="muted">最近 30 条已结束的本机研究。打开旧记录可核对当时的报告和证据，不会重新提交。</p>
+ ${active.length?`<section class="history-section"><h3>本页进行中</h3>${active.map(entry=>render(entry,true)).join('')}</section>`:''}
+ <section class="history-section"><div class="history-head"><h3>已结束</h3>${btn('retry-history','刷新',undefined,'plain','','aria-label="刷新研究历史" '+(h.loading?'disabled':''))}</div>
+ ${h.loading?'<p class="muted" role="status">正在读取近期研究…</p>':''}
+ ${h.error?notice(h.error):h.records.length?h.records.map(entry=>render(entry,false)).join(''):!h.loading?'<div class="blank-note">这里还没有已结束的研究。先选标的提一个问题。</div>':''}
+ </section>`;
+}
 export function paintDrawer(state, which, evidenceId) {
  const el=$('#drawer');
  if(!which)return;
  const r=visibleRun(state), all=reportEvidence(r), items=onlyObjects(state.items);
  let content='';
  if(which==='history'){
-  const records=[...state.runs.values()].reverse().slice(0,30);
-  content=`<p class="muted">仅本次页面打开期间保存；刷新后不会在此列表保留。切换会打开该次研究的原标的。</p>
-  ${records.length?records.map(entry=>{const data=items.find(i=>i.id===entry.instrumentId);return `<button type="button" class="record" data-action="open-history" data-v="${txt(entry.runId)}"><span><strong>${txt(entry.question||'研究记录')}</strong><small>${txt(data?.name||entry.instrumentId)}</small></span><small>${txt(toolStatus(entry))}</small>${icon('chev',14)}</button>`}).join(''):'<div class="blank-note">本页还没有研究记录。</div>'}`;
+  content=recentResearch(state,items);
  } else {
   const matched=evidenceId?all.find(e=>e.id===evidenceId):null;
   content=`<p class="muted">${txt(items.find(i=>i.id===r?.instrumentId)?.name||'')} · 只展示本次研究提供的合成证据。</p>
@@ -148,7 +166,7 @@ export function paintDrawer(state, which, evidenceId) {
  }
  const old=$('#drawer-title'), last=el.scrollTop, active=document.activeElement;
  const selection=el.contains(active)?{id:active.id,action:active.dataset?.action,value:active.dataset?.v}:null;
- el.innerHTML=`<header class="drawer-heading"><div><div class="eyebrow">价格之外 · 合成样本</div><h2 id="drawer-title" tabindex="-1">${which==='history'?'本次研究记录':'核对证据'}</h2></div><button type="button" data-action="drawer-close" class="icon-only" aria-label="关闭">${icon('close',20)}</button></header><div class="drawer-body">${content}</div>`;
+ el.innerHTML=`<header class="drawer-heading"><div><div class="eyebrow">价格之外 · 合成样本</div><h2 id="drawer-title" tabindex="-1">${which==='history'?'研究历史':'核对证据'}</h2></div><button type="button" data-action="drawer-close" class="icon-only" aria-label="关闭">${icon('close',20)}</button></header><div class="drawer-body">${content}</div>`;
  if(old)el.scrollTop=last;
  if(el.open&&selection){const current=selection.id==='drawer-title'?$('#drawer-title'):Array.from(el.querySelectorAll('button')).find(b=>b.dataset.action===selection.action&&b.dataset.v===selection.value);(current||$('#drawer-title'))?.focus({preventScroll:true});}
 }

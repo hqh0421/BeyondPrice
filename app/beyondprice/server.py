@@ -69,6 +69,8 @@ def make_handler(
                 if path.startswith("/api/"):
                     if method == "HEAD":
                         raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
+                    if method == "GET" and path.rstrip("/") == "/api/v1/research-runs" and uri.query:
+                        raise Problem(400, "UNEXPECTED_QUERY", "近期研究列表不支持查询参数。")
                     status, data = self._route(method, path, parse_qs(uri.query, max_num_fields=8))
                     self._json(status, data)
                 elif method in {"GET", "HEAD"}:
@@ -142,6 +144,8 @@ def make_handler(
                 return 200, {"instruments": list_instruments(), "synthetic": True}
             if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
                 return 200, get_snapshot(self._id(tail[1]))
+            if method == "GET" and tail == ["research-runs"]:
+                return 200, {"runs": repo.recent_runs(SCOPE), "synthetic": True}
             if method == "POST" and tail == ["research-runs"]:
                 return self._new_run()
             if method == "GET" and len(tail) in (2, 3) and tail[0] == "research-runs":

@@ -35,13 +35,16 @@ def exercise(port, recreate):
             con.close()
 
     require(request("/api/v1/ready")["status"] == "ready", "not ready")
-    for file in ["index.html", "app.js", "styles.css"]:
+    for file in ["index.html", "app.js", "api.js", "view.js", "model.js", "styles.css"]:
         path = "/" if file == "index.html" else "/" + file
         require(request(path) == (ROOT / "frontend" / file).read_bytes(), f"stale {file}")
     request("/api/v1/health", headers={"Host": "other.invalid"}, status=403)
     request("/api/v1/health", headers={"Origin": "https://other.invalid"}, status=403)
     request("/api/v1/health", headers={"Sec-Fetch-Site": "cross-site"}, status=403)
     request("/.git/config", status=404)
+    request("/api/v1/research-runs", headers={"Origin": "https://other.invalid"}, status=403)
+    request("/api/v1/research-runs?scope=other", status=400)
+    require(request("/api/v1/research-runs")["runs"] == [], "history should start empty")
 
     def submit(body):
         headers = {"Content-Type": "application/json", "Idempotency-Key": body["instrument_id"],
@@ -66,7 +69,14 @@ def exercise(port, recreate):
     evidence = request(path + "/evidence")
     require(evidence["evidence"], "no frozen evidence")
     run({"instrument_id": "BTC-USDT", "as_of": "2026-12-17T07:00:00Z", "question": "比特币现货价格变化"}, "limited")
+    history = request("/api/v1/research-runs")
+    summaries = history["runs"]
+    fields = {"run_id", "job_id", "status", "instrument_id", "question", "as_of", "created_at"}
+    require(len(summaries) == 2 and all(set(row) == fields for row in summaries), "unexpected history projection")
+    require([row["instrument_id"] for row in summaries] == ["BTC-USDT", equity["instrument_id"]], "history missing or out of order")
+    require(summaries[1]["run_id"] == report["run_id"] and summaries[1]["as_of"] == equity["as_of"], "wrong saved run")
     recreate()
+    require(request("/api/v1/research-runs") == history, "history changed after container replacement")
     require(request(path) == report, "report changed after container replacement")
     require(request(path + "/evidence") == evidence, "evidence changed after container replacement")
     repeated = submit(equity)
@@ -107,7 +117,7 @@ def main():
     finally:
         # Only this invocation's randomly named Compose project and test volume.
         compose("down", "--volumes", "--rmi", "local")
-    print("PASS: loopback, Web assets, boundaries, both markets, evidence and idempotency after recreation")
+    print("PASS: loopback, Web assets, boundaries, both markets, recent history, evidence and idempotency after recreation")
 
 
 if __name__ == "__main__":

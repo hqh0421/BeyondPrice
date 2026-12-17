@@ -28,6 +28,7 @@ class InvalidCursorError(ValueError):
 
 
 _TERMINAL = frozenset({"succeeded", "partial", "failed", "cancelled"})
+RECENT_RUNS_LIMIT = 30
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS research_runs (
         run_id TEXT PRIMARY KEY, scope TEXT NOT NULL, idempotency_key TEXT NOT NULL,
@@ -43,6 +44,8 @@ _SCHEMA = (
         attempt INTEGER NOT NULL DEFAULT 0, owner TEXT, claim_token TEXT, lease_until REAL,
         event_seq INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
     )""",
+    """CREATE INDEX IF NOT EXISTS research_runs_recent
+        ON research_runs(scope, created_at DESC, run_id DESC)""",
     """CREATE TABLE IF NOT EXISTS job_events (
         job_id TEXT NOT NULL REFERENCES jobs(job_id), sequence INTEGER NOT NULL,
         event_type TEXT NOT NULL, status TEXT NOT NULL, occurred_at TEXT NOT NULL,
@@ -228,6 +231,32 @@ class JobRepository:
             result["payload"] = json.loads(row["payload"])
             result["result"] = json.loads(row["result"]) if row["result"] is not None else None
             return result
+
+    def recent_runs(self, scope: str) -> list[dict[str, Any]]:
+        """Return bounded terminal run summaries, not result or operational metadata."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                """SELECT r.run_id, j.job_id, j.status, r.created_at, r.payload
+                   FROM research_runs r JOIN jobs j USING(run_id)
+                   WHERE r.scope=? AND j.status IN ('succeeded','partial','failed','cancelled')
+                   ORDER BY r.created_at DESC, r.run_id DESC LIMIT ?""",
+                (_label(scope, "scope"), RECENT_RUNS_LIMIT),
+            ).fetchall()
+        items = []
+        for row in rows:
+            fields = ("run_id", "job_id", "status", "created_at")
+            payload = json.loads(row["payload"])
+            instrument, question, point = (
+                payload.get("instrument_id"), payload.get("question"), payload.get("as_of"),
+            )
+            # Only client-visible research fields are part of this list contract.
+            if not all(isinstance(field, str) and field for field in (instrument, question, point)):
+                continue
+            items.append({
+                **{field: row[field] for field in fields},
+                "instrument_id": instrument[:360], "question": question[:500], "as_of": point[:64],
+            })
+        return items
 
     def get_job(self, scope: str, job_id: str) -> dict[str, Any]:
         with self._connection() as conn:

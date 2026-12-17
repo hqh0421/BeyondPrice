@@ -1,4 +1,6 @@
 
+import { TERMINAL } from './model.js';
+
 const ROOT = '/api/v1';
 export class ApiError extends Error {
  constructor(code, message, { retryable = false, status = 0, requestId = '' } = {}) {
@@ -69,6 +71,24 @@ export const api = {
  async instruments(signal) {return collection(await request('/instruments',{signal}),'instruments');},
  async start(body,key,signal) {return runSchema(await request('/research-runs',{method:'POST',json:body,key,signal}));},
  async run(runId,signal) {return runSchema(await request('/research-runs/'+id(runId),{signal}));},
+ async history(signal) {
+  const {runs}=collection(await request('/research-runs',{signal}),'runs');
+  if(runs.length>30)throw protocol('近期研究数量超过上限。');
+  const seen=new Set(), key=/^[a-f0-9]{32}$/, symbol=/^[A-Za-z0-9._:-]{1,360}$/;
+  return runs.map(x=>{
+   if(!isObject(x)||typeof x.run_id!=='string'||!key.test(x.run_id)||seen.has(x.run_id)||
+      typeof x.job_id!=='string'||!key.test(x.job_id)||!TERMINAL.has(x.status)||
+      typeof x.instrument_id!=='string'||!symbol.test(x.instrument_id)||
+      typeof x.question!=='string'||!x.question.trim()||Array.from(x.question).length>500||
+      typeof x.as_of!=='string'||!Number.isFinite(Date.parse(x.as_of))||
+      typeof x.created_at!=='string'||!Number.isFinite(Date.parse(x.created_at))){
+    throw protocol('近期记录的编号、标的或时间格式不正确。');
+   }
+   seen.add(x.run_id);
+   return {runId:x.run_id,jobId:x.job_id,instrumentId:x.instrument_id,status:x.status,
+    question:x.question,asOf:x.as_of,createdAt:Date.parse(x.created_at)};
+  });
+ },
  async job(jobId,signal) {
   const value=synthetic(await request('/jobs/'+id(jobId),{signal}));
   if(value.job_id!==jobId||!statuses.has(value.status))throw protocol('任务编号或状态不一致。');
