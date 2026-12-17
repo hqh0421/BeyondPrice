@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .data import DataError, get_snapshot, list_instruments, resolve_context
-from .jobs import ConflictError, InvalidCursorError, JobRepository, NotFoundError
+from .jobs import ActiveResearchError, ConflictError, InvalidCursorError, JobRepository, NotFoundError
 from .worker import ResearchWorker, SCOPE
 
 
@@ -69,8 +69,8 @@ def make_handler(
                 if path.startswith("/api/"):
                     if method == "HEAD":
                         raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
-                    if method == "GET" and path.rstrip("/") == "/api/v1/research-runs" and uri.query:
-                        raise Problem(400, "UNEXPECTED_QUERY", "近期研究列表不支持查询参数。")
+                    if method == "GET" and path.rstrip("/") in {"/api/v1/research-runs", "/api/v1/research-workspace"} and uri.query:
+                        raise Problem(400, "UNEXPECTED_QUERY", "本机研究列表不支持查询参数。")
                     status, data = self._route(method, path, parse_qs(uri.query, max_num_fields=8))
                     self._json(status, data)
                 elif method in {"GET", "HEAD"}:
@@ -86,6 +86,8 @@ def make_handler(
                 self._error(422, "INVALID_CURSOR", "游标不属于这个作业，或格式不正确。")
             except NotFoundError:
                 self._error(404, "NOT_FOUND", "找不到本地记录。")
+            except ActiveResearchError:
+                self._error(409, "INSTRUMENT_BUSY", "该标的已有未结束的任务；可继续查看原任务。")
             except ConflictError:
                 self._error(409, "CONFLICT", "请求与已有幂等键或作业状态冲突。")
             except (UnicodeError, ValueError):
@@ -144,6 +146,9 @@ def make_handler(
                 return 200, {"instruments": list_instruments(), "synthetic": True}
             if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
                 return 200, get_snapshot(self._id(tail[1]))
+            if method == "GET" and tail == ["research-workspace"]:
+                known = {item["id"] for item in list_instruments()}
+                return 200, {**repo.workspace_runs(SCOPE, known), "synthetic": True}
             if method == "GET" and tail == ["research-runs"]:
                 return 200, {"runs": repo.recent_runs(SCOPE), "synthetic": True}
             if method == "POST" and tail == ["research-runs"]:
@@ -182,7 +187,8 @@ def make_handler(
             instrument = obj.get("instrument_id")
             point = obj.get("as_of")
             venue = obj.get("venue")
-            if not isinstance(question, str) or not question.strip() or len(question.strip()) > 500:
+            if (not isinstance(question, str) or not question.strip() or len(question.strip()) > 500
+                    or any(0xD800 <= ord(ch) <= 0xDFFF for ch in question)):
                 raise Problem(422, "INVALID_QUESTION", "问题长度须为 1–500 字。")
             if not isinstance(instrument, str) or not IDENT.fullmatch(instrument):
                 raise Problem(422, "INVALID_INSTRUMENT", "无效的研究标的。")
@@ -196,7 +202,7 @@ def make_handler(
                 "question": question.strip(),
                 "as_of": context["as_of"],
                 "snapshot_id": context["snapshot_id"],
-            })
+            }, exclusive_instrument=True)
             worker.wake.set()
             return 202, {**receipt, "synthetic": True}
 

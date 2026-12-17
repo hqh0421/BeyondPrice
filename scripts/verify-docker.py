@@ -45,17 +45,19 @@ def exercise(port, recreate):
     request("/api/v1/research-runs", headers={"Origin": "https://other.invalid"}, status=403)
     request("/api/v1/research-runs?scope=other", status=400)
     require(request("/api/v1/research-runs")["runs"] == [], "history should start empty")
+    workspace = "/api/v1/research-workspace"
+    require(request(workspace) == {"active": [], "latest": [], "overflow": False, "synthetic": True},
+            "recovery should start empty")
+    request(workspace + "?scope=other", status=400)
+    request(workspace, headers={"Origin": "https://other.invalid"}, status=403)
 
-    def submit(body):
-        headers = {"Content-Type": "application/json", "Idempotency-Key": body["instrument_id"],
+    def submit(body, key=None):
+        headers = {"Content-Type": "application/json", "Idempotency-Key": key or body["instrument_id"],
                    "Origin": f"http://127.0.0.1:{port}"}
         return request("/api/v1/research-runs", body=body, headers=headers, status=202)
 
-    def run(body, expected):
-        receipt = submit(body)
-        require(receipt["replayed"] is False, "expected an empty verification database")
-        path = "/api/v1/research-runs/" + receipt["run_id"]
-        deadline = time.monotonic() + 10
+    def wait_run(path, expected, timeout=10):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             current = request(path)
             if current["status"] in {"succeeded", "partial", "cancelled", "failed"}:
@@ -63,6 +65,11 @@ def exercise(port, recreate):
                 return path, current
             time.sleep(0.1)
         raise TimeoutError("research worker did not settle")
+
+    def run(body, expected):
+        receipt = submit(body)
+        require(receipt["replayed"] is False, "expected a new test research")
+        return wait_run("/api/v1/research-runs/" + receipt["run_id"], expected)
 
     equity = {"instrument_id": "DEMO-CN-EQUITY-A", "as_of": "2026-12-14T01:00:00Z", "question": "现金流是多少"}
     path, report = run(equity, "verified")
@@ -81,6 +88,18 @@ def exercise(port, recreate):
     require(request(path + "/evidence") == evidence, "evidence changed after container replacement")
     repeated = submit(equity)
     require(repeated["replayed"] and repeated["run_id"] == report["run_id"], "lost idempotency")
+    require(request(workspace)["latest"] == summaries, "incorrect recent terminal recovery")
+    fresh = submit(equity, key="original-before-recreate")
+    before = request(workspace)
+    require(any(row["run_id"] == fresh["run_id"] and row["job_id"] == fresh["job_id"]
+                for row in before["active"] + before["latest"]), "original not discoverable before recreate")
+    recreate()
+    after = request(workspace)
+    require(any(row["run_id"] == fresh["run_id"] and row["job_id"] == fresh["job_id"]
+                for row in after["active"] + after["latest"]), "original not discoverable after recreate")
+    wait_run("/api/v1/research-runs/" + fresh["run_id"], "verified", timeout=40)
+    require(request(workspace)["active"] == [], "workspace kept a completed job active")
+    require(len(request("/api/v1/research-runs")["runs"]) == 3, "recovery created another report")
 
 
 def main():
@@ -117,7 +136,7 @@ def main():
     finally:
         # Only this invocation's randomly named Compose project and test volume.
         compose("down", "--volumes", "--rmi", "local")
-    print("PASS: loopback, Web assets, boundaries, both markets, recent history, evidence and idempotency after recreation")
+    print("PASS: loopback, Web assets, boundaries, both markets, recent history, original job recovery, evidence and idempotency after recreation")
 
 
 if __name__ == "__main__":

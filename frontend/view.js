@@ -1,5 +1,5 @@
 
-import { MARKETS, marketOf, instrument, visibleRun, visibleDraft, titleFor, onlyObjects, qualityLabel, scopeLabel, sampleCutoff, questionIdeas, TERMINAL, instrumentBusy } from './model.js';
+import { MARKETS, marketOf, instrument, visibleRun, visibleDraft, titleFor, onlyObjects, qualityLabel, scopeLabel, sampleCutoff, questionIdeas, TERMINAL, instrumentBusy, canSubmit } from './model.js';
 
 export const $ = q => document.querySelector(q);
 const escMap={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -75,20 +75,34 @@ function runArea(r,item,s) {
  if(!r)return starter(item);
  const action=!TERMINAL.has(r.status)&&r.status!=='cancel_requested'&&!r.cancelling?btn('cancel','停止研究',r.runId,'outline','stop'):'';
  return `<section class="transcript"><p class="user-question">${txt(r.question||r.report?.question||'研究问题')}</p>
- <div class="status-row"><div class="status-line" role="status"><i class="${['queued','running','cancel_requested'].includes(r.status)&&!r.paused?'pulse':''}"></i>${txt(toolStatus(r))}</div><div>${action}${r.paused?btn('resume','继续查询',r.runId,'outline','clock'):''}</div></div>
+ <div class="status-row"><div class="status-line" role="status"><i class="${['queued','running','cancel_requested'].includes(r.status)&&!r.paused?'pulse':''}"></i>${txt(toolStatus(r))}${r.recovered?' · 已接回原任务':''}</div><div>${action}${r.paused?btn('resume','继续查询',r.runId,'outline','clock'):''}</div></div>
  ${notice(r.error)}
  ${r.status==='failed'?'<div class="blank-note">本次研究没有完成，未生成可使用的报告。</div>':r.status==='cancelled'?'<div class="blank-note">服务确认已停止。未完成的报告不会作为证据展示。</div>':TERMINAL.has(r.status)?report(r):''}
  ${s.mode==='desk'?ops(r,s):''}
  </section>`;
 }
+function recoveryNote(s,item) {
+ const recovery=s.recovery;
+ if(recovery.phase==='pending'||recovery.phase==='loading')return '<p class="muted recovery-note" role="status">正在核对本机任务，暂不能发起新研究。</p>';
+ if(recovery.phase==='error'||recovery.phase==='overflow'){
+  const message=recovery.phase==='error'?'暂未能核对本机任务。重新核对前不会重复提交。':'本机在途记录较多，请先处理已有任务，再重新核对。';
+  return `<div class="notice recovery-note"><strong>${message}</strong>${btn('retry-workspace','重新核对任务',undefined,'outline','clock')}</div>`;
+ }
+ const current=visibleRun(s);
+ if(instrumentBusy(s,item.id)&&current&&TERMINAL.has(current.status)){
+  return '<p class="muted recovery-note">此标的还有未结束的任务，可从研究历史切回。</p>';
+ }
+ return '';
+}
 function composer(s,item) {
- const d=visibleDraft(s,item.id), r=visibleRun(s), inFlight=!!(r&&!TERMINAL.has(r.status)), submitting=s.submits.get(item.id)?.loading;
+ const d=visibleDraft(s,item.id);
  return `<div class="composer">
+ ${recoveryNote(s,item)}
  ${notice(s.draftErrors.get(item.id))}
  ${s.mode==='desk'?`<label class="cutoff" for="as-of"><span>研究截至（UTC，选填）</span><input id="as-of" type="datetime-local" value="${txt(d.asOf)}" step="1"><small>缺省：${sampleCutoff.replace('T',' ').replace('Z',' UTC')}</small></label>`:''}
  <div class="draftbox">
  <label class="sr" for="question">研究问题</label><textarea id="question" rows="2" maxlength="500" placeholder="问一句关于 ${txt(item.name||item.id)} 的问题">${txt(d.question)}</textarea>
- <button type="button" data-action="submit" class="submit" aria-label="发送研究问题" title="发送研究问题" ${submitting||inFlight||!d.question.trim()?'disabled':''}>${icon('send',19)}</button>
+ <button type="button" data-action="submit" class="submit" aria-label="发送研究问题" title="发送研究问题" ${!canSubmit(s,item.id)||!d.question.trim()?'disabled':''}>${icon('send',19)}</button>
  </div>
  <footer><span>Enter 发送 · Shift+Enter 换行</span><span>只使用合成证据；不连接实盘或账户</span></footer>
  </div>`;
@@ -143,7 +157,7 @@ function recentResearch(state,items){
   <small class="record-state">${txt(blocked||toolStatus(entry))}</small>${icon('chev',14)}</button>`;
  };
  return `<p class="muted">最近 30 条已结束的本机研究。打开旧记录可核对当时的报告和证据，不会重新提交。</p>
- ${active.length?`<section class="history-section"><h3>本页进行中</h3>${active.map(entry=>render(entry,true)).join('')}</section>`:''}
+ ${active.length?`<section class="history-section"><h3>未结束任务</h3>${active.map(entry=>render(entry,true)).join('')}</section>`:''}
  <section class="history-section"><div class="history-head"><h3>已结束</h3>${btn('retry-history','刷新',undefined,'plain','','aria-label="刷新研究历史" '+(h.loading?'disabled':''))}</div>
  ${h.loading?'<p class="muted" role="status">正在读取近期研究…</p>':''}
  ${h.error?notice(h.error):h.records.length?h.records.map(entry=>render(entry,false)).join(''):!h.loading?'<div class="blank-note">这里还没有已结束的研究。先选标的提一个问题。</div>':''}

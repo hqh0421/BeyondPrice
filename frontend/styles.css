@@ -127,6 +127,8 @@ dialog::backdrop{background:#111a1749}
 .evidence-card h3{font-size:17px}
 .evidence-card blockquote{background:var(--rail);border-radius:6px;border-left:2px solid #69756c;padding:9px 11px;white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0}
 .evidence-value{font-size:16px}
+.recovery-note{margin:0 0 6px}
+.recovery-note .outline{margin-top:4px}
 .history-section{margin:12px 0 17px}
 .history-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .history-section h3{font-size:13px}

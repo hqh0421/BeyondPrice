@@ -1,6 +1,6 @@
 
 import { api, ApiError, protocol, newKey } from './api.js';
-import { MARKETS, marketOf, normalizeInstruments, state, TERMINAL, titleFor, instrument, visibleDraft, visibleRun, asUTC, onlyObjects, instrumentBusy } from './model.js';
+import { MARKETS, marketOf, normalizeInstruments, state, TERMINAL, titleFor, instrument, visibleDraft, visibleRun, asUTC, onlyObjects, instrumentBusy, canSubmit } from './model.js';
 import { $, paint, paintDrawer } from './view.js';
 
 const watching=new Set();
@@ -31,10 +31,7 @@ function redraw(drawerToo=false) {
 function currentRun(runId){return state.runs.get(runId);}
 function connectQuestion() {
  const textarea=$('#question'), button=$('[data-action=submit]');
- if(textarea&&button){
-  const r=visibleRun(state), submitting=state.submits.get(state.selectedId)?.loading;
-  button.disabled=!textarea.value.trim()||!!submitting||!!(r&&!TERMINAL.has(r.status));
- }
+ if(textarea&&button)button.disabled=!textarea.value.trim()||!canSubmit(state,state.selectedId);
 }
 function closeDrawer() { if(el.open)el.close(); }
 function openDrawer(type,id,origin) {
@@ -69,9 +66,11 @@ async function loadInstruments() {
   state.initialized=true;
  } catch (error) {state.instrumentsError=error;}
  finally {state.loading=false;redraw(drawer?.type==='history');}
+ if(state.initialized&&state.recovery.phase==='pending')recoverWorkspace();
 }
 function selectInstrument(id, origin) {
  const item=state.items.find(x=>x.id===id);if(!item)return;
+ state.selectionTouched=true;
  state.selectedId=id;state.market=marketOf(item);state.mobileMarketOpen=false;
  if(drawer)closeDrawer();
  redraw();
@@ -82,12 +81,67 @@ function selectInstrument(id, origin) {
 }
 function changeMarket(m) {
  if(!MARKETS[m])return;
+ state.selectionTouched=true;
  state.market=m;
  const first=state.items.find(x=>marketOf(x)===m);
  if(marketOf(instrument(state))!==m)state.selectedId=first?.id??null;
  if(drawer)closeDrawer();
  redraw();
  document.querySelector('[data-action=market][data-v="'+m+'"]')?.focus({preventScroll:true});
+}
+async function recoverWorkspace() {
+ const recovery=state.recovery;
+ if(recovery.phase==='loading')return;
+ const initial=!recovery.loaded;
+ recovery.phase='loading';recovery.error=null;redraw(drawer?.type==='history');
+ try {
+  const {active,latest,overflow}=await api.workspace();
+  const known=new Map(state.items.map(item=>[item.id,item]));
+  for(const entry of [...active,...latest]){
+   const old=currentRun(entry.runId);
+   if(!known.has(entry.instrumentId)||(old&&(old.jobId!==entry.jobId||old.instrumentId!==entry.instrumentId))){
+    throw protocol('恢复记录与本机标的或任务编号不一致。');
+   }
+  }
+  const upsert=summary=>{
+   const old=currentRun(summary.runId);
+   if(old){
+    if(!TERMINAL.has(old.status)&&(TERMINAL.has(summary.status)||old.status!=='cancel_requested')){
+     old.status=summary.status;
+    }
+    return old;
+   }
+   const entry={...summary,fromHistory:true,recovered:!TERMINAL.has(summary.status),
+    report:null,error:null,events:[],seenEvents:new Set(),cursor:null,paused:false};
+   state.runs.set(entry.runId,entry);return entry;
+  };
+  const activeByInstrument=new Map();
+  for(const summary of active){
+   const entry=upsert(summary);
+   if(!TERMINAL.has(entry.status)&&!activeByInstrument.has(entry.instrumentId)){
+    activeByInstrument.set(entry.instrumentId,entry);
+   }
+  }
+  for(const summary of latest){
+   const entry=upsert(summary), open=currentRun(state.openRuns.get(entry.instrumentId));
+   if(!activeByInstrument.has(entry.instrumentId)&&(!open||
+      (TERMINAL.has(open.status)&&!open.explicitHistory&&entry.createdAt>=open.createdAt))){
+    state.openRuns.set(entry.instrumentId,entry.runId);
+   }
+  }
+  for(const [id,entry] of activeByInstrument)state.openRuns.set(id,entry.runId);
+  if(initial&&!state.selectionTouched&&!activeByInstrument.has(state.selectedId)&&activeByInstrument.size){
+   state.selectedId=activeByInstrument.values().next().value.instrumentId;
+   state.market=marketOf(known.get(state.selectedId));
+  }
+  recovery.loaded=true;recovery.phase=overflow?'overflow':'ready';
+  for(const entry of state.runs.values()){
+   if(!TERMINAL.has(entry.status)||state.openRuns.get(entry.instrumentId)===entry.runId&&!entry.report){
+    observe(entry);
+   }
+  }
+ } catch(error){recovery.phase='error';recovery.error=error;}
+ finally {redraw(drawer?.type==='history');}
 }
 async function loadHistory(refreshAfter=false) {
  const h=state.history;
@@ -114,11 +168,12 @@ function reopenHistory(id, live=false) {
   paintDrawer(state,'history');return;
  }
  const entry=r||{...summary,fromHistory:true,report:null,error:null,events:[],seenEvents:new Set(),cursor:null,paused:false};
+ entry.explicitHistory=!live;
  state.runs.set(id,entry);
  state.openRuns.set(entry.instrumentId,id);
  selectInstrument(entry.instrumentId,'history');
  const thread=$('#main .thread');if(thread)thread.scrollTop=0;
- if(!live)observe(entry);
+ observe(entry);
  flash(live?'已返回正在处理的任务':'已打开原研究记录，没有发起新研究');
 }
 function recordDraft(name, value) {
@@ -129,8 +184,7 @@ function recordDraft(name, value) {
 function submitKey(body) {return JSON.stringify([body.instrument_id,body.question,body.as_of??'']);}
 
 async function submit() {
- const item=instrument(state);if(!item||state.submits.get(item.id)?.loading)return;
- const active=visibleRun(state);if(active&&!TERMINAL.has(active.status))return;
+ const item=instrument(state);if(!item||!canSubmit(state,item.id))return;
  const question=visibleDraft(state,item.id).question.trim();
  if(!question)return;
  if(question.length>500){state.draftErrors.set(item.id,new ApiError('client.length','问题最多 500 个字符。'));redraw();return;}
@@ -141,6 +195,7 @@ async function submit() {
  const slot=submitKey(body), key=state.pendingKeys.get(slot)||newKey();
  state.pendingKeys.set(slot,key);
  state.submits.set(item.id,{loading:true,body});state.draftErrors.delete(item.id);redraw();
+ let rediscover=false;
  try {
   const r=await api.start(body,key);
   state.pendingKeys.delete(slot);
@@ -156,10 +211,12 @@ async function submit() {
   observe(entry);
  } catch (error) {
   const knownRejected=error instanceof ApiError&&error.status>=400&&error.status<500&&error.status!==408&&error.status!==429;
+  rediscover=!knownRejected||error.code==='INSTRUMENT_BUSY';
   if(knownRejected)state.pendingKeys.delete(slot);
   state.draftErrors.set(item.id,error);
  } finally {
-  state.submits.delete(item.id);redraw(drawer?.type==='history');
+  state.submits.delete(item.id);
+  if(rediscover)recoverWorkspace();else redraw(drawer?.type==='history');
  }
 }
 function assertIds(r, dto) {
@@ -168,7 +225,7 @@ function assertIds(r, dto) {
 const eventNames={
  queued:'任务已排队',running:'正在处理',started:'服务已开始研究',cancel_requested:'收到停止请求',
  succeeded:'研究完成',partial:'仅完成部分研究',failed:'服务报告失败',cancelled:'研究已停止',
- research_started:'读取合成资料',evidence_collected:'服务已收集证据',report_ready:'报告已生成'
+ reclaimed:'已接续原任务',research_started:'读取合成资料',evidence_collected:'服务已收集证据',report_ready:'报告已生成'
 };
 async function readEvents(r) {
  if(r.eventsBusy)return;r.eventsBusy=true;
@@ -250,7 +307,7 @@ async function observe(r) {
    }
    try{
     const j=await api.job(r.jobId);assertIds(r,j);
-    if(r.status!=='cancel_requested'||TERMINAL.has(j.status)||j.status==='cancel_requested')r.status=j.status;
+    if(!TERMINAL.has(r.status)&&(r.status!=='cancel_requested'||TERMINAL.has(j.status)||j.status==='cancel_requested'))r.status=j.status;
     failures=0;r.error=null;readEvents(r);
     if(visibleRun(state)===r)redraw(drawer?.type==='history');
     if(TERMINAL.has(r.status)){
@@ -325,6 +382,7 @@ document.addEventListener('click',e=>{
  case 'open-history':reopenHistory(id);break;
  case 'open-active':reopenHistory(id,true);break;
  case 'retry-history':loadHistory();break;
+ case 'retry-workspace':recoverWorkspace();break;
  }
 });
 if(location.protocol==='file:'){

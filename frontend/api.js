@@ -67,27 +67,39 @@ const runSchema = v => {
  if (typeof v.run_id!=='string'||!v.run_id||typeof v.job_id!=='string'||!v.job_id||!statuses.has(v.status))throw protocol('研究记录缺少可用编号或状态。');
  return v;
 };
+function summaries(runs, isValidStatus, seen=new Set(), jobs=new Set(), limit=30) {
+ if(!Array.isArray(runs)||runs.length>limit)throw protocol('服务返回的研究数量不正确。');
+ const key=/^[a-f0-9]{32}$/, symbol=/^[A-Za-z0-9._:-]{1,360}$/;
+ return runs.map(x=>{
+  if(!isObject(x)||typeof x.run_id!=='string'||!key.test(x.run_id)||seen.has(x.run_id)||
+     typeof x.job_id!=='string'||!key.test(x.job_id)||jobs.has(x.job_id)||!isValidStatus(x.status)||
+     typeof x.instrument_id!=='string'||!symbol.test(x.instrument_id)||
+     typeof x.question!=='string'||!x.question.trim()||Array.from(x.question).length>500||
+     typeof x.as_of!=='string'||!Number.isFinite(Date.parse(x.as_of))||
+     typeof x.created_at!=='string'||!Number.isFinite(Date.parse(x.created_at))){
+   throw protocol('研究记录的编号、标的或时间格式不正确。');
+  }
+  seen.add(x.run_id);jobs.add(x.job_id);
+  return {runId:x.run_id,jobId:x.job_id,instrumentId:x.instrument_id,status:x.status,
+   question:x.question,asOf:x.as_of,createdAt:Date.parse(x.created_at)};
+ });
+}
 export const api = {
  async instruments(signal) {return collection(await request('/instruments',{signal}),'instruments');},
  async start(body,key,signal) {return runSchema(await request('/research-runs',{method:'POST',json:body,key,signal}));},
  async run(runId,signal) {return runSchema(await request('/research-runs/'+id(runId),{signal}));},
  async history(signal) {
   const {runs}=collection(await request('/research-runs',{signal}),'runs');
-  if(runs.length>30)throw protocol('近期研究数量超过上限。');
-  const seen=new Set(), key=/^[a-f0-9]{32}$/, symbol=/^[A-Za-z0-9._:-]{1,360}$/;
-  return runs.map(x=>{
-   if(!isObject(x)||typeof x.run_id!=='string'||!key.test(x.run_id)||seen.has(x.run_id)||
-      typeof x.job_id!=='string'||!key.test(x.job_id)||!TERMINAL.has(x.status)||
-      typeof x.instrument_id!=='string'||!symbol.test(x.instrument_id)||
-      typeof x.question!=='string'||!x.question.trim()||Array.from(x.question).length>500||
-      typeof x.as_of!=='string'||!Number.isFinite(Date.parse(x.as_of))||
-      typeof x.created_at!=='string'||!Number.isFinite(Date.parse(x.created_at))){
-    throw protocol('近期记录的编号、标的或时间格式不正确。');
-   }
-   seen.add(x.run_id);
-   return {runId:x.run_id,jobId:x.job_id,instrumentId:x.instrument_id,status:x.status,
-    question:x.question,asOf:x.as_of,createdAt:Date.parse(x.created_at)};
-  });
+  return summaries(runs,s=>TERMINAL.has(s));
+ },
+ async workspace(signal) {
+  const w=synthetic(await request('/research-workspace',{signal}));
+  if(typeof w.overflow!=='boolean')throw protocol('任务恢复状态不完整。');
+  const ids=new Set(), jobs=new Set();
+  const active=summaries(w.active,s=>statuses.has(s)&&!TERMINAL.has(s),ids,jobs);
+  const latest=summaries(w.latest,s=>TERMINAL.has(s),ids,jobs);
+  if(new Set(latest.map(row=>row.instrumentId)).size!==latest.length)throw protocol('同一标的返回了重复的最近记录。');
+  return {active,latest,overflow:w.overflow};
  },
  async job(jobId,signal) {
   const value=synthetic(await request('/jobs/'+id(jobId),{signal}));
