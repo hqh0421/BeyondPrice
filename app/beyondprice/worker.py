@@ -1,0 +1,85 @@
+"""Durable local research orchestration; no network providers."""
+from threading import Event, Thread
+from uuid import uuid4
+
+from .data import DataError, get_snapshot
+from .jobs import ConflictError, JobRepository, NotFoundError
+from .research import build_report
+
+SCOPE = "local-synthetic"
+TERMINAL = frozenset({"succeeded", "partial", "failed", "cancelled"})
+
+class ResearchWorker:
+    """One worker. Durable discovery and lease fencing belong to JobRepository."""
+
+    def __init__(self, repo: JobRepository, demo_wait: float = 0.4):
+        self.repo = repo
+        self.demo_wait = max(0.0, min(demo_wait, 4.0))
+        self.stopping, self.wake = Event(), Event()
+        self.owner = "local-" + uuid4().hex
+        self.thread = Thread(target=self._loop, name="beyondprice-worker", daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stopping.set()
+        self.wake.set()
+        self.thread.join(3)
+
+    def _loop(self):
+        while not self.stopping.is_set():
+            try:
+                for job_id in self.repo.pending(SCOPE, limit=20):
+                    if self.stopping.is_set():
+                        break
+                    self._execute(job_id)
+            except Exception:
+                # A malformed or unavailable local DB must not spill internals into the response.
+                self.stopping.wait(0.25)
+            self.wake.wait(0.08)
+            self.wake.clear()
+
+    def _execute(self, job_id):
+        try:
+            claim = self.repo.claim(SCOPE, job_id, self.owner, lease_seconds=30)
+        except (ConflictError, NotFoundError):
+            return
+        if not claim:
+            return
+        token = claim["claim_token"]
+
+        def finish(status, result=None):
+            try:
+                self.repo.finish(SCOPE, job_id, token, status=status, result=result)
+            except ConflictError:
+                if self.repo.get_job(SCOPE, job_id)["status"] == "cancel_requested":
+                    try:
+                        self.repo.finish(SCOPE, job_id, token, status="cancelled")
+                    except ConflictError:
+                        pass
+
+        if self.stopping.wait(self.demo_wait):
+            return  # Lease recovery handles an interrupted local process, not a user cancellation.
+        state = self.repo.get_job(SCOPE, job_id)["status"]
+        if state == "cancel_requested":
+            finish("cancelled")
+            return
+        if state in TERMINAL:
+            return
+        try:
+            spec = claim["payload"]
+            ctx = get_snapshot(spec["snapshot_id"])
+            if ctx.get("snapshot_id") != spec["snapshot_id"] or ctx.get("instrument", {}).get("id") != spec["instrument_id"]:
+                finish("failed", {"report": None, "error_code": "FROZEN_SNAPSHOT_SCOPE_MISMATCH"})
+                return
+            report = build_report(ctx, spec["question"])
+        except DataError:
+            finish("failed", {"report": None, "error_code": "FROZEN_SNAPSHOT_UNAVAILABLE"})
+            return
+        except Exception:
+            finish("failed", {"report": None, "error_code": "RESEARCH_FAILED"})
+            return
+        finish("partial" if report.get("result") == "limited" else "succeeded", {"report": report})
+
+

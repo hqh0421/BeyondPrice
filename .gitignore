@@ -1,0 +1,43 @@
+# Secrets and real user data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+credentials*.json
+config/*local*
+data/private/
+logs/
+uploads/
+
+# 本机验收（保留文件，不发布）
+/tests/
+
+# Local tooling and generated output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+dist/
+build/
+coverage/
+test-results/
+playwright-report/
+.DS_Store
+Thumbs.db
+/.local/
+
+# Internal design, reviews, prototype and unpublished documents remain local.
+/docs/*
+!/docs/public/
+!/docs/public/**

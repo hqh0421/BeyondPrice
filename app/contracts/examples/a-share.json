@@ -1,0 +1,30 @@
+{
+  "schema_version": "0.1",
+  "synthetic": true,
+  "market": "CN_A",
+  "instrument": {
+    "id": "DEMO-CN-EQUITY-A",
+    "instrument_type": "equity"
+  },
+  "as_of": "2026-12-17T07:00:00Z",
+  "claims": [
+    {
+      "id": "C1",
+      "text": "虚构样例：回款与利润表现不同步，尚需验证。",
+      "status": "hypothesis",
+      "evidence_ids": [
+        "E1"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "source": "synthetic-financial-statement",
+      "available_at": "2026-12-14T01:00:00Z",
+      "observed_at": "2026-12-17T06:59:00Z",
+      "report_period_end": "2026-09-30",
+      "locator": "样例表一 · 经营现金流"
+    }
+  ]
+}

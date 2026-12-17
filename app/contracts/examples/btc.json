@@ -1,0 +1,34 @@
+{
+  "schema_version": "0.1",
+  "synthetic": true,
+  "market": "BTC",
+  "instrument": {
+    "id": "BTC-USDT",
+    "instrument_type": "spot",
+    "venue": "SYNTHETIC-VENUE",
+    "quote_currency": "USDT"
+  },
+  "as_of": "2026-12-17T07:00:00Z",
+  "claims": [
+    {
+      "id": "C1",
+      "text": "虚构样例：现货序列有缺口，无法确认量价变化。",
+      "status": "insufficient",
+      "evidence_ids": [
+        "E1"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "source": "synthetic-spot-candles",
+      "available_at": "2026-12-17T06:30:00Z",
+      "observed_at": "2026-12-17T06:45:00Z",
+      "interval": "1h",
+      "is_closed": true,
+      "quality": "incomplete",
+      "locator": "模拟现货序列 · 近端窗口"
+    }
+  ]
+}

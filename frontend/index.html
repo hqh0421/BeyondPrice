@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>价格之外 · AI 投研</title>
+<link rel="icon" href="brand.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到研究内容</a>
+<div class="app-shell">
+ <aside id="rail" aria-label="市场与标的">
+  <div class="brand"><img src="brand.svg" width="39" height="39" alt=""><div><strong>价格之外</strong><small>BeyondPrice</small></div><button class="rail-close icon-only" type="button" data-action="mobile-market" aria-label="关闭标的栏">×</button></div>
+  <div id="market-panel"></div>
+  <div class="rail-foot">合成样本<div>只读研究 · 不接行情或交易</div></div>
+ </aside>
+ <div class="workspace">
+  <header id="top"></header>
+  <main id="main" tabindex="-1"><div class="blank-note">正在读取合成标的</div></main>
+ </div>
+</div>
+<dialog id="drawer" aria-labelledby="drawer-title"></dialog>
+<div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+<noscript>请启用 JavaScript，并通过价格之外的同源本机服务打开页面。</noscript>
+</body>
+</html>

@@ -1,0 +1,256 @@
+"""Loopback HTTP transport for the 0.1 local synthetic pilot."""
+from __future__ import annotations
+
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import uuid4
+
+from .data import DataError, get_snapshot, list_instruments, resolve_context
+from .jobs import ConflictError, InvalidCursorError, JobRepository, NotFoundError
+from .worker import ResearchWorker, SCOPE
+
+
+ROOT = Path(__file__).resolve().parents[2]
+MAX_BODY = 8 * 1024
+STATIC = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+IDENT = re.compile(r"[a-zA-Z0-9._:-]{1,360}")
+KEY = re.compile(r"[a-zA-Z0-9._:-]{1,128}")
+
+
+class Problem(Exception):
+    def __init__(self, status: int, code: str, message: str, retryable: bool = False):
+        self.status, self.code, self.message, self.retryable = status, code, message, retryable
+
+
+def make_handler(
+    repo: JobRepository,
+    worker: ResearchWorker,
+    static_root: Path,
+):
+    static_root = static_root.resolve()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "BeyondPriceLocal/0.1"
+        sys_version = ""
+
+        def log_message(self, _format, *_args):
+            return  # Queries and tracker data must never enter default access logs.
+
+        def do_GET(self):
+            self._serve("GET")
+
+        def do_HEAD(self):
+            self._serve("HEAD")
+
+        def do_POST(self):
+            self._serve("POST")
+
+        def _serve(self, method):
+            self.request_id = uuid4().hex
+            try:
+                self._boundary(method)
+                uri = urlsplit(self.path)
+                if uri.scheme or uri.netloc or uri.fragment:
+                    raise Problem(400, "INVALID_TARGET", "只接受本机相对请求。")
+                path = unquote(uri.path, errors="strict")
+                if path.startswith("/api/"):
+                    if method == "HEAD":
+                        raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
+                    status, data = self._route(method, path, parse_qs(uri.query, max_num_fields=8))
+                    self._json(status, data)
+                elif method in {"GET", "HEAD"}:
+                    self._static(path, method == "HEAD")
+                else:
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "仅支持本机只读研究。")
+            except Problem as exc:
+                self._error(exc.status, exc.code, exc.message, exc.retryable)
+            except DataError as exc:
+                status = 404 if exc.code.startswith("UNKNOWN_") else 422
+                self._error(status, exc.code, "找不到演示资料或资料范围有误。")
+            except InvalidCursorError:
+                self._error(422, "INVALID_CURSOR", "游标不属于这个作业，或格式不正确。")
+            except NotFoundError:
+                self._error(404, "NOT_FOUND", "找不到本地记录。")
+            except ConflictError:
+                self._error(409, "CONFLICT", "请求与已有幂等键或作业状态冲突。")
+            except (UnicodeError, ValueError):
+                self._error(400, "INVALID_REQUEST", "请求格式不正确。")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception:
+                self._error(500, "LOCAL_ERROR", "本地服务暂时无法处理请求。", True)
+
+        def _boundary(self, method):
+            port = self.server.server_address[1]
+            allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            host = self.headers.get("Host", "").lower()
+            if host not in allowed:
+                raise Problem(403, "NON_LOCAL_HOST", "仅支持 localhost 或 127.0.0.1。")
+            origin = self.headers.get("Origin")
+            if origin is not None and origin.lower() != f"http://{host}":
+                raise Problem(403, "CROSS_ORIGIN", "不支持跨站请求。")
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                raise Problem(403, "CROSS_SITE", "不支持跨站请求。")
+            if method == "POST" and self.headers.get("Transfer-Encoding"):
+                raise Problem(400, "INVALID_BODY", "不支持分块写入。")
+
+        def _read_json(self, required=True):
+            raw = self.headers.get("Content-Length", "0")
+            if not raw.isdigit() or len(raw) > 7:
+                raise Problem(400, "INVALID_BODY", "无效的请求长度。")
+            size = int(raw)
+            if size > MAX_BODY:
+                raise Problem(413, "BODY_TOO_LARGE", "研究请求过长。")
+            if not size and not required:
+                return {}
+            if not size or self.headers.get_content_type() != "application/json":
+                raise Problem(415, "JSON_REQUIRED", "请提交 JSON 请求。")
+            obj = json.loads(self.rfile.read(size).decode("utf-8"))
+            if not isinstance(obj, dict):
+                raise Problem(422, "INVALID_JSON", "请求必须是一个 JSON 对象。")
+            return obj
+
+        def _route(self, method, path, qs):
+            parts = path.strip("/").split("/")
+            if parts[:2] != ["api", "v1"]:
+                raise Problem(404, "NOT_FOUND", "没有此接口。")
+            tail = parts[2:]
+            if method == "GET" and tail == ["health"]:
+                return 200, {"status": "ok", "version": "0.1.0", "synthetic": True, "scope": "loopback"}
+            if method == "GET" and tail == ["instruments"]:
+                return 200, {"instruments": list_instruments(), "synthetic": True}
+            if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
+                return 200, get_snapshot(self._id(tail[1]))
+            if method == "POST" and tail == ["research-runs"]:
+                return self._new_run()
+            if method == "GET" and len(tail) in (2, 3) and tail[0] == "research-runs":
+                run = repo.get_run(SCOPE, self._id(tail[1]))
+                save = run.get("result") or {}
+                report = save.get("report")
+                if len(tail) == 3 and tail[2] == "evidence":
+                    return 200, {"run_id": run["run_id"], "evidence": (report or {}).get("evidence", []), "synthetic": True}
+                if len(tail) == 2:
+                    return 200, {
+                        "run_id": run["run_id"], "job_id": run["job_id"], "status": run["status"],
+                        "report": report, "error_code": save.get("error_code"), "synthetic": True,
+                    }
+            if len(tail) in (2, 3) and tail[0] == "jobs":
+                job_id = self._id(tail[1])
+                if method == "GET" and len(tail) == 2:
+                    return 200, {**repo.get_job(SCOPE, job_id), "synthetic": True}
+                if len(tail) == 3 and method == "GET" and tail[2] == "events":
+                    return 200, repo.events(SCOPE, job_id, after=qs.get("after", [None])[0])
+                if len(tail) == 3 and method == "POST" and tail[2] == "cancel":
+                    if self._read_json(required=False):
+                        raise Problem(422, "UNEXPECTED_FIELDS", "取消请求无需额外字段。")
+                    return 200, {**repo.request_cancel(SCOPE, job_id), "synthetic": True}
+            raise Problem(404, "NOT_FOUND", "没有此接口。")
+
+        def _new_run(self):
+            key = self.headers.get("Idempotency-Key", "")
+            if not KEY.fullmatch(key):
+                raise Problem(422, "INVALID_IDEMPOTENCY_KEY", "请提供有效的 Idempotency-Key。")
+            obj = self._read_json()
+            if set(obj) - {"instrument_id", "question", "as_of", "venue"}:
+                raise Problem(422, "UNEXPECTED_FIELDS", "请求含不支持的字段。")
+            question = obj.get("question")
+            instrument = obj.get("instrument_id")
+            point = obj.get("as_of")
+            venue = obj.get("venue")
+            if not isinstance(question, str) or not question.strip() or len(question.strip()) > 500:
+                raise Problem(422, "INVALID_QUESTION", "问题长度须为 1–500 字。")
+            if not isinstance(instrument, str) or not IDENT.fullmatch(instrument):
+                raise Problem(422, "INVALID_INSTRUMENT", "无效的研究标的。")
+            if point is not None and (not isinstance(point, str) or not 1 <= len(point) <= 64):
+                raise Problem(422, "INVALID_AS_OF", "资料时点须为带时区的 ISO 时间。")
+            if venue is not None and (not isinstance(venue, str) or not IDENT.fullmatch(venue)):
+                raise Problem(422, "INVALID_SCOPE", "无效的研究场所。")
+            context = resolve_context(instrument, point, venue=venue)
+            receipt = repo.create(SCOPE, key, {
+                "instrument_id": instrument,
+                "question": question.strip(),
+                "as_of": context["as_of"],
+                "snapshot_id": context["snapshot_id"],
+            })
+            worker.wake.set()
+            return 202, {**receipt, "synthetic": True}
+
+        @staticmethod
+        def _id(value):
+            if not IDENT.fullmatch(value):
+                raise Problem(422, "INVALID_IDENTIFIER", "记录标识格式不正确。")
+            return value
+
+        def _static(self, path, head):
+            rel = "index.html" if path == "/" else path.removeprefix("/")
+            if "\\" in rel or any(part in {"", ".", ".."} or part.startswith(".") for part in rel.split("/")):
+                raise Problem(404, "NOT_FOUND", "没有此页面。")
+            file = (static_root / rel).resolve()
+            if not file.is_relative_to(static_root) or file.suffix.lower() not in STATIC or not file.is_file():
+                raise Problem(404, "NOT_FOUND", "没有此页面。")
+            self._reply(200, STATIC[file.suffix.lower()], file.read_bytes(), head=head)
+
+        def _error(self, status, code, message, retryable=False):
+            self._json(status, {"code": code, "message": message, "retryable": retryable, "request_id": self.request_id})
+
+        def _json(self, status, obj):
+            data = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+            self._reply(status, "application/json; charset=utf-8", data, head=self.command == "HEAD")
+
+        def _reply(self, status, content_type, data, head=False):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            self.end_headers()
+            if not head:
+                self.wfile.write(data)
+
+    return Handler
+
+
+def create_server(db: Path, port: int = 8765, *, static_root: Path | None = None, demo_wait: float = 0.4):
+    db.parent.mkdir(parents=True, exist_ok=True)
+    repo = JobRepository(db)
+    worker = ResearchWorker(repo, demo_wait)
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(repo, worker, static_root or ROOT / "frontend"))
+    return server, worker
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="BeyondPrice 0.1 local synthetic research pilot (loopback only)")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--db", type=Path, default=ROOT / ".local" / "research.sqlite3")
+    args = parser.parse_args(argv)
+    server, worker = create_server(args.db.resolve(), args.port)
+    worker.start()
+    print(f"BeyondPrice 0.1.0 · synthetic pilot · http://127.0.0.1:{server.server_address[1]}", flush=True)
+    try:
+        server.serve_forever(poll_interval=0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        worker.stop()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
