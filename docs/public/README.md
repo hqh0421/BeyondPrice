@@ -17,7 +17,9 @@ Docker 使用项目专属的 `research` 命名卷，挂载于 `/var/lib/beyondpr
 
 ## 研究历史
 
-桌面工作台右上角打开「研究历史」，可跨 A 股和加密货币查看当前数据库里最近 30 条已结束的研究。选择一条会切换到原标的，并读取当时保留的报告与证据；刷新页面或重建容器后仍可打开。已失败或停止的研究不展示报告。未结束任务不会被同标的旧报告覆盖。这里只能回看研究，不是会话、同步或删除管理。
+桌面右上角打开「研究历史」，按标题、原问题或代码搜索当前数据库内已结束的 A 股和加密货币研究，每次显示 20 条。「加载更多」可读更早记录。搜索按字面匹配，`%`、`_` 不会作为通配符。选择记录会打开原标的与冻结报告、证据，不重新提交；失败或停止的记录不展示报告。
+
+重命名只改展示标题（最多 80 字，留空恢复原始问题）。归档会从未归档列表与自动接回中隐藏旧记录；在「已归档」仍可打开原研究，也可恢复，不会删除报告。刷新或保留卷重建后仍有效。如果另一窗口先改了同一条记录，页面会提示刷新后重试，不覆盖对方的修改。未结束任务不可归档，不会被同标的旧报告覆盖。这不是多轮会话、跨设备同步或删除功能。
 
 ## 接回任务
 
@@ -35,7 +37,9 @@ BTC 样例：标的 BTC-USDT。合成场所与交易对固定；2026-12-17T07:00
 | GET /api/v1/health, GET /api/v1/instruments | 服务和合成标的 |
 | GET /api/v1/ready | 工作线程存活且能查询 SQLite 时 200，否则 503；非交易或行情检查 |
 | GET /api/v1/research-workspace | 当前范围最多 30 条未结束任务及各标的最近终态，只读、无查询参数；overflow 表示还有未列出的任务 |
-| GET /api/v1/research-runs | 只读近期已结束研究，最多 30 条；按创建时间、记录编号倒序，不含报告与任务载荷，不接受查询参数 |
+| GET /api/v1/research-history | view=recent 或 archived，q=字面关键词，after=同筛选条件的续页游标；每页最多 20 |
+| POST /api/v1/research-history/{id} | JSON version 及 title（字符串或 null）或 archived（布尔值），仅改终态研究的展示信息；版本冲突返回 409 HISTORY_CONFLICT |
+| GET /api/v1/research-runs | 兼容旧客户端的未归档近期列表，最多 30 条；按创建时间、记录编号倒序，不含报告与任务载荷，不接受查询参数 |
 | POST /api/v1/research-runs | JSON instrument_id 和 question，as_of 可选，需 Idempotency-Key；同标的仍有未结束任务时，新键返回 409 INSTRUMENT_BUSY，同键重放仍返回原编号 |
 | GET /api/v1/research-runs/{id}, GET /api/v1/research-runs/{id}/evidence | 作业对应报告与冻结证据 |
 | GET /api/v1/jobs/{id}, GET /api/v1/jobs/{id}/events?after=… | 状态和基于游标的进度 |

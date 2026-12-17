@@ -146,21 +146,43 @@ function evidenceDetails(item) {
 }
 const recordTime=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 function recentResearch(state,items){
- const h=state.history, current=visibleRun(state);
+ const h=state.history,current=visibleRun(state),busy=Boolean(h.mutation);
  const active=[...state.runs.values()].filter(r=>!TERMINAL.has(r.status)).reverse();
  const render=(entry,live)=>{
   const item=items.find(i=>i.id===entry.instrumentId);
   const blocked=!item?'等待可用标的':!live&&instrumentBusy(state,entry.instrumentId)?'此标的正在研究':'';
   const time=Number.isFinite(entry.createdAt)?new Date(entry.createdAt):null;
-  return `<button type="button" class="record" data-action="${live?'open-active':'open-history'}" data-v="${txt(entry.runId)}" aria-current="${current?.runId===entry.runId}" ${blocked?'disabled':''}>
-  <span><strong>${txt(entry.question||'研究记录')}</strong><small>${txt(item?.name||entry.instrumentId)}${time?' · <time datetime="'+txt(time.toISOString())+'" title="'+txt(time.toISOString())+'">'+txt(recordTime.format(time))+'</time>':''}</small></span>
+  const record=`<button type="button" class="record" data-action="${live?'open-active':'open-history'}" data-v="${txt(entry.runId)}" aria-current="${current?.runId===entry.runId}" ${blocked?'disabled':''}>
+  <span><strong>${txt(entry.title||entry.question||'研究记录')}</strong><small>${txt(item?.name||entry.instrumentId)}${time?' · <time datetime="'+txt(time.toISOString())+'" title="'+txt(time.toISOString())+'">'+txt(recordTime.format(time))+'</time>':''}</small></span>
   <small class="record-state">${txt(blocked||toolStatus(entry))}</small>${icon('chev',14)}</button>`;
+  if(live)return record;
+  const edit=h.editor?.id===entry.runId?h.editor:null, disabled=busy?'disabled':'';
+  return `<article class="history-entry" data-run="${txt(entry.runId)}">${record}
+  ${edit?`<form id="history-rename" class="history-rename">
+    <label for="history-title-input">展示标题<span class="muted">留空恢复原始问题</span></label>
+    <input id="history-title-input" type="text" maxlength="80" value="${txt(edit.draft)}" ${busy?'readonly':''}>
+    <div>${btn('cancel-rename','取消',entry.runId,'plain','',disabled)}
+    <button type="submit" class="outline" ${busy||edit.stale?'disabled':''}>保存标题</button></div>
+   </form>`:`<div class="history-actions">
+    ${btn('rename-history','重命名',entry.runId,'plain','',disabled)}
+    ${btn(entry.archived?'restore-history':'archive-history',entry.archived?'恢复':'归档',entry.runId,'plain','',disabled)}
+   </div>`}
+  </article>`;
  };
- return `<p class="muted">最近 30 条已结束的本机研究。打开旧记录可核对当时的报告和证据，不会重新提交。</p>
- ${active.length?`<section class="history-section"><h3>未结束任务</h3>${active.map(entry=>render(entry,true)).join('')}</section>`:''}
- <section class="history-section"><div class="history-head"><h3>已结束</h3>${btn('retry-history','刷新',undefined,'plain','','aria-label="刷新研究历史" '+(h.loading?'disabled':''))}</div>
- ${h.loading?'<p class="muted" role="status">正在读取近期研究…</p>':''}
- ${h.error?notice(h.error):h.records.length?h.records.map(entry=>render(entry,false)).join(''):!h.loading?'<div class="blank-note">这里还没有已结束的研究。先选标的提一个问题。</div>':''}
+ return `<p class="muted">打开记录可核对当时的报告与证据，不会重新提交。重命名只改展示标题。</p>
+ <div class="segment history-tabs" role="group" aria-label="历史分组">${[['recent','未归档'],['archived','已归档']].map(([key,label])=>btn('history-tab',label,key,'','',`aria-pressed="${h.view===key}" ${busy?'disabled':''}`)).join('')}</div>
+ <form id="history-search" class="history-search">
+ <label class="sr" for="history-query">搜索研究记录</label>
+ <input id="history-query" type="search" maxlength="80" value="${txt(h.draft)}" placeholder="搜索标题、原问题或代码" ${busy?'readonly':''}>
+ <button type="submit" class="outline" ${busy?'disabled':''}>搜索</button></form>
+ ${h.announcement?`<p class="muted" role="status">${txt(h.announcement)}</p>`:''}
+ ${h.mutationError?notice(h.mutationError):''}
+ ${active.length&&h.view==='recent'&&!h.query?`<section class="history-section"><h3>未结束任务</h3>${active.map(entry=>render(entry,true)).join('')}</section>`:''}
+ <section class="history-section"><div class="history-head"><h3>${h.view==='archived'?'已归档研究':'已结束研究'}</h3>${btn('retry-history','刷新',undefined,'plain','','aria-label="刷新研究历史" '+(h.loading||busy?'disabled':''))}</div>
+ ${h.loading?'<p class="muted" role="status">正在读取研究历史…</p>':''}
+ ${h.error?notice(h.error):''}
+ ${h.records.length?h.records.map(entry=>render(entry,false)).join(''):!h.loading&&!h.error?`<div class="blank-note">${h.query?'没有匹配的研究。':h.view==='archived'?'还没有已归档的研究。':'还没有已结束的研究。'}</div>`:''}
+ ${h.next?btn('history-more','加载更多',undefined,'outline','',''+(h.loading||busy?'disabled':'')):''}
  </section>`;
 }
 export function paintDrawer(state, which, evidenceId) {
@@ -178,9 +200,19 @@ export function paintDrawer(state, which, evidenceId) {
   ${r?.evidenceLoading?'<p class="muted" role="status">正在读取证据接口…</p>':''}
   ${r?.evidenceError?notice(r.evidenceError)+btn('retry-evidence','重试读证据',r.runId,'outline'):''}`;
  }
- const old=$('#drawer-title'), last=el.scrollTop, active=document.activeElement;
- const selection=el.contains(active)?{id:active.id,action:active.dataset?.action,value:active.dataset?.v}:null;
+ const key=which==='history'?JSON.stringify([which,state.history.view,state.history.query]):which;
+ const last=el.dataset.pageKey===key?el.querySelector('.drawer-body')?.scrollTop||0:0;
+ const active=document.activeElement;
+ const selection=el.contains(active)?{id:active.id,action:active.dataset?.action,value:active.dataset?.v,
+   range:typeof active.selectionStart==='number'?[active.selectionStart,active.selectionEnd]:null}:null;
  el.innerHTML=`<header class="drawer-heading"><div><div class="eyebrow">价格之外 · 合成样本</div><h2 id="drawer-title" tabindex="-1">${which==='history'?'研究历史':'核对证据'}</h2></div><button type="button" data-action="drawer-close" class="icon-only" aria-label="关闭">${icon('close',20)}</button></header><div class="drawer-body">${content}</div>`;
- if(old)el.scrollTop=last;
- if(el.open&&selection){const current=selection.id==='drawer-title'?$('#drawer-title'):Array.from(el.querySelectorAll('button')).find(b=>b.dataset.action===selection.action&&b.dataset.v===selection.value);(current||$('#drawer-title'))?.focus({preventScroll:true});}
+ el.dataset.pageKey=key;
+ el.querySelector('.drawer-body').scrollTop=last;
+ if(el.open&&selection){
+  const saved=['drawer-title','history-query','history-title-input'].includes(selection.id)?document.getElementById(selection.id):
+    selection.action?Array.from(el.querySelectorAll('button')).find(b=>b.dataset.action===selection.action&&b.dataset.v===selection.value):null;
+  const target=saved&&!saved.disabled?saved:$('#drawer-title');
+  target?.focus({preventScroll:true});
+  if(target===saved&&selection.range)saved.setSelectionRange?.(...selection.range);
+ }
 }

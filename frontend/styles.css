@@ -129,6 +129,18 @@ dialog::backdrop{background:#111a1749}
 .evidence-value{font-size:16px}
 .recovery-note{margin:0 0 6px}
 .recovery-note .outline{margin-top:4px}
+.history-tabs{margin:8px 0}
+.history-search{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.history-search input,.history-rename input{min-width:0;flex:1;width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 8px;background:var(--paper);color:var(--ink);font:inherit}
+.history-search button{white-space:nowrap}
+.history-entry{border-bottom:1px solid var(--line);padding:0 0 3px;margin:2px 0 3px}
+.history-entry .record{border-bottom:0}
+.history-actions,.history-rename>div{display:flex;justify-content:flex-end;gap:3px}
+.history-actions .plain{font-size:12px}
+.history-rename{padding:6px 8px;background:var(--rail);border-radius:6px}
+.history-rename label{display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}
+.history-rename>div{margin-top:5px}
+.history-section>[data-action=history-more]{margin-top:8px}
 .history-section{margin:12px 0 17px}
 .history-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .history-section h3{font-size:13px}

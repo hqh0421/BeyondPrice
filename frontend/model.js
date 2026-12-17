@@ -41,7 +41,8 @@ export const state = {
  mode:'learn',market:'stock',selectedId:null, items:[], loading:true, initialized:false, instrumentsError:null,
  drafts:new Map(), runs:new Map(), openRuns:new Map(), submits:new Map(), pendingKeys:new Map(),
  draftErrors:new Map(), mobileMarketOpen:false,
- history:{loading:false,records:[],error:null},
+ history:{view:'recent',query:'',draft:'',loading:false,records:[],next:null,error:null,
+  editor:null,mutation:null,announcement:'',mutationError:null,epoch:0},
  recovery:{phase:'pending',error:null}, selectionTouched:false
 };
 export function questionIdeas(item) {

@@ -84,13 +84,40 @@ function summaries(runs, isValidStatus, seen=new Set(), jobs=new Set(), limit=30
    question:x.question,asOf:x.as_of,createdAt:Date.parse(x.created_at)};
  });
 }
+function managedSummaries(runs) {
+ return summaries(runs,s=>TERMINAL.has(s),new Set(),new Set(),20).map((row,i)=>{
+  const m=runs[i];
+  if((m.title!==null&&(typeof m.title!=='string'||Array.from(m.title).length>80))||
+     typeof m.archived!=='boolean'||!Number.isSafeInteger(m.version)||m.version<0){
+   throw protocol('历史展示信息不完整，未展示返回内容。');
+  }
+  return {...row,title:m.title,archived:m.archived,version:m.version};
+ });
+}
 export const api = {
  async instruments(signal) {return collection(await request('/instruments',{signal}),'instruments');},
  async start(body,key,signal) {return runSchema(await request('/research-runs',{method:'POST',json:body,key,signal}));},
  async run(runId,signal) {return runSchema(await request('/research-runs/'+id(runId),{signal}));},
- async history(signal) {
-  const {runs}=collection(await request('/research-runs',{signal}),'runs');
-  return summaries(runs,s=>TERMINAL.has(s));
+ async history(view,query,after,signal) {
+  const params=new URLSearchParams({view,q:query});
+  if(after!=null)params.set('after',after);
+  const result=synthetic(await request('/research-history?'+params,{signal}));
+  if(result.next_cursor!==null&&(typeof result.next_cursor!=='string'||!/^[A-Za-z0-9_-]{80,160}$/.test(result.next_cursor))){
+   throw protocol('历史分页游标不正确。');
+  }
+  const runs=managedSummaries(result.runs);
+  if(runs.some(row=>row.archived!==(view==='archived')))throw protocol('历史筛选返回了不匹配的记录。');
+  return {runs,next:result.next_cursor};
+ },
+ async editHistory(runId,patch,signal) {
+  const result=synthetic(await request('/research-history/'+id(runId),{method:'POST',json:patch,signal}));
+  const [row]=managedSummaries([result.run]);
+  if(row.runId!==runId||row.version<patch.version||row.version>patch.version+1||
+    (Object.hasOwn(patch,'archived')&&row.archived!==patch.archived)||
+    (Object.hasOwn(patch,'title')&&row.title!==patch.title)){
+   throw protocol('历史更改回执与所选记录不匹配。');
+  }
+  return row;
  },
  async workspace(signal) {
   const w=synthetic(await request('/research-workspace',{signal}));

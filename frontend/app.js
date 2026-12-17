@@ -48,6 +48,7 @@ function openDrawer(type,id,origin) {
 }
 el.addEventListener('close',()=>{
  if(el.open)return;
+ if(drawer?.type==='history')state.history.editor=null;
  drawer=null;
  const f=document.activeElement;
  if(f===document.body||el.contains(f)||!f?.isConnected)restoreOpener()?.focus({preventScroll:true});
@@ -143,18 +144,69 @@ async function recoverWorkspace() {
  } catch(error){recovery.phase='error';recovery.error=error;}
  finally {redraw(drawer?.type==='history');}
 }
-async function loadHistory(refreshAfter=false) {
+async function loadHistory(append=false) {
  const h=state.history;
- if(h.loading){if(refreshAfter)h.reload=true;return;}
- h.loading=true;h.reload=false;h.error=null;
+ if(append&&(h.loading||!h.next))return;
+ h.controller?.abort();
+ const controller=new AbortController(), epoch=++h.epoch;
+ const cursor=append?h.next:null;
+ const focusMore=append&&document.activeElement?.dataset.action==='history-more';
+ let firstNew;
+ h.controller=controller;
+ h.loading=true;h.error=null;
+ if(!append){h.records=[];h.next=null;}
  if(drawer?.type==='history')paintDrawer(state,'history');
- try {h.records=await api.history();}
- catch(error){h.error=error;h.records=[];}
+ try {
+  const result=await api.history(h.view,h.query,cursor,controller.signal);
+  if(epoch!==h.epoch)return;
+  const seen=new Set(h.records.map(row=>row.runId));
+  const added=append?result.runs.filter(row=>!seen.has(row.runId)):result.runs;
+  firstNew=added[0]?.runId;
+  h.records=append?[...h.records,...added]:added;
+  h.next=result.next;
+ } catch(error){if(epoch===h.epoch&&!controller.signal.aborted)h.error=error;}
  finally {
-  h.loading=false;
+  if(epoch===h.epoch){
+   h.loading=false;
+   if(drawer?.type==='history'){
+    paintDrawer(state,'history');
+    if(focusMore&&firstNew&&document.activeElement?.id==='drawer-title'){
+     Array.from(el.querySelectorAll('[data-action=open-history]:not(:disabled)')).find(node=>node.dataset.v===firstNew)?.focus();
+    }
+   }
+  }
+ }
+}
+function pickHistoryView(view) {
+ const h=state.history;
+ if(!['recent','archived'].includes(view)||h.view===view||h.mutation)return;
+ h.view=view;h.editor=null;h.mutationError=null;h.announcement='';
+ loadHistory();
+}
+function openHistoryEditor(id) {
+ const h=state.history,row=h.records.find(item=>item.runId===id);
+ if(!row||h.mutation)return;
+ h.editor={id,version:row.version,draft:row.title||''};
+ h.mutationError=null;paintDrawer(state,'history');
+ const input=$('#history-title-input');input?.focus();input?.select();
+}
+async function editHistory(id,patch) {
+ const h=state.history;
+ if(h.mutation||!drawer||drawer.type!=='history')return;
+ h.mutation={id};h.mutationError=null;h.announcement='';paintDrawer(state,'history');
+ let reload=false;
+ try {
+  await api.editHistory(id,patch);
+  h.editor=null;reload=true;
+  h.announcement=Object.hasOwn(patch,'title')?'展示标题已更新。':
+    patch.archived?'已归档。可在「已归档」中恢复。':'已恢复到研究历史。';
+ }catch(error){
+  h.mutationError=error;
+  if(error.code==='HISTORY_CONFLICT'&&h.editor?.id===id)h.editor.stale=true;
+ }finally{
+  h.mutation=null;
   if(drawer?.type==='history'){
-   if(h.reload)loadHistory();
-   else paintDrawer(state,'history');
+   if(reload)loadHistory();else paintDrawer(state,'history');
   }
  }
 }
@@ -323,7 +375,7 @@ async function observe(r) {
  }finally{
   watching.delete(r.runId);
   if(visibleRun(state)===r)redraw(drawer?.type==='history');
-  if(wasActive&&TERMINAL.has(r.status)&&drawer?.type==='history')loadHistory(true);
+  if(wasActive&&TERMINAL.has(r.status)&&drawer?.type==='history'&&state.history.view==='recent'&&!state.history.mutation&&!state.history.editor)loadHistory();
  }
 }
 async function cancel(r) {
@@ -343,6 +395,23 @@ async function cancel(r) {
 document.addEventListener('input',e=>{
  if(e.target.id==='question'){recordDraft('question',e.target.value);connectQuestion();}
  if(e.target.id==='as-of')recordDraft('asOf',e.target.value);
+ if(e.target.id==='history-query')state.history.draft=e.target.value;
+ if(e.target.id==='history-title-input'&&state.history.editor)state.history.editor.draft=e.target.value;
+});
+el.addEventListener('submit',e=>{
+ if(e.target.id==='history-search'){
+  e.preventDefault();
+  const h=state.history;if(h.mutation)return;
+  h.query=h.draft.trim();h.editor=null;h.mutationError=null;h.announcement='';
+  loadHistory();return;
+ }
+ if(e.target.id==='history-rename'){
+  e.preventDefault();
+  const h=state.history,edit=h.editor;if(!edit||edit.stale||h.mutation)return;
+  const title=edit.draft.trim()||null;
+  if(title&&Array.from(title).length>80)return;
+  editHistory(edit.id,{version:edit.version,title});
+ }
 });
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!el.open&&state.mobileMarketOpen){e.preventDefault();state.mobileMarketOpen=false;redraw();$('#top [data-action=mobile-market]')?.focus();return;}
@@ -381,7 +450,24 @@ document.addEventListener('click',e=>{
  case 'drawer-close':closeDrawer();break;
  case 'open-history':reopenHistory(id);break;
  case 'open-active':reopenHistory(id,true);break;
- case 'retry-history':loadHistory();break;
+ case 'retry-history':{
+  if(state.history.mutation)break;
+  state.history.editor=null;state.history.mutationError=null;loadHistory();break;
+ }
+ case 'history-tab':pickHistoryView(id);break;
+ case 'history-more':loadHistory(true);break;
+ case 'rename-history':openHistoryEditor(id);break;
+ case 'cancel-rename':{
+  const h=state.history;if(h.mutation)break;
+  h.editor=null;h.mutationError=null;paintDrawer(state,'history');
+  Array.from(el.querySelectorAll('[data-action=rename-history]')).find(node=>node.dataset.v===id)?.focus();break;
+ }
+ case 'archive-history':
+ case 'restore-history':{
+  const row=state.history.records.find(item=>item.runId===id);
+  if(row)editHistory(id,{version:row.version,archived:action==='archive-history'});
+  break;
+ }
  case 'retry-workspace':recoverWorkspace();break;
  }
 });

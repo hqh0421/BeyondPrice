@@ -10,7 +10,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .data import DataError, get_snapshot, list_instruments, resolve_context
-from .jobs import ActiveResearchError, ConflictError, InvalidCursorError, JobRepository, NotFoundError
+from .jobs import (
+    ActiveResearchError, ConflictError, HistoryActiveError, HistoryConflictError, InvalidCursorError,
+    JobRepository, NotFoundError,
+)
 from .worker import ResearchWorker, SCOPE
 
 
@@ -71,7 +74,11 @@ def make_handler(
                         raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
                     if method == "GET" and path.rstrip("/") in {"/api/v1/research-runs", "/api/v1/research-workspace"} and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "本机研究列表不支持查询参数。")
-                    status, data = self._route(method, path, parse_qs(uri.query, max_num_fields=8))
+                    if method == "POST" and path.startswith("/api/v1/research-history/") and uri.query:
+                        raise Problem(400, "UNEXPECTED_QUERY", "历史编辑不支持查询参数。")
+                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") == "/api/v1/research-history",
+                                     max_num_fields=8, errors="strict")
+                    status, data = self._route(method, path, query)
                     self._json(status, data)
                 elif method in {"GET", "HEAD"}:
                     self._static(path, method == "HEAD")
@@ -83,11 +90,15 @@ def make_handler(
                 status = 404 if exc.code.startswith("UNKNOWN_") else 422
                 self._error(status, exc.code, "找不到演示资料或资料范围有误。")
             except InvalidCursorError:
-                self._error(422, "INVALID_CURSOR", "游标不属于这个作业，或格式不正确。")
+                self._error(422, "INVALID_CURSOR", "游标与当前列表或作业不匹配，或格式不正确。")
             except NotFoundError:
                 self._error(404, "NOT_FOUND", "找不到本地记录。")
             except ActiveResearchError:
                 self._error(409, "INSTRUMENT_BUSY", "该标的已有未结束的任务；可继续查看原任务。")
+            except HistoryConflictError:
+                self._error(409, "HISTORY_CONFLICT", "历史记录已在其他窗口更新，请刷新后再修改。")
+            except HistoryActiveError:
+                self._error(409, "HISTORY_ACTIVE", "未结束的研究不能重命名或归档。")
             except ConflictError:
                 self._error(409, "CONFLICT", "请求与已有幂等键或作业状态冲突。")
             except (UnicodeError, ValueError):
@@ -146,6 +157,15 @@ def make_handler(
                 return 200, {"instruments": list_instruments(), "synthetic": True}
             if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
                 return 200, get_snapshot(self._id(tail[1]))
+            if method == "GET" and tail == ["research-history"]:
+                if set(qs) - {"view", "q", "after"} or any(len(values) != 1 for values in qs.values()):
+                    raise Problem(400, "UNEXPECTED_QUERY", "历史列表只支持 view、q、after，且不得重复。")
+                view = qs.get("view", ["recent"])[0]
+                query = qs.get("q", [""])[0]
+                cursor = qs.get("after", [None])[0]
+                return 200, {**repo.history_page(SCOPE, view, query, cursor), "synthetic": True}
+            if method == "POST" and len(tail) == 2 and tail[0] == "research-history":
+                return 200, {"run": repo.edit_history(SCOPE, self._id(tail[1]), self._read_json()), "synthetic": True}
             if method == "GET" and tail == ["research-workspace"]:
                 known = {item["id"] for item in list_instruments()}
                 return 200, {**repo.workspace_runs(SCOPE, known), "synthetic": True}

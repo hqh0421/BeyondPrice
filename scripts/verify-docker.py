@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import time
+from urllib.parse import urlencode
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,6 +102,28 @@ def exercise(port, recreate):
     require(request(workspace)["active"] == [], "workspace kept a completed job active")
     require(len(request("/api/v1/research-runs")["runs"]) == 3, "recovery created another report")
 
+    history_api = "/api/v1/research-history"
+    target = history_api + "/" + fresh["run_id"]
+    report_path = "/api/v1/research-runs/" + fresh["run_id"]
+    original = request(report_path)
+    frozen_evidence = request(report_path + "/evidence")
+    headers = {"Content-Type": "application/json"}
+    title = "验收展示标题 %_"
+    changed = request(target, body={"title": title, "version": 0}, headers=headers)["run"]
+    require(changed["version"] == 1 and changed["question"] == equity["question"], "rename altered the original question")
+    require(request(history_api + "?" + urlencode({"q": "%_"}))["runs"] == [changed], "literal search did not find renamed record")
+    request(target, body={"archived": True, "version": 0}, headers=headers, status=409)
+    archived = request(target, body={"archived": True, "version": 1}, headers=headers)["run"]
+    require(not any(row["run_id"] == fresh["run_id"] for row in request(workspace)["latest"]),
+            "archived run stayed in automatic recovery")
+    recreate()
+    require(request(history_api + "?view=archived")["runs"] == [archived], "archive changed after recreate")
+    require(request(report_path) == original and request(report_path + "/evidence") == frozen_evidence, "history changed frozen content")
+    restored = request(target, body={"archived": False, "version": 2}, headers=headers)["run"]
+    require(restored["title"] == title and not restored["archived"], "restore lost the display title")
+    require(request(history_api + "?view=archived")["runs"] == [] and
+            request(history_api + "?" + urlencode({"q": "%_"}))["runs"] == [restored], "restored record missing")
+
 
 def main():
     # Do not let an inherited remote engine or builder receive the local build.
@@ -136,7 +159,7 @@ def main():
     finally:
         # Only this invocation's randomly named Compose project and test volume.
         compose("down", "--volumes", "--rmi", "local")
-    print("PASS: loopback, Web assets, boundaries, both markets, recent history, original job recovery, evidence and idempotency after recreation")
+    print("PASS: loopback, Web assets, boundaries, both markets, recent history search and archive, original job recovery, evidence and idempotency after recreation")
 
 
 if __name__ == "__main__":

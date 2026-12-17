@@ -5,6 +5,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -23,6 +24,14 @@ class ActiveResearchError(ConflictError):
     """A different research request is already active for this instrument."""
 
 
+class HistoryConflictError(ConflictError):
+    """Another editor changed this history display record."""
+
+
+class HistoryActiveError(ConflictError):
+    """Only terminal research can be managed as history."""
+
+
 class NotFoundError(Exception):
     """The requested object does not exist in the authenticated scope."""
 
@@ -34,10 +43,11 @@ class InvalidCursorError(ValueError):
 _TERMINAL = frozenset({"succeeded", "partial", "failed", "cancelled"})
 RECENT_RUNS_LIMIT = 30
 RECOVERY_ACTIVE_LIMIT = 30
+HISTORY_PAGE_SIZE = 20
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS research_runs (
         run_id TEXT PRIMARY KEY, scope TEXT NOT NULL, idempotency_key TEXT NOT NULL,
-        payload TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL, instrument_id TEXT,
+        payload TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL, instrument_id TEXT, question TEXT,
         UNIQUE (scope, idempotency_key)
     )""",
     """CREATE TABLE IF NOT EXISTS jobs (
@@ -51,6 +61,11 @@ _SCHEMA = (
     )""",
     """CREATE INDEX IF NOT EXISTS research_runs_recent
         ON research_runs(scope, created_at DESC, run_id DESC)""",
+    """CREATE TABLE IF NOT EXISTS research_history (
+        run_id TEXT PRIMARY KEY REFERENCES research_runs(run_id),
+        title TEXT, archived INTEGER NOT NULL CHECK(archived IN (0,1)),
+        version INTEGER NOT NULL CHECK(version > 0)
+    )""",
     """CREATE TABLE IF NOT EXISTS job_events (
         job_id TEXT NOT NULL REFERENCES jobs(job_id), sequence INTEGER NOT NULL,
         event_type TEXT NOT NULL, status TEXT NOT NULL, occurred_at TEXT NOT NULL,
@@ -120,6 +135,32 @@ def _decode_cursor(job_id: str, after: str | None) -> int:
     return sequence
 
 
+def _history_binding(view: str, query: str) -> str:
+    return sha256((view + "\0" + query).encode()).hexdigest()[:24]
+
+
+def _history_cursor(view: str, query: str, created: str, run_id: str) -> str:
+    return urlsafe_b64encode(f"1|{_history_binding(view, query)}|{created}|{run_id}".encode("ascii")).decode("ascii").rstrip("=")
+
+
+def _history_after(view: str, query: str, cursor: str | None) -> tuple[str, str] | None:
+    if cursor is None:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{80,160}", cursor):
+        raise InvalidCursorError("invalid history cursor")
+    try:
+        _, _, created, run_id = urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii").split("|")
+        if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+            raise ValueError
+        if _time_text(datetime.fromisoformat(created).timestamp()) != created:
+            raise ValueError
+        if _history_cursor(view, query, created, run_id) != cursor:
+            raise ValueError
+    except (ValueError, UnicodeError, OverflowError, OSError) as exc:
+        raise InvalidCursorError("invalid history cursor") from exc
+    return created, run_id
+
+
 class JobRepository:
     """An on-disk SQLite repository; caller supplies an authenticated user scope.
 
@@ -138,13 +179,30 @@ class JobRepository:
             conn.execute("BEGIN IMMEDIATE")
             for statement in _SCHEMA:
                 conn.execute(statement)
-            self._ensure_instrument_index(conn)
+            self._ensure_search_fields(conn)
 
     @staticmethod
-    def _ensure_instrument_index(conn: sqlite3.Connection) -> None:
+    def _ensure_search_fields(conn: sqlite3.Connection) -> None:
         fields = {row["name"] for row in conn.execute("PRAGMA table_info(research_runs)")}
         if "instrument_id" not in fields:
             conn.execute("ALTER TABLE research_runs ADD COLUMN instrument_id TEXT")
+        if "question" not in fields:
+            conn.execute("ALTER TABLE research_runs ADD COLUMN question TEXT")
+        conn.execute("""CREATE INDEX IF NOT EXISTS research_runs_missing_question
+                        ON research_runs(run_id) WHERE question IS NULL""")
+        after = ""
+        while rows := conn.execute(
+            """SELECT run_id, payload FROM research_runs
+               WHERE question IS NULL AND run_id>? ORDER BY run_id LIMIT 200""",
+            (after,),
+        ).fetchall():
+            after = rows[-1]["run_id"]
+            updates = []
+            for row in rows:
+                question = json.loads(row["payload"]).get("question")
+                if isinstance(question, str) and not any(0xD800 <= ord(ch) <= 0xDFFF for ch in question):
+                    updates.append((question, row["run_id"]))
+            conn.executemany("UPDATE research_runs SET question=? WHERE run_id=?", updates)
         # Existing databases (and rows written during a rollback to older code)
         # carry their instrument inside payload. Backfill once in bounded batches.
         conn.execute("""CREATE INDEX IF NOT EXISTS research_runs_missing_instrument
@@ -230,6 +288,9 @@ class JobRepository:
             instrument = _label(instrument, "instrument")
         elif not isinstance(instrument, str) or not instrument:
             instrument = None
+        question = payload.get("question")
+        if not isinstance(question, str) or any(0xD800 <= ord(ch) <= 0xDFFF for ch in question):
+            question = None
         with self._connection("BEGIN IMMEDIATE") as conn:
             existing = conn.execute(
                 """SELECT r.run_id, j.job_id, j.status, r.payload
@@ -256,9 +317,9 @@ class JobRepository:
             run_id, job_id = uuid4().hex, uuid4().hex
             timestamp = _time_text(self._now())
             conn.execute(
-                """INSERT INTO research_runs(run_id, scope, idempotency_key, payload, created_at, instrument_id)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (run_id, scope, idempotency_key, encoded, timestamp, instrument),
+                """INSERT INTO research_runs(run_id, scope, idempotency_key, payload, created_at, instrument_id, question)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (run_id, scope, idempotency_key, encoded, timestamp, instrument, question),
             )
             conn.execute("INSERT INTO jobs(job_id, run_id, status, updated_at) VALUES (?, ?, 'queued', ?)",
                          (job_id, run_id, timestamp))
@@ -288,6 +349,7 @@ class JobRepository:
                 """SELECT r.run_id, j.job_id, j.status, r.created_at, r.payload
                    FROM research_runs r JOIN jobs j USING(run_id)
                    WHERE r.scope=? AND j.status IN ('succeeded','partial','failed','cancelled')
+                     AND NOT EXISTS (SELECT 1 FROM research_history h WHERE h.run_id=r.run_id AND h.archived=1)
                    ORDER BY r.created_at DESC, r.run_id DESC LIMIT ?""",
                 (_label(scope, "scope"), RECENT_RUNS_LIMIT),
             ).fetchall()
@@ -306,6 +368,92 @@ class JobRepository:
             **{field: row[field] for field in fields},
             "instrument_id": instrument[:360], "question": question[:500], "as_of": point[:64],
         }
+
+    def history_page(self, scope: str, view: str, query: str, cursor: str | None) -> dict[str, Any]:
+        scope = _label(scope, "scope")
+        if view not in {"recent", "archived"} or len(query) > 80 or any(
+                ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in query):
+            raise ValueError("invalid history search")
+        query = query.strip()
+        after = _history_after(view, query, cursor)
+        where = ["r.scope=?", "j.status IN ('succeeded','partial','failed','cancelled')",
+                 "COALESCE(h.archived,0)=?", "r.instrument_id IS NOT NULL", "r.question IS NOT NULL"]
+        params: list[Any] = [scope, int(view == "archived")]
+        if query:
+            where.append("""(instr(lower(COALESCE(h.title,'')),lower(?))>0 OR
+                             instr(lower(r.question),lower(?))>0 OR instr(lower(r.instrument_id),lower(?))>0)""")
+            params.extend([query] * 3)
+        if after:
+            where.append("(r.created_at, r.run_id) < (?, ?)")
+            params.extend(after)
+        with self._connection() as conn:
+            rows = conn.execute(
+                """SELECT r.run_id, j.job_id, j.status, r.created_at, r.payload, h.title,
+                          COALESCE(h.archived,0) AS archived, COALESCE(h.version,0) AS version
+                   FROM research_runs r JOIN jobs j USING(run_id) LEFT JOIN research_history h USING(run_id)
+                   WHERE """ + " AND ".join(where) +
+                """ ORDER BY r.created_at DESC, r.run_id DESC LIMIT ?""", (*params, HISTORY_PAGE_SIZE + 1),
+            ).fetchall()
+        visible = rows[:HISTORY_PAGE_SIZE]
+        runs = [entry for row in visible if (entry := self._history_summary(row)) is not None]
+        next_cursor = None
+        if len(rows) > HISTORY_PAGE_SIZE:
+            last = visible[-1]
+            next_cursor = _history_cursor(view, query, last["created_at"], last["run_id"])
+        return {"runs": runs, "next_cursor": next_cursor}
+
+    @classmethod
+    def _history_summary(cls, row: sqlite3.Row) -> dict[str, Any] | None:
+        summary = cls._summary(row)
+        if summary is None:
+            return None
+        return {**summary, "title": row["title"], "archived": bool(row["archived"]), "version": row["version"]}
+
+    def edit_history(self, scope: str, run_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        scope = _label(scope, "scope")
+        run_id = _label(run_id, "run ID")
+        expected = patch.get("version")
+        if (set(patch) not in ({"version", "title"}, {"version", "archived"})
+                or type(expected) is not int or not 0 <= expected < 2**53 - 1):
+            raise ValueError("invalid history edit")
+        if "title" in patch and patch["title"] is not None:
+            title = _label(patch["title"], "display title").strip()
+            if len(title) > 80:
+                raise ValueError("display title exceeds 80 characters")
+        else:
+            title = patch.get("title")
+        if "archived" in patch and type(patch["archived"]) is not bool:
+            raise ValueError("invalid archive flag")
+
+        with self._connection("BEGIN IMMEDIATE") as conn:
+            row = conn.execute(
+                """SELECT r.run_id, j.job_id, j.status, r.created_at, r.payload, h.title,
+                          COALESCE(h.archived,0) AS archived, COALESCE(h.version,0) AS version
+                   FROM research_runs r JOIN jobs j USING(run_id) LEFT JOIN research_history h USING(run_id)
+                   WHERE r.scope=? AND r.run_id=?""",
+                (scope, run_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("research run not found")
+            if row["status"] not in _TERMINAL:
+                raise HistoryActiveError("research is not terminal")
+            if row["version"] != expected:
+                raise HistoryConflictError("history metadata version changed")
+            summary = self._history_summary(row)
+            if summary is None:
+                raise NotFoundError("research record cannot be presented")
+            title = title if "title" in patch else summary["title"]
+            archived = patch.get("archived", summary["archived"])
+            if title == summary["title"] and archived == summary["archived"]:
+                return summary
+            version = expected + 1
+            conn.execute(
+                """INSERT INTO research_history (run_id,title,archived,version) VALUES (?,?,?,?)
+                   ON CONFLICT(run_id) DO UPDATE SET title=excluded.title, archived=excluded.archived,
+                                                    version=excluded.version""",
+                (run_id,title,int(archived),version),
+            )
+            return {**summary, "title": title, "archived": archived, "version": version}
 
     def workspace_runs(self, scope: str, instruments: set[str]) -> dict[str, Any]:
         """One read snapshot: active jobs and latest terminal per known instrument."""
@@ -328,6 +476,7 @@ class JobRepository:
                        FROM research_runs r JOIN jobs j USING(run_id)
                        WHERE r.scope=? AND r.instrument_id=?
                          AND j.status IN ('succeeded','partial','failed','cancelled')
+                         AND NOT EXISTS (SELECT 1 FROM research_history h WHERE h.run_id=r.run_id AND h.archived=1)
                        ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1""",
                     (scope, instrument_id),
                 ).fetchone()
