@@ -1,0 +1,21 @@
+FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
+
+ENV PYTHONPATH=/opt/beyondprice/app \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /opt/beyondprice
+RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/beyondprice
+
+COPY LICENSE docker/entrypoint.py ./
+COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py ./app/beyondprice/
+COPY app/beyondprice/data/__init__.py app/beyondprice/data/catalog.py app/beyondprice/data/fixtures.py ./app/beyondprice/data/
+COPY app/beyondprice/jobs/__init__.py ./app/beyondprice/jobs/
+COPY app/beyondprice/research/__init__.py ./app/beyondprice/research/
+COPY frontend/api.js frontend/app.js frontend/brand.svg frontend/index.html frontend/model.js frontend/styles.css frontend/view.js ./frontend/
+
+USER 10001:10001
+STOPSIGNAL SIGINT
+HEALTHCHECK --interval=10s --timeout=4s --start-period=5s --retries=3 \
+    CMD ["python", "entrypoint.py", "check"]
+CMD ["python", "entrypoint.py"]

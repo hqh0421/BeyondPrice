@@ -97,10 +97,10 @@ def make_handler(
             port = self.server.server_address[1]
             allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
             host = self.headers.get("Host", "").lower()
-            if host not in allowed:
+            if len(self.headers.get_all("Host", [])) != 1 or host not in allowed:
                 raise Problem(403, "NON_LOCAL_HOST", "仅支持 localhost 或 127.0.0.1。")
             origin = self.headers.get("Origin")
-            if origin is not None and origin.lower() != f"http://{host}":
+            if origin is not None and (len(self.headers.get_all("Origin")) != 1 or origin.lower() != f"http://{host}"):
                 raise Problem(403, "CROSS_ORIGIN", "不支持跨站请求。")
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 raise Problem(403, "CROSS_SITE", "不支持跨站请求。")
@@ -130,6 +130,14 @@ def make_handler(
             tail = parts[2:]
             if method == "GET" and tail == ["health"]:
                 return 200, {"status": "ok", "version": "0.1.0", "synthetic": True, "scope": "loopback"}
+            if method == "GET" and tail == ["ready"]:
+                try:
+                    if not worker.thread.is_alive():
+                        raise RuntimeError("worker not started")
+                    repo.pending(SCOPE, limit=1)
+                except Exception:
+                    raise Problem(503, "NOT_READY", "本地服务尚未就绪。", True) from None
+                return 200, {"status": "ready", "synthetic": True}
             if method == "GET" and tail == ["instruments"]:
                 return 200, {"instruments": list_instruments(), "synthetic": True}
             if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
@@ -227,11 +235,14 @@ def make_handler(
     return Handler
 
 
-def create_server(db: Path, port: int = 8765, *, static_root: Path | None = None, demo_wait: float = 0.4):
+def create_server(
+    db: Path, port: int = 8765, *, static_root: Path | None = None,
+    demo_wait: float = 0.4, bind_host: str = "127.0.0.1",
+):
     db.parent.mkdir(parents=True, exist_ok=True)
     repo = JobRepository(db)
     worker = ResearchWorker(repo, demo_wait)
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(repo, worker, static_root or ROOT / "frontend"))
+    server = ThreadingHTTPServer((bind_host, port), make_handler(repo, worker, static_root or ROOT / "frontend"))
     return server, worker
 
 
@@ -240,7 +251,11 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=ROOT / ".local" / "research.sqlite3")
     args = parser.parse_args(argv)
-    server, worker = create_server(args.db.resolve(), args.port)
+    serve(args.db.resolve(), args.port)
+
+
+def serve(db: Path, port: int, *, bind_host: str = "127.0.0.1"):
+    server, worker = create_server(db, port, bind_host=bind_host)
     worker.start()
     print(f"BeyondPrice 0.1.0 · synthetic pilot · http://127.0.0.1:{server.server_address[1]}", flush=True)
     try:

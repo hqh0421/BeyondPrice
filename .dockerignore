@@ -1,0 +1,19 @@
+# Runtime build inputs only. Add new modules explicitly, alongside their COPY.
+**
+!LICENSE
+!docker/entrypoint.py
+!app/beyondprice/__init__.py
+!app/beyondprice/server.py
+!app/beyondprice/worker.py
+!app/beyondprice/data/__init__.py
+!app/beyondprice/data/catalog.py
+!app/beyondprice/data/fixtures.py
+!app/beyondprice/jobs/__init__.py
+!app/beyondprice/research/__init__.py
+!frontend/api.js
+!frontend/app.js
+!frontend/brand.svg
+!frontend/index.html
+!frontend/model.js
+!frontend/styles.css
+!frontend/view.js

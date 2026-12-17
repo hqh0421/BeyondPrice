@@ -1,6 +1,21 @@
 # BeyondPrice 0.1.0 本地试用
 
-需 Python 3.11+；运行 `.\scripts\run-local.ps1` 后访问 http://127.0.0.1:8765。服务只监听 127.0.0.1，拒绝不匹配的 Host 和跨站请求。**没有生产鉴权，不适合部署到公网或供多人访问。**
+**没有生产鉴权，只供本机单人试用。** 同源前端与 API 只接受对应端口的 localhost / 127.0.0.1，拒绝跨站请求。不要反代到公网、改为对外发布或挂入共享容器网络。
+
+## 启动与复验
+
+在仓库根目录执行，默认访问 http://127.0.0.1:8765。两种方式选一种：
+
+- **Docker Desktop（Linux 容器）或本机 Docker Engine**：`docker compose up -d --build --wait`，用 `docker compose ps` 查看是否 healthy，并从宿主机打开 [/api/v1/ready](http://127.0.0.1:8765/api/v1/ready)。启动只需 Docker 和支持 `--wait` 的 Compose；固定摘要的 Python 3.12 基础镜像不在缓存时需先下载。代码更新后重复运行启动命令。日志用 `docker compose logs --tail=30 workspace` 查看。
+- **原生 Python 3.11+**：Windows 运行 `.\scripts\run-local.ps1`，可用 `-Port 18765` 换端口。其他平台可设置 `PYTHONPATH=app` 再运行 `python -m beyondprice.server`。原生服务始终绑定 127.0.0.1，默认写入 `.local`。
+
+Docker 端口冲突时，PowerShell 在启动前运行 `$env:BP_PORT='18765'`，随后改用 http://127.0.0.1:18765。选择 1024–65535 内空闲端口；容器与宿主端口须一致，不能只修改端口映射。Compose 在项目独立网桥中启动一个非 root 进程，根文件系统只读；仅宿主 127.0.0.1 发布端口。应用不调用外部模型或行情源，网桥本身并非断网沙箱。
+
+Docker 使用项目专属的 `research` 命名卷，挂载于 `/var/lib/beyondprice`。SQLite 保存问题、作业和证据，**并非加密存储，请勿输入敏感内容**。运行 `docker compose down` 停止并保留卷；同一项目重建后可按原 run_id 读回记录。不可随意使用 `down -v`，这会删除卷。Docker 和原生数据互不共享。
+
+开发者可用宿主 Python 3.11+ 执行 `python scripts/verify-docker.py`。脚本使用随机项目名、临时端口和专用卷，从宿主机检查页面、同源边界、A 股证据、BTC 缺口，再替换容器核对报告、证据和幂等记录，最后只回收本次验收资源。新增运行文件时须同时更新 `.dockerignore` 和 `Dockerfile` 的显式清单，否则镜像中不可见。
+
+## 合成样本
 
 A 股样例：标的 DEMO-CN-EQUITY-A。合成报告在 2026-12-14T01:00:00Z 首次可见，2026-12-18T01:00:00Z 更正；更正生成新快照，旧研究保留当时资料。
 BTC 样例：标的 BTC-USDT。合成场所与交易对固定；2026-12-17T07:00:00Z 有缺口，07:05Z 同场所确认后才可作窗口比较。合成报价不代表现实市场价格。建议用资料时点比较几个结果。
@@ -8,10 +23,11 @@ BTC 样例：标的 BTC-USDT。合成场所与交易对固定；2026-12-17T07:00
 | 本机 API | 说明 |
 | --- | --- |
 | GET /api/v1/health, GET /api/v1/instruments | 服务和合成标的 |
+| GET /api/v1/ready | 工作线程存活且能查询 SQLite 时 200，否则 503；非交易或行情检查 |
 | POST /api/v1/research-runs | JSON instrument_id 和 question，as_of 可选，需 Idempotency-Key |
 | GET /api/v1/research-runs/{id}, GET /api/v1/research-runs/{id}/evidence | 作业对应报告与冻结证据 |
 | GET /api/v1/jobs/{id}, GET /api/v1/jobs/{id}/events?after=… | 状态和基于游标的进度 |
 | POST /api/v1/jobs/{id}/cancel | 停止未完成的本地作业；已完成则保留真实终态 |
 | GET /api/v1/snapshots/{id} | 读取固定的合成快照 |
 
-前端与 API 同源，运行数据放 .local，测试不会修改旧金融项目。verified 是合成数据内部能核对，limited 表示有可核事实但资料不全，abstained 是证据或请求不满足条件；都不是预测或投资建议。当前没有真实行情、账户、模型或下单接口。
+verified 是合成数据内部能核对，limited 表示有可核事实但资料不全，abstained 是证据或请求不满足条件；都不是预测或投资建议。当前没有真实行情、账户、模型或下单接口。

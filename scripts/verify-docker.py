@@ -1,0 +1,114 @@
+"""Exercise the published port and a disposable SQLite volume on the local Docker engine."""
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import time
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def exercise(port, recreate):
+    def request(path, *, body=None, headers=None, status=200):
+        con = HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            payload = json.dumps(body).encode() if body is not None else None
+            con.request("POST" if payload else "GET", path, payload, headers or {})
+            response = con.getresponse()
+            raw = response.read()
+            require(response.status == status, f"{path}: expected {status}, got {response.status}")
+            if path.startswith("/api/"):
+                obj = json.loads(raw)
+                if status < 300:
+                    require(obj.get("synthetic") is True, f"{path}: missing synthetic marker")
+                return obj
+            return raw
+        finally:
+            con.close()
+
+    require(request("/api/v1/ready")["status"] == "ready", "not ready")
+    for file in ["index.html", "app.js", "styles.css"]:
+        path = "/" if file == "index.html" else "/" + file
+        require(request(path) == (ROOT / "frontend" / file).read_bytes(), f"stale {file}")
+    request("/api/v1/health", headers={"Host": "other.invalid"}, status=403)
+    request("/api/v1/health", headers={"Origin": "https://other.invalid"}, status=403)
+    request("/api/v1/health", headers={"Sec-Fetch-Site": "cross-site"}, status=403)
+    request("/.git/config", status=404)
+
+    def submit(body):
+        headers = {"Content-Type": "application/json", "Idempotency-Key": body["instrument_id"],
+                   "Origin": f"http://127.0.0.1:{port}"}
+        return request("/api/v1/research-runs", body=body, headers=headers, status=202)
+
+    def run(body, expected):
+        receipt = submit(body)
+        require(receipt["replayed"] is False, "expected an empty verification database")
+        path = "/api/v1/research-runs/" + receipt["run_id"]
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            current = request(path)
+            if current["status"] in {"succeeded", "partial", "cancelled", "failed"}:
+                require(current["report"]["result"] == expected, "wrong research result")
+                return path, current
+            time.sleep(0.1)
+        raise TimeoutError("research worker did not settle")
+
+    equity = {"instrument_id": "DEMO-CN-EQUITY-A", "as_of": "2026-12-14T01:00:00Z", "question": "现金流是多少"}
+    path, report = run(equity, "verified")
+    evidence = request(path + "/evidence")
+    require(evidence["evidence"], "no frozen evidence")
+    run({"instrument_id": "BTC-USDT", "as_of": "2026-12-17T07:00:00Z", "question": "比特币现货价格变化"}, "limited")
+    recreate()
+    require(request(path) == report, "report changed after container replacement")
+    require(request(path + "/evidence") == evidence, "evidence changed after container replacement")
+    repeated = submit(equity)
+    require(repeated["replayed"] and repeated["run_id"] == report["run_id"], "lost idempotency")
+
+
+def main():
+    # Do not let an inherited remote engine or builder receive the local build.
+    for override in ("DOCKER_HOST", "BUILDX_BUILDER", "BUILDKIT_HOST"):
+        require(not os.getenv(override), f"unset {override} and select a local Docker context first")
+    context = subprocess.check_output(["docker", "context", "show"], text=True).strip()
+    endpoint = subprocess.check_output(
+        ["docker", "context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}"], text=True
+    ).strip()
+    require(endpoint.startswith(("unix:///", "npipe:////./pipe/")), "select a local Docker context first")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    project = "bpcheck-" + uuid4().hex[:12]
+    print(f"Local Docker verification: {project} on 127.0.0.1:{port}", flush=True)
+    env = dict(os.environ, BP_PORT=str(port), COMPOSE_DISABLE_ENV_FILE="1")
+
+    def compose(*args, capture=False):
+        return subprocess.run(
+            ["docker", "--context", context, "compose", "-f", "compose.yaml", "-p", project, *args],
+            cwd=ROOT, env=env, check=True, text=True, stdout=subprocess.PIPE if capture else None
+        ).stdout
+
+    def start(*args):
+        compose("up", "-d", "--wait", "--wait-timeout", "60", *args)
+        published = compose("port", "workspace", str(port), capture=True).strip()
+        require(published == f"127.0.0.1:{port}", "unexpected published address")
+
+    try:
+        compose("build", "--builder", "default")
+        start("--no-build")
+        exercise(port, lambda: start("--no-build", "--force-recreate"))
+    finally:
+        # Only this invocation's randomly named Compose project and test volume.
+        compose("down", "--volumes", "--rmi", "local")
+    print("PASS: loopback, Web assets, boundaries, both markets, evidence and idempotency after recreation")
+
+
+if __name__ == "__main__":
+    main()
