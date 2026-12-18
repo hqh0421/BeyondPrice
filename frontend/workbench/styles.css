@@ -469,4 +469,8 @@ input:focus-visible,#sidebar-note:focus-visible{outline:2px solid var(--main);ou
 .live-market-trigger{border:1px solid var(--line);padding:5px 9px;font-size:12px}
 .bp-official-mode .rail-watch{display:none}
 
-#rail .rail-nav,#rail .rail-watch{flex:0 1 auto;min-height:0;overflow:auto;scrollbar-width:thin}#rail .rail-watch{max-height:34dvh}#rail .rail-foot{flex:none}.rail-list .rail-watch-more{justify-content:flex-start;font-weight:650}
+#rail .rail-nav{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin}
+#rail .rail-foot{flex:none}.rail-group{display:grid;gap:1px}.rail-group+.rail-group{margin-top:3px}
+.rail-count{margin-left:auto;margin-right:10px;font-size:11px;border-radius:4px;color:var(--soft);font-variant-numeric:tabular-nums}
+.rail-system{display:flex;align-items:center;gap:2px}.rail-system .rail-utility{flex:0 0 32px;width:32px;justify-content:center;padding:5px}
+@media(min-width:731px){.rail-fold .rail-count{display:none}.rail-fold .rail-system{display:grid;gap:0}.rail-fold .rail-system .rail-utility{width:100%}}

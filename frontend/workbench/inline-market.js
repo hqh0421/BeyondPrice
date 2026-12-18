@@ -30,7 +30,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const labelAttempts=new Map();let labelsBusy=false,labelTimer=0;
  function queueLabels(){
   if(labelTimer||labelsBusy||loading||corporateRequest||baoRequest||stockSearchRequest)return;
-  const keys=[...new Set([kind==='stock'?symbol:'',...(page()==='market'?[]:watch)])].filter(k=>stock.test(k)&&!names.has(k)&&Date.now()-(labelAttempts.get(k)||0)>300000).slice(0,20);
+  const keys=[...new Set([kind==='stock'?symbol:'',...(page()==='market'&&!drawer()?.open?[]:watch)])].filter(k=>stock.test(k)&&!names.has(k)&&Date.now()-(labelAttempts.get(k)||0)>300000).slice(0,20);
   if(!keys.length)return;
   labelTimer=setTimeout(async()=>{
    labelTimer=0;if(loading||corporateRequest||baoRequest||stockSearchRequest)return;
@@ -41,7 +41,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     const res=await fetch('/api/v1/ticker-labels',{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbols:wanted}),signal:AbortSignal.timeout(12000)});
     if(!res.ok)return;const v=await res.json();if(v?.source!=='HiThink Financial-API'||v.market!=='CN_A'||v.synthetic!==false||!Array.isArray(v.items))return;
     for(const row of v.items){if(wanted.includes(row?.symbol)&&validName(row.name))names.set(row.symbol,row.name);}
-    batchAccepted=true;persistNames();rail();
+    batchAccepted=true;persistNames();rail();paintDrawer();
     for(const row of body.querySelectorAll('.bp-list-row')){const k=row.querySelector('[data-symbol]')?.dataset.symbol;if(!k)continue;
      row.querySelector('.bp-identity b').textContent=displayName(k);row.querySelector('.bp-row-actions [data-official="open-watch"]').setAttribute('aria-label',window.BPDisplay.copy('查看 ')+displayName(k)+window.BPDisplay.copy(' 档案'));row.querySelector('[data-official="remove-watch"]').setAttribute('aria-label',window.BPDisplay.copy('移除 ')+displayName(k));}
     if(pages[page()]&&page()!=='watch'&&kind==='stock'&&symbol){const title=body.querySelector(page()==='market'?'[data-market-instrument-name]':'#official-title');if(title)title.textContent=displayName(symbol);}
@@ -466,16 +466,32 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   paintCorporate();paintBao();paintDerivatives();paintFiling();paintStockSearch();
  }
  function rail(){
-  const out=document.querySelector('[data-real-watch]');if(!out)return;
-  const current=kind==='crypto'?'BTC-USDT':symbol;
-  const keys=[...watch].reverse().slice(0,6);
-  if(watch.has(current)&&!keys.includes(current))keys.splice(5,1,current);
-  out.innerHTML=watch.size?keys.map(x=>'<button type="button" data-official="rail-watch" data-symbol="'+esc(x)+'" aria-pressed="'+(x===current)+'"><span><b>'+esc(displayName(x))+'</b><small>'+esc(venueLabel(x))+'</small></span></button>').join('')+(watch.size>keys.length?window.BPDisplay.copy('<button type="button" class="rail-watch-more" data-page="watch">查看全部（')+watch.size+'）</button>':''):window.BPDisplay.copy('<p class="sub">还没有自选。</p>');
+  const out=document.querySelector('[data-watch-count]');if(out)out.textContent=String(watch.size);
+
  }
+ let drawerFilter='all',drawerFind='';
+ const drawer=()=>body.querySelector('[data-market-watch-drawer]');
+ function paintDrawer(){
+  const d=drawer(),out=d?.querySelector('[data-drawer-rows]');if(!out||!d.open)return;
+  const q=drawerFind.trim().normalize('NFKC').toUpperCase();
+  const rows=[...watch].reverse().filter(k=>(drawerFilter==='all'||(drawerFilter==='crypto')===isCryptoKey(k))&&
+   (!q||k.includes(q)||displayName(k).normalize('NFKC').toUpperCase().includes(q)));
+  d.querySelectorAll('[data-drawer-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.drawerFilter===drawerFilter)));
+  const meta=d.querySelector('[data-drawer-count]');meta.textContent=rows.length+t(' 个匹配',' matches');
+  const focused=out.contains(document.activeElement)?document.activeElement.dataset.symbol:null;
+  out.innerHTML=rows.length?rows.map(k=>'<li><button type="button" data-official="drawer-pick" data-symbol="'+esc(k)+'"'+(currentKey()===k?' aria-current="true"':'')+'><span><b>'+esc(displayName(k))+'</b><small>'+esc(venueLabel(k))+'</small></span><span aria-hidden="true">›</span></button></li>').join(''):
+   '<li class="sub">'+(watch.size?t('没有符合条件的自选。','No matching watchlist items.'):t('还没有自选。可从「管理自选」添加。','No watchlist items. Add them in Manage watchlist.'))+'</li>';
+  if(focused)out.querySelector('[data-symbol="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});
+ }
+ function drawerShell(){
+  const chips=[['all',t('全部','All')],['stock',t('A 股','A-shares')],['crypto',t('加密货币','Crypto')]];
+  return '<dialog class="bp-market-drawer" data-market-watch-drawer aria-labelledby="bp-drawer-title"><header><div><h2 id="bp-drawer-title">'+t('我的自选','Watchlist')+'</h2><p class="sub">'+t('选择标的，在当前行情页看走势。','Select an instrument to view it without leaving Markets.')+'</p></div><button type="button" class="outline" data-official="close-market-watch" aria-label="'+t('关闭自选','Close watchlist')+'">×</button></header><div class="bp-drawer-controls"><label for="bp-drawer-input">'+t('筛选现有自选','Filter your watchlist')+'</label><input type="search" id="bp-drawer-input" data-drawer-input maxlength="40" autocomplete="off" placeholder="'+t('按名称或代码筛选','Name or ticker')+'"><div class="bp-filters" aria-label="'+t('市场筛选','Market filter')+'">'+chips.map(([k,l])=>'<button type="button" data-official="drawer-filter" data-drawer-filter="'+k+'">'+l+'</button>').join('')+'</div></div><p class="sub bp-drawer-count" role="status" data-drawer-count></p><ul class="bp-drawer-rows" data-drawer-rows></ul><footer><button type="button" class="outline" data-page="watch">'+t('管理自选','Manage watchlist')+'</button></footer></dialog>';
+ }
+
  function drawMarket(){
   const picked=kind==='crypto'||stock.test(symbol);
-  body.innerHTML='<div class="official-workspace bp-market-dashboard"><header class="pro-title"><div class="eyebrow">'+t('行情','Markets')+'</div><h1 id="official-title" tabindex="-1">'+t('行情看板','Market dashboard')+'</h1><p class="sub">'+t('先看市场，再看标的。快照、历史 K 线和日度宏观数据按各自口径显示。','See the market first, then the instrument. Snapshots, historical bars and daily macro observations are distinct.')+'</p></header>'+
-   '<section data-market-board></section><section id="market-instrument" aria-labelledby="market-instrument-title" tabindex="-1"><header class="bp-market-instrument-head"><div><h2 id="market-instrument-title">'+t('标的行情','Instrument quotes')+'</h2><p class="sub" data-market-instrument-name>'+esc(picked?name():t('搜索或从左侧自选选一只标的。','Search or open a watchlist instrument.'))+'</p></div>'+
+  body.innerHTML='<div class="official-workspace bp-market-dashboard"><header class="pro-title"><div class="eyebrow">'+t('行情','Markets')+'</div><h1 id="official-title" tabindex="-1">'+t('行情看板','Market dashboard')+'</h1><p class="sub">'+t('先看市场，再看标的。快照、历史 K 线和日度宏观数据按各自口径显示。','See the market first, then the instrument. Snapshots, historical bars and daily macro observations are distinct.')+'</p><button class="outline bp-drawer-open" type="button" data-official="open-market-watch" aria-haspopup="dialog">'+t('打开自选','Open watchlist')+'</button></header>'+
+   '<section data-market-board></section>'+drawerShell()+'<section id="market-instrument" aria-labelledby="market-instrument-title" tabindex="-1"><header class="bp-market-instrument-head"><div><h2 id="market-instrument-title">'+t('标的行情','Instrument quotes')+'</h2><p class="sub" data-market-instrument-name>'+esc(picked?name():t('搜索或从左侧自选选一只标的。','Search or open a watchlist instrument.'))+'</p></div>'+
    '<div class="toggle" aria-label="'+t('标的市场','Instrument market')+'"><button type="button" data-official="stock" aria-pressed="'+(kind==='stock')+'">'+t('A 股','A-shares')+'</button><button type="button" data-official="crypto" aria-pressed="'+(kind==='crypto')+'">'+t('加密货币','Crypto')+'</button></div></header>'+
    (kind==='stock'?searchForm(input)+'<div id="official-stock-results"></div>':'')+'<div id="official-output" class="official-output"></div></section></div>';
   paint();
@@ -535,7 +551,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
   return true;
  }
- body.addEventListener('input',e=>{if(e.target.id==='official-symbol'){if(page()==='watch')watchQuery=e.target.value;else input=e.target.value;stopStockSearch();paintStockSearch();}});
+ body.addEventListener('input',e=>{if(e.target.matches('[data-drawer-input]')){drawerFind=e.target.value;paintDrawer();return;}if(e.target.id==='official-symbol'){if(page()==='watch')watchQuery=e.target.value;else input=e.target.value;stopStockSearch();paintStockSearch();}});
  body.addEventListener('submit',e=>{
   if(e.target.id==='filing-version-form'){e.preventDefault();loadFiling(e.target.querySelector('input').value);return;}
   if(e.target.id!=='official-stock-form')return;
@@ -551,6 +567,19 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    case 'choose-stock':{
     const code=b.dataset.symbol,r=stockSearchResult?.items?.find(x=>x.symbol===code);if(!r)break;
     names.set(code,r.name);if(watch.has(code))persistNames();if(page()==='watch')addKey(code);else openStock(code);break;
+   }
+   case 'open-market-watch':{
+    const d=drawer();if(!d||d.open)return;
+    drawerFind='';drawerFilter='all';d.querySelector('[data-drawer-input]').value='';d.showModal();
+    d.addEventListener('close',()=>{if(page()==='market'&&d.isConnected)focusAction('open-market-watch');},{once:true});
+    paintDrawer();queueLabels();d.querySelector('[data-drawer-input]').focus();break;
+   }
+   case 'close-market-watch':drawer()?.close();break;
+   case 'drawer-filter':if(drawer()?.open&&['all','stock','crypto'].includes(b.dataset.drawerFilter)){drawerFilter=b.dataset.drawerFilter;paintDrawer();}break;
+   case 'drawer-pick':{
+    const d=drawer(), key=b.dataset.symbol;if(!d?.open||!watch.has(key))return;
+    d.close();select(key);rerender();load();
+    const detail=body.querySelector('#market-instrument');detail?.focus({preventScroll:true});detail?.scrollIntoView({block:'start'});break;
    }
    case 'begin-add':adding=true;addMarket=watchFilter==='crypto'?'crypto':'stock';watchQuery='';stopStockSearch();rerender();(body.querySelector('#official-symbol')||body.querySelector('[data-official="finish-add"]'))?.focus();break;
    case 'finish-add':adding=false;watchQuery='';stopStockSearch();rerender();focusAction('begin-add');break;
@@ -574,7 +603,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    case 'report':report=true;paint();body.querySelector('[data-official="report"]')?.focus();break;
   }
  });
- body.addEventListener('keydown',e=>{if(page()==='watch'&&adding&&e.key==='Escape'){e.preventDefault();adding=false;watchQuery='';stopStockSearch();rerender();focusAction('begin-add');}});
+ body.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawer()?.open){e.preventDefault();drawer()?.close();return;}if(page()==='watch'&&adding&&e.key==='Escape'){e.preventDefault();adding=false;watchQuery='';stopStockSearch();rerender();focusAction('begin-add');}});
  document.addEventListener('bp:live-settings-changed',()=>{stopCorporate(true);stopBao(true);stop();if(pages[page()]&&!suspended)load();});
  return {draw,rail};
 };

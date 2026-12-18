@@ -10,17 +10,24 @@ function read(k,d){try{return JSON.parse(localStorage.getItem(k))??d;}catch{retu
 function write(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}}
 const prefs=read(prefsKey,{})||{}, restored=read(notesKey,[]);
 const notes=Array.isArray(restored)?restored.filter(x=>typeof x?.text==='string'&&typeof x?.time==='string').slice(0,100):[];
-const shared=['chat','profile','watch','journal','market'];
-const pro=['lab','backtest','strategy','portfolio'];
+const pro=['lab','backtest','strategy'];
 let page=location.hash==='#display-preferences'?'preferences':'chat', tier=prefs.tier==='desk'?'desk':'learn', fold=false, mobile=false;
 let activePrefs='display';
 const mq=matchMedia('(max-width: 730px)');
-const menu=k=>'<button type="button" class="rail-item" data-page="'+k+'" title="'+paths[k][0]+'" '+(page===k?'aria-current="page"':'')+'>'+icon(paths[k][1])+'<span>'+paths[k][0]+'</span></button>';
+const t=window.BPDisplay.tr;
+const menu=(k,short=false)=>{
+ const label=k==='portfolio'?t('资产与账户','Assets & accounts'):k==='watch'?t('自选','Watchlist'):paths[k][0];
+ const current=page===k||k==='portfolio'&&page==='connections'||k==='watch'&&page==='profile';
+ return '<button type="button" class="rail-item'+(short?' rail-utility':'')+'" data-page="'+k+'" title="'+label+'" aria-label="'+label+'" '+(current?'aria-current="page"':'')+'>'+icon(paths[k][1])+(!short?'<span>'+label+'</span>':'')+(k==='watch'?'<small data-watch-count class="rail-count" aria-hidden="true"></small>':'')+'</button>';
+};
+const navGroup=(title,keys)=>'<section class="rail-group"><div class="rail-caption">'+title+'</div>'+keys.map(k=>menu(k)).join('')+'</section>';
 const heading=(k,line)=>window.BPDisplay.copy('<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">')+paths[k][0]+'</h1><p class="sub">'+line+'</p></header>';
 function rail(){
  document.body.classList.toggle('rail-fold',fold);document.body.classList.toggle('rail-mobile-open',mobile);
  const isShown=mq.matches?mobile:!fold;
- $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><div class="rail-tier"><div class="toggle" aria-label="布局切换"><button type="button" data-tier="learn" aria-pressed="')+(tier==='learn')+window.BPDisplay.copy('">入门</button><button type="button" data-tier="desk" aria-pressed="')+(tier==='desk')+window.BPDisplay.copy('">专业</button></div></div><nav class="rail-nav" aria-label="工作台"><div class="rail-caption">工作区</div>')+shared.map(menu).join('')+(tier==='desk'?window.BPDisplay.copy('<div class="rail-caption">专业工具</div>')+pro.map(menu).join(''):'')+window.BPDisplay.copy('<div class="rail-caption">连接</div>')+menu('connections')+window.BPDisplay.copy('</nav><section class="rail-watch" aria-label="我的自选"><div class="rail-watch-head"><b>我的自选</b><button type="button" data-page="watch" class="square" aria-label="管理自选">')+icon('plus')+'</button></div><div class="rail-list" data-real-watch></div></section><div class="rail-foot">'+menu('usage')+menu('preferences')+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
+ $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><div class="rail-tier"><div class="toggle" aria-label="布局切换"><button type="button" data-tier="learn" aria-pressed="')+(tier==='learn')+window.BPDisplay.copy('">入门</button><button type="button" data-tier="desk" aria-pressed="')+(tier==='desk')+window.BPDisplay.copy('">专业</button></div></div><nav class="rail-nav" aria-label="工作台">')+
+  navGroup(t('盯盘','Markets'),['market','watch'])+navGroup(t('研究','Research'),['chat','journal'])+(tier==='desk'?navGroup(t('专业工具','Professional tools'),pro):'')+
+  '</nav><div class="rail-foot">'+menu('portfolio')+'<div class="rail-system">'+menu('preferences')+menu('usage',true)+'</div>'+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
  $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right"><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
  live.rail();
 }
