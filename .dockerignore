@@ -4,6 +4,7 @@
 !docker/entrypoint.py
 !app/beyondprice/__init__.py
 !app/beyondprice/server.py
+!app/beyondprice/workspace.py
 !app/beyondprice/worker.py
 !app/beyondprice/operations.py
 !app/beyondprice/data/__init__.py
@@ -19,6 +20,7 @@
 !frontend/workbench/connections.css
 !frontend/workbench/connections.js
 !frontend/workbench/app.js
+!frontend/workbench/workspace.js
 !frontend/workbench/brand/mark-mono.svg
 !app/beyondprice/live.py
 !app/beyondprice/data/source_normalize.py
@@ -49,3 +51,4 @@
 !frontend/workbench/index-quotes.js
 !frontend/workbench/market-board.js
 !frontend/workbench/market-board.css
+!app/beyondprice/credential_vault.py

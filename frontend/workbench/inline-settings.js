@@ -97,7 +97,7 @@
     const d=window.BPDisplay,p=d.prefs;
     const names={'Asia/Shanghai':d.tr('北京时间','Beijing'),'Asia/Hong_Kong':d.tr('香港','Hong Kong'),'Asia/Singapore':d.tr('新加坡','Singapore'),'America/New_York':d.tr('纽约','New York'),'Europe/London':d.tr('伦敦','London'),UTC:'UTC',local:d.tr('跟随设备','Device time zone')};
     const priceControls='<fieldset class="bp-display-market"><legend>'+d.tr('行情图与指标','Charts and indicators')+'</legend><div class="bp-pref-fields"><label>'+d.tr('默认图型','Default chart')+'<select name="chart"><option value="candles">'+d.tr('K 线图','Candlesticks')+'</option><option value="line">'+d.tr('收盘折线','Closing-price line')+'</option></select></label></div><div class="bp-display-indicators">'+[['volume',d.tr('成交量','Volume')],['turnover',d.tr('成交额','Turnover')],['ma5',d.tr('5 期均线','MA5')],['ma20',d.tr('20 期均线','MA20')]].map(([key,label])=>'<label><input type="checkbox" name="'+key+'"> '+label+'</label>').join('')+'</div></fieldset>';
-    root.innerHTML='<div class="bp-pref-heading"><div><h2>'+d.tr('显示偏好','Display preferences')+'</h2><p>'+d.tr('仅保存在此浏览器。时区只影响页面时间，不改变交易日、财报日期或原始数据。','Saved in this browser. Time zones change how timestamps are shown, not trading dates, filing dates or source data.')+'</p></div></div><form class="bp-display-form"><div class="bp-pref-fields"><label>'+d.tr('界面语言','Interface language')+'<select name="language"><option value="zh-CN">简体中文</option><option value="en-US">English</option></select></label><label>'+d.tr('显示时区','Display time zone')+'<select name="zone">'+d.zones.map(z=>'<option value="'+z+'">'+names[z]+'</option>').join('')+'</select></label><label>'+d.tr('时间格式','Clock format')+'<select name="clock"><option value="h23">'+d.tr('24 小时制','24-hour')+'</option><option value="h12">'+d.tr('12 小时制','12-hour')+'</option></select></label></div><p><span>'+d.tr('时间预览：','Preview: ')+'</span><output data-display-preview></output></p>'+priceControls+'<div class="bp-pref-actions"><button type="submit">'+d.tr('保存显示偏好','Save display preferences')+'</button><button type="button" data-display-reset>'+d.tr('恢复默认','Restore defaults')+'</button></div><p role="status" data-display-status></p></form>';
+    root.innerHTML='<div class="bp-pref-heading"><div><h2>'+d.tr('显示偏好','Display preferences')+'</h2><p>'+d.tr('保存于本机工作区。时区只影响页面时间，不改变交易日、财报日期或原始数据。','Saved to the local workspace. Time zones only change the displayed timestamps, not trading dates, filing dates or source data.')+'</p></div></div><form class="bp-display-form"><div class="bp-pref-fields"><label>'+d.tr('界面语言','Interface language')+'<select name="language"><option value="zh-CN">简体中文</option><option value="en-US">English</option></select></label><label>'+d.tr('显示时区','Display time zone')+'<select name="zone">'+d.zones.map(z=>'<option value="'+z+'">'+names[z]+'</option>').join('')+'</select></label><label>'+d.tr('时间格式','Clock format')+'<select name="clock"><option value="h23">'+d.tr('24 小时制','24-hour')+'</option><option value="h12">'+d.tr('12 小时制','12-hour')+'</option></select></label></div><p><span>'+d.tr('时间预览：','Preview: ')+'</span><output data-display-preview></output></p>'+priceControls+'<div class="bp-pref-actions"><button type="submit">'+d.tr('保存显示偏好','Save display preferences')+'</button><button type="button" data-display-reset>'+d.tr('恢复默认','Restore defaults')+'</button></div><p role="status" data-display-status></p></form>';
     const f=root.querySelector('form'), values=()=>({...Object.fromEntries(new FormData(f)),...Object.fromEntries(['volume','turnover','ma5','ma20'].map(key=>[key,f.elements.namedItem(key).checked]))});
     const preview=()=>{f.querySelector('output').textContent=d.preview(values());};
     function fill(prefs){for(const [k,v] of Object.entries(prefs)){const field=f.elements.namedItem(k);if(typeof v==='boolean')field.checked=v;else field.value=v;}preview();}
@@ -107,11 +107,53 @@
       f.querySelector('[data-display-status]').textContent=d.tr('显示偏好已保存。','Display preferences saved.');
       f.elements.namedItem('language').focus({preventScroll:true});
     }
+    const restoreBox=document.createElement('section');
+    restoreBox.className='bp-pref-panel bp-workspace-tools';
+    restoreBox.innerHTML='<div class="bp-pref-heading"><div><h2>'+d.tr('本机工作区备份','Local workspace backup')+'</h2><p>'+d.tr('仅包含自选、自己的笔记和显示偏好。备份是明文文件，不包含密钥或账户资产。','Only watchlist, notes and display preferences. The JSON is readable and excludes keys and balances.')+'</p></div></div>'+
+      '<div class="bp-pref-actions"><button type="button" data-workspace-export>'+d.tr('导出备份','Export backup')+'</button><button type="button" data-workspace-import>'+d.tr('选择备份…','Choose backup…')+'</button><input type="file" accept=".json,application/json" hidden data-workspace-file><button type="button" data-workspace-retry>'+d.tr('重试保存','Retry sync')+'</button></div>'+
+      '<div data-workspace-review hidden><p>'+d.tr('恢复会替换本机的自选、笔记和偏好。建议先导出当前备份。','Restore replaces the local watchlist, notes and preferences. Export the current copy first.')+'</p><div class="bp-pref-actions"><button type="button" data-workspace-confirm>'+d.tr('确认恢复','Restore')+'</button><button type="button" data-workspace-cancel>'+d.tr('取消','Cancel')+'</button></div></div><p class="sub" role="status" data-workspace-message></p>';
+    root.appendChild(restoreBox);
+    const w=window.BPWorkspace, wq=s=>restoreBox.querySelector(s);
+    const file=wq('[data-workspace-file]'), review=wq('[data-workspace-review]'), msg=wq('[data-workspace-message]'), confirm=wq('[data-workspace-confirm]');
+    let restorePlan=null;
+    wq('[data-workspace-export]').onclick=()=>{
+     const url=URL.createObjectURL(new Blob([JSON.stringify(w.exportData(),null,2)],{type:'application/json'}));
+     const a=document.createElement('a');a.href=url;a.download='beyondprice-workspace-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+     setTimeout(()=>URL.revokeObjectURL(url),5000);
+    };
+    wq('[data-workspace-retry]').onclick=async()=>{
+     await w.pump(true);
+     msg.textContent=w.status()==='saved'?d.tr('已保存至本机。','Saved locally.'):w.status()==='conflict'?
+      d.tr('另一窗口已修改。当前未同步的内容仍留在浏览器里，可先导出备份。','Another window changed the workspace. Your browser copy remains available to export.'):
+      d.tr('仍无法保存到本机。','Could not save locally.');
+    };
+    wq('[data-workspace-import]').onclick=()=>file.click();
+    wq('[data-workspace-cancel]').onclick=()=>{restorePlan=null;review.hidden=true;msg.textContent='';};
+    file.onchange=async()=>{
+     const item=file.files[0];file.value='';if(!item)return;
+     restorePlan=null;review.hidden=true;
+     try{
+      if(item.size>2*1024*1024)throw Error('size');
+      const raw=JSON.parse(await item.text());
+      restorePlan=await w.prepareRestore(raw);review.hidden=false;confirm.focus();msg.textContent='';
+     }catch{msg.textContent=d.tr('备份无法读取，或本机服务未连接。当前工作区未变更。','The backup could not be read or the local service is offline. Nothing changed.');}
+    };
+    confirm.onclick=async()=>{
+     if(!restorePlan)return;
+     confirm.disabled=true;
+     try{await w.restore(restorePlan);location.hash='display-preferences';location.reload();}
+     catch(e){
+      msg.textContent=e.status===409?d.tr('其他窗口已修改，请重新选择备份核对。','Another window changed the workspace. Select the backup again to review.'):
+       d.tr('恢复失败，未确认保存，请重新核对工作区或备份格式。','Restore could not be confirmed. Check your workspace and backup format.');
+      restorePlan=null;review.hidden=true;
+     }finally{confirm.disabled=false;}
+    };
     f.addEventListener('change',preview);
     f.querySelector('[data-display-reset]').addEventListener('click',()=>fill(d.defaults));
-    f.addEventListener('submit',e=>{
+    f.addEventListener('submit',async e=>{
       e.preventDefault();
       if(!d.save(values())){f.querySelector('[data-display-status]').textContent=d.tr('当前浏览器无法保存设置。','This browser could not save your preferences.');return;}
+      await window.BPWorkspace.pump();
       window.location.hash='display-preferences';
       window.location.reload();
     });

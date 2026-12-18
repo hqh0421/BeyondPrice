@@ -51,7 +51,7 @@ window.MakeResearchConnections=function({body}){
  const explain=(code)=>Object.hasOwn(okxErrors,code)?t(...okxErrors[code]):t('未能读取，核对站点、Read 权限和网络。','Could not read balance. Check region, Read permissions and connectivity.');
  const permissionLabels={read_only:'Read',trade:'Trade',withdraw:'Withdraw'};
  const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let list=[], selected='', editing='', notice='', balance=null, busy=null, provider='okx', ready=false;
+ let list=[], selected='', editing='', notice='', balance=null, busy=null, provider='okx', ready=false, vaultState='disabled', vaultUnavailable=0;
  const slot=()=>body.querySelector('[data-account-live]');
  const balances=new Map();
  const overview=()=>!!slot()?.hasAttribute('data-portfolio-live');
@@ -82,13 +82,14 @@ window.MakeResearchConnections=function({body}){
    out.innerHTML=window.BPDisplay.copy('<h2>同花顺</h2><section data-hithink-ledger></section>');return;
   }
   const account=active();
-  const rows=list.map(a=>'<button type="button" class="conn-account" data-conn-id="'+esc(a.id)+'" aria-pressed="'+(a.id===selected)+'"'+(busy?' disabled':'')+'><b>'+esc(a.label)+'</b><small>'+esc(regions[a.region]||(a.managed?window.BPDisplay.copy('启动配置'):'—'))+((balance&&balance.account_id===a.id)?' · '+esc(balance.key_permissions.map(p=>permissionLabels[p]).join(' / ')):t(' · 权限待验证',' · Permissions unverified'))+'</small></button>').join('');
-  let html=window.BPDisplay.copy('<div class="conn-meta"><h2>OKX 账户</h2><div class="conn-actions">')+(ready?button('add',window.BPDisplay.copy('＋ 添加账户'),true):button('reload',window.BPDisplay.copy('重新读取')))+window.BPDisplay.copy('</div></div><p class="conn-subtext">账户和公共行情分开。新增账户仅在本机服务运行期间保留，刷新页面不丢，重启服务后需要重新录入。</p>');
+  const rows=list.map(a=>'<button type="button" class="conn-account" data-conn-id="'+esc(a.id)+'" aria-pressed="'+(a.id===selected)+'"'+(busy?' disabled':'')+'><b>'+esc(a.label)+'</b><small>'+esc(regions[a.region]||(a.managed?window.BPDisplay.copy('启动配置'):'—'))+(a.storage==='vault'?t(' · 加密保存',' · Encrypted locally'):a.storage==='session'?t(' · 仅本次服务',' · Session only'):'')+((balance&&balance.account_id===a.id)?' · '+esc(balance.key_permissions.map(p=>permissionLabels[p]).join(' / ')):t(' · 权限待验证',' · Permissions unverified'))+'</small></button>').join('');
+  let html=window.BPDisplay.copy('<div class="conn-meta"><h2>OKX 账户</h2><div class="conn-actions">')+(ready?button('add',window.BPDisplay.copy('＋ 添加账户'),true):button('reload',window.BPDisplay.copy('重新读取')))+window.BPDisplay.copy('</div></div>')+'<p class="conn-subtext">'+(vaultState==='ready'?t('可选仅本次服务或加密保存。加密保存的连接可在重启后恢复。','Choose session only or encrypted local storage. Encrypted connections return after restart.'):vaultState==='locked'?t('加密库当前锁定，无法加载或保存加密连接。可继续使用本次服务模式。','The vault is locked. Encrypted connections cannot be loaded or saved. Session mode is available.'):t('默认仅本次服务，重启后需重新录入。部署端可启用加密保存。','Session only by default; re-enter keys after restart. Encrypted storage can be enabled at deployment.'))+(vaultUnavailable?t(' 部分加密连接校验失败，未加载。',' Some encrypted connections did not verify and were not loaded.'):'')+'</p>';
   html+=rows?window.BPDisplay.copy('<div class="conn-accounts" aria-label="已配置账户">')+rows+'</div>':(!editing?'<div class="conn-stage"><h3>'+(busy?window.BPDisplay.copy('正在读取账户列表…'):window.BPDisplay.copy('没有可显示的账户'))+'</h3><p>'+t('添加有 Read 权限的 OKX Key，分别读取账户余额。','Add an OKX key with Read permission to query each account.')+'</p></div>':'');
   if(editing==='add'||editing==='replace'||editing==='rename'){
    const current=editing==='add'?null:account;
    html+='<form class="conn-stage conn-editor" data-conn-editor autocomplete="off"><h3>'+({add:t('添加账户','Add account'),replace:t('替换 API 密钥','Replace API key'),rename:window.BPDisplay.copy('重命名账户')}[editing])+window.BPDisplay.copy('</h3><label>账户名称<input name="label" maxlength="40" required value="')+esc(current?.label||'')+'"></label>';
    if(editing!=='rename')html+=window.BPDisplay.copy('<label>注册站点<select name="region">')+Object.entries(regions).map(([key,value])=>'<option value="'+key+'"'+(key===current?.region?' selected':'')+'>'+value+'</option>').join('')+'</select></label>'+[['api_key','API Key'],['api_secret','Secret Key'],['passphrase','Passphrase']].map(([key,label])=>'<label>'+label+'<input type="password" autocomplete="new-password" name="'+key+'" maxlength="256" required spellcheck="false"></label>').join('')+'<p>'+t('查询余额需要 Read。交易所返回的权限据实显示；此页面不会执行交易、划转或提现。','Balance reads require Read. Permissions come from OKX; this page never trades, transfers, or withdraws.')+'</p>';
+   if(editing!=='rename'&&vaultState==='ready')html+='<label>'+t('密钥保管方式','Credential storage')+'<select name="storage"><option value="session">'+t('仅本次服务（重启需重录）','Until restart')+'</option><option value="vault"'+(current?.storage==='vault'?' selected':'')+'>'+t('加密保存到本机','Save encrypted on this device')+'</option></select></label>';
    html+='<div class="conn-actions"><button type="submit" class="primary"'+(busy?' disabled':'')+window.BPDisplay.copy('>保存</button>')+button('cancel',window.BPDisplay.copy('取消'))+'</div></form>';
   }else if(account){
    html+='<div class="conn-stage"><h3>'+esc(account.label)+'</h3><p>'+(editing==='remove'?window.BPDisplay.copy('只移除本机连接，不影响交易所账户或密钥。'):window.BPDisplay.copy('点击后才会查询这个账户的 BTC / USDT 余额。'))+'</p><div class="conn-actions">'+(editing==='remove'?button('confirm',window.BPDisplay.copy('确认移除'),true)+button('cancel',window.BPDisplay.copy('取消')):button('read',t('读取余额','Read balance'),true)+(account.managed?'':button('rename',window.BPDisplay.copy('重命名'))+button('replace',window.BPDisplay.copy('替换密钥'))+button('remove',window.BPDisplay.copy('移除'))) )+'</div></div>';
@@ -113,8 +114,9 @@ window.MakeResearchConnections=function({body}){
     if(!overview()&&id===target)balance=data;
     balances.set(target,data);notice=window.BPDisplay.copy('已读取当前账户。');
    }else{
-    if(!Array.isArray(data.accounts)||!data.accounts.every(validAccount)||data.volatile!==true)throw Error();
+    if(!Array.isArray(data.accounts)||!data.accounts.every(validAccount)||typeof data.volatile!=='boolean')throw Error();
     const added=payload?.action==='add'&&data.accounts.find(x=>!list.some(y=>y.id===x.id));
+    vaultState=['ready','locked'].includes(data.vault_state)?data.vault_state:'disabled';vaultUnavailable=Number.isInteger(data.vault_unavailable_accounts)&&data.vault_unavailable_accounts>0;
     list=data.accounts; for(const [key,receipt] of balances)if(!list.some(a=>a.id===key&&a.version===receipt.account_version))balances.delete(key);
     selected=added?.id||(active()?selected:list[0]?.id||'');editing='';ready=true;
     if(payload){balance=null;notice=payload.action==='remove'?window.BPDisplay.copy('已移除本机连接。'):window.BPDisplay.copy('已保存。未向交易所验证连接。');}

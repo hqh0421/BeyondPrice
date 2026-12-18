@@ -11,15 +11,8 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const stamp=window.BPDisplay.time;
  const stock=/^\d{6}\.(SH|SZ)$/;
  const esc=x=>String(x??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const watchKey='beyondprice.real-workbench.watch.v1';
- const watch=new Set();
- try{
-  const saved=JSON.parse(localStorage.getItem(watchKey));
-  if(Array.isArray(saved))for(const x of saved)if(typeof x==='string'&&(x==='BTC-USDT'||stock.test(x)))watch.add(x);
- }catch{}
+ const saved=window.BPWorkspace.get('watch'), watch=new Set(saved.symbols), names=new Map(Object.entries(saved.names));
  const validName=n=>typeof n==='string'&&n.length<=48&&/[\u3400-\u9fff]/u.test(n);
- const namesKey=watchKey+'.names', names=new Map();
- try{const stored=JSON.parse(localStorage.getItem(namesKey));for(const key of watch){if(validName(stored?.[key]))names.set(key,stored[key]);}}catch{}
  let watchFilter='all', adding=false, addMarket='stock', watchQuery='',  notice='', undo=null;
  const currentKey=()=>kind==='crypto'?'BTC-USDT':symbol;
  const isCryptoKey=k=>k==='BTC-USDT';
@@ -49,10 +42,12 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   },Math.max(40,nextStockStart-Date.now()+40));
  }
  function persist(list){
-  try{localStorage.setItem(watchKey,JSON.stringify(list));}catch{notice=window.BPDisplay.copy('当前浏览器无法保存，请检查存储权限后重试。');return false;}
-  watch.clear();for(const k of list)watch.add(k);persistNames();return true;
+  if(!persistNames(list)){notice=window.BPDisplay.copy('当前浏览器无法保存，请检查存储权限后重试。');return false;}
+  watch.clear();for(const k of list)watch.add(k);return true;
  }
- function persistNames(){try{localStorage.setItem(namesKey,JSON.stringify(Object.fromEntries([...watch].filter(k=>names.has(k)).map(k=>[k,names.get(k)]))));}catch{}}
+ function persistNames(list=[...watch]){
+  return window.BPWorkspace.save('watch',{symbols:list,names:Object.fromEntries(list.filter(k=>names.has(k)).map(k=>[k,names.get(k)]))});
+ }
  function addKey(k){
   if(!stock.test(k)&&!isCryptoKey(k))return;
   if(watch.has(k)){notice=window.BPDisplay.copy('已在观察清单中。');persistNames();}
@@ -76,7 +71,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const chips=[['all',window.BPDisplay.copy('全部'),keys.length],['stock',window.BPDisplay.copy('A 股'),keys.length-n],['crypto',window.BPDisplay.copy('加密货币'),n]].map(([f,t,c])=>'<button type="button" data-official="watch-filter" data-filter="'+f+'" aria-pressed="'+(watchFilter===f)+'">'+t+' <small>'+c+'</small></button>').join('');
   const adder=adding?window.BPDisplay.copy('<section class="bp-adder" aria-labelledby="bp-add-title"><div class="bp-section-head"><h2 id="bp-add-title">添加标的</h2><button type="button" class="bp-link" data-official="finish-add">完成</button></div><div class="bp-add-controls"><div class="toggle" aria-label="选择市场">')+['stock','crypto'].map((m,i)=>'<button type="button" data-official="add-market" data-market="'+m+'" aria-pressed="'+(addMarket===m)+'">'+[window.BPDisplay.copy('A 股'),window.BPDisplay.copy('加密货币')][i]+'</button>').join('')+'</div>'+(addMarket==='stock'?searchForm(watchQuery):window.BPDisplay.copy('<span class="bp-crypto-entry">比特币 <small>BTC/USDT · OKX 现货</small></span><button type="button" class="outline" data-official="add-btc" ')+(watch.has('BTC-USDT')?'disabled':'')+'>'+(watch.has('BTC-USDT')?window.BPDisplay.copy('已在清单'):window.BPDisplay.copy('加入清单'))+'</button>')+'</div><div id="official-stock-results"></div></section>':'';
   const row=k=>'<li class="bp-list-row"><button class="bp-identity" data-official="open-watch" data-symbol="'+esc(k)+'" type="button"><b>'+esc(displayName(k))+'</b><small>'+esc(isCryptoKey(k)?'BTC/USDT':window.BPDisplay.copy('股票'))+'</small></button><span class="bp-venue">'+venueLabel(k)+'</span><div class="bp-row-actions"><button type="button" class="bp-link" data-official="open-watch" data-symbol="'+esc(k)+window.BPDisplay.copy('" aria-label="查看 ')+esc(displayName(k))+window.BPDisplay.copy(' 档案">查看档案 <span aria-hidden="true">↗</span></button><button type="button" class="bp-icon" data-official="remove-watch" data-symbol="')+esc(k)+window.BPDisplay.copy('" aria-label="移除 ')+esc(displayName(k))+window.BPDisplay.copy('" title="移除自选"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 10v7m4-7v7"/></svg></button></div></li>');
-  body.innerHTML=window.BPDisplay.copy('<div class="official-workspace bp-watchpage"><header class="bp-section-head"><div><span class="eyebrow">我的工作区</span><h1 id="official-title" tabindex="-1">观察清单</h1><p class="sub">集中管理关注的标的，打开档案查看行情与研究资料。</p></div><button type="button" class="bp-primary" data-official="begin-add" aria-expanded="')+adding+window.BPDisplay.copy('">＋ 添加标的</button></header>')+adder+window.BPDisplay.copy('<section class="bp-list-box" aria-label="我的自选"><div class="bp-list-bar"><div class="bp-filters" aria-label="按市场筛选">')+chips+window.BPDisplay.copy('</div><span class="bp-local">本机自选 · ')+keys.length+window.BPDisplay.copy(' 个</span></div>')+(filtered.length?window.BPDisplay.copy('<div class="bp-list-caption" aria-hidden="true"><span>标的名称</span><span>交易市场</span><span>操作</span></div><ul class="bp-list">')+filtered.map(row).join('')+'</ul>':'<div class="bp-empty"><b>'+(keys.length?window.BPDisplay.copy('该市场还没有自选'):window.BPDisplay.copy('从第一只关注的标的开始'))+window.BPDisplay.copy('</b><p>添加后可从这里或左侧栏打开标的档案。</p></div>'))+'</section>'+noticeLine()+window.BPDisplay.copy('<p class="bp-footnote">仅在此浏览器保存代码和已确认的简称，不保存提供商行情。</p></div>');
+  body.innerHTML=window.BPDisplay.copy('<div class="official-workspace bp-watchpage"><header class="bp-section-head"><div><span class="eyebrow">我的工作区</span><h1 id="official-title" tabindex="-1">观察清单</h1><p class="sub">集中管理关注的标的，打开档案查看行情与研究资料。</p></div><button type="button" class="bp-primary" data-official="begin-add" aria-expanded="')+adding+window.BPDisplay.copy('">＋ 添加标的</button></header>')+adder+window.BPDisplay.copy('<section class="bp-list-box" aria-label="我的自选"><div class="bp-list-bar"><div class="bp-filters" aria-label="按市场筛选">')+chips+window.BPDisplay.copy('</div><span class="bp-local">本机自选 · ')+keys.length+window.BPDisplay.copy(' 个</span></div>')+(filtered.length?window.BPDisplay.copy('<div class="bp-list-caption" aria-hidden="true"><span>标的名称</span><span>交易市场</span><span>操作</span></div><ul class="bp-list">')+filtered.map(row).join('')+'</ul>':'<div class="bp-empty"><b>'+(keys.length?window.BPDisplay.copy('该市场还没有自选'):window.BPDisplay.copy('从第一只关注的标的开始'))+window.BPDisplay.copy('</b><p>')+t('添加后可从这里打开标的档案，或在行情页打开自选抽屉。','Open an instrument here or use the watchlist drawer in Markets.')+window.BPDisplay.copy('</p></div>'))+'</section>'+noticeLine()+window.BPDisplay.copy('<p class="bp-footnote">')+t('自选保存于本机工作区，不保存提供商行情。','Watchlists are saved to the local workspace, without provider quotes.')+window.BPDisplay.copy('</p></div>');
   if(adding&&addMarket==='stock')paintStockSearch();
  }
  function profileHead(){

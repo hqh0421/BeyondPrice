@@ -38,12 +38,12 @@
       label('provider',text('接口类型','API type'),select('provider',Object.entries(names)))+
       label('model',text('模型 ID','Model ID'),'<input name="model" required maxlength="160" autocomplete="off" spellcheck="false"'+required('model')+'>')+
       label('endpoint',text('API 基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
-      label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['environment',t('部署侧环境变量','Deployment environment')]]))+
+      label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
       '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存并检测','Save and check')+'</button><button type="button" data-model-test>'+text('重新检测','Check again')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
-    let ready=false,busy=false,profiles=[],defaultId=null,selected=null;
+    let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled';
     const active=()=>profiles.find(p=>p.id===selected);
     const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(id);
     const setStatus=s=>{if(root.isConnected)status.textContent=s;};
@@ -54,12 +54,14 @@
       if(message)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
     }
     function keyState(){
-      const session=fields.credential.value==='session';
-      q('[data-model-key-row]').hidden=!session;
-      fields.api_key.disabled=!session||busy||!ready;
-      if(!session){fields.api_key.value='';error('api_key');}
+      const encrypted=fields.credential.value==='vault', session=fields.credential.value==='session';
+      fields.credential.querySelector('[value=vault]').disabled=vaultState!=='ready';
+      q('[data-model-key-row]').hidden=!(session||encrypted);
+      fields.api_key.disabled=!(session||encrypted)||busy||!ready||encrypted&&vaultState!=='ready';
+      if(!session&&!encrypted){fields.api_key.value='';error('api_key');}
       q('[data-model-key-state]').textContent=fields.credential.value==='environment'?
         t('部署侧密钥只用于已指定的可信地址，不会显示。','Deployment key is used only for its pinned trusted endpoint and is never shown.') :
+        encrypted?(vaultState==='ready'?t('密钥经加密保存在本机，可在重启后恢复。更换接口、类型或模型时须重新录入。','The encrypted key survives restarts. Re-enter it if the endpoint, API type, or model changes.'):t('本机加密库未启用或无法解锁；已保存的密钥不会被显示。','The local vault is unavailable or locked. Saved keys are never displayed.')):
         session?t('密钥不写入磁盘或浏览器。更换地址或模型后需重新录入。','The key is not stored on disk or in the browser. Re-enter it when changing the endpoint or model.') :
         t('适用于无需密钥的服务。','Use with a service that does not require a key.');
       if(active()?.credential===fields.credential.value&&fields.credential.value!=='none')
@@ -98,7 +100,7 @@
     }
     function load(r,payload){
       if(!Array.isArray(r.profiles)||!r.profiles.every(p=>validId(p?.id)&&typeof p.model==='string'))throw Error();
-      profiles=r.profiles;defaultId=r.default_id;ready=true;
+      vaultState=['ready','locked'].includes(r.vault_state)?r.vault_state:'disabled';profiles=r.profiles;defaultId=r.default_id;ready=true;
       const choice=payload?.action==='save'?(r.last_saved_id||payload.id||selected||defaultId):payload?.action==='delete'?(profiles.find(p=>p.id===defaultId)?.id||profiles[0]?.id||null):payload?selected:defaultId||profiles[0]?.id||null;
       open(choice);
     }
@@ -137,7 +139,9 @@
     form.addEventListener('submit',ev=>{
       ev.preventDefault();if(!ready||busy)return;
       const v=validate();if(!v)return;
-      const api_key=fields.credential.value==='session'?fields.api_key.value:'';
+      const mode=fields.credential.value;
+      if(mode==='vault'&&vaultState!=='ready'){setStatus(t('本机加密库不可用，未保存。','The vault is unavailable; nothing was saved.'));return;}
+      const api_key=['session','vault'].includes(mode)?fields.api_key.value:'';
       fields.api_key.value='';
       void settings({action:'save',id:selected,label:fields.label.value.trim(),provider:fields.provider.value,...v,credential:fields.credential.value,api_key});
     });

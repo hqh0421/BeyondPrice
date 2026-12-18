@@ -28,6 +28,7 @@ from .worker import ResearchWorker, SCOPE
 from .data.global_context import GlobalContext
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .model_settings import ModelSettings, ModelSettingsError
+from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,7 +58,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
+        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )
 )
 
@@ -79,6 +80,7 @@ def make_handler(
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
+    workspace = Workspace(repo.path)
     ledger = LedgerAccounts()
     global_context = GlobalContext()
 
@@ -113,6 +115,8 @@ def make_handler(
                 if path.startswith("/api/"):
                     if (path == "/api/v1/local-data" or path.startswith("/api/v1/local-data/")) and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "本机资料接口不接受查询参数。")
+                    if path.rstrip("/") == "/api/v1/workspace" and uri.query:
+                        raise Problem(400, "UNEXPECTED_QUERY", "Workspace does not accept query parameters.")
                     if method == "HEAD":
                         raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
                     if method == "GET" and path.rstrip("/") in {"/api/v1/research-runs", "/api/v1/research-workspace"} and uri.query:
@@ -260,9 +264,35 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail == ["workspace"] and desktop_only:
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "Workspace does not accept query parameters.")
+                if method == "GET":
+                    return 200, workspace.get()
+                if method != "POST":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "Workspace supports GET and POST.")
+                if self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host', '').lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "Workspace writes require the local Origin.")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "Expected one Content-Length header.")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(8)
+                    body = self._read_json(max_bytes=2 * WORKSPACE_BYTES, strict=True)
+                    if body.keys() != {"version", "changes"} or type(body["version"]) is not int or body["version"] != 1:
+                        raise WorkspaceInvalid()
+                    return 200, workspace.write(body["changes"])
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "Workspace request timed out.") from None
+                except WorkspaceInvalid:
+                    raise Problem(422, "WORKSPACE_INVALID", "Workspace format or size is invalid.") from None
+                except WorkspaceConflict:
+                    raise Problem(409, "WORKSPACE_CONFLICT", "Workspace was changed in another window.") from None
+                finally:
+                    self.connection.settimeout(timeout)
             if tail in (["index-quotes"], ["index-daily"]):
                 if not desktop_only:
                     raise Problem(404, "NOT_FOUND", "指数行情目前仅用于本机桌面版。")

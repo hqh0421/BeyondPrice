@@ -1,0 +1,11 @@
+services:
+  workspace:
+    environment:
+      BP_CREDENTIAL_MASTER_FILE: /run/bp-credential-master/master.key
+    volumes:
+      - credential_master:/run/bp-credential-master:ro
+
+volumes:
+  credential_master:
+    external: true
+    name: "${BP_CREDENTIAL_MASTER_VOLUME:-beyondprice_credential_master}"

@@ -17,6 +17,9 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 
+from .credential_vault import CredentialVault, VaultError
+
+
 class ModelSettingsError(ValueError):
     """A bounded local error; never includes credentials or provider output."""
 
@@ -124,6 +127,7 @@ class ModelSettings:
         self._checks = {}
         self._versions = {}
         self._probe = probe or _probe
+        self._vault = CredentialVault(workspace.parent)
         with closing(self._db()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS model_profile (
@@ -137,6 +141,9 @@ class ModelSettings:
                 );
                 CREATE TABLE IF NOT EXISTS model_defaults (
                     id INTEGER PRIMARY KEY CHECK (id = 1), profile_id TEXT
+                );
+                CREATE TABLE IF NOT EXISTS model_vault_secrets (
+                    profile_id TEXT PRIMARY KEY, sealed BLOB NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS model_usage (
                     call_id TEXT PRIMARY KEY, day_utc TEXT NOT NULL, provider TEXT NOT NULL,
@@ -153,14 +160,35 @@ class ModelSettings:
                 db.execute("INSERT INTO model_defaults VALUES(1,?)", ("legacy" if migrated else None,))
 
     def _db(self):
-        return sqlite3.connect(self.path, timeout=3)
+        db = sqlite3.connect(self.path, timeout=3)
+        try:
+            db.execute("PRAGMA secure_delete=ON")
+        except sqlite3.Error:
+            db.close()
+            raise
+        return db
 
     def _get(self, db, profile_id):
         row = db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles WHERE id=?",
                          (profile_id,)).fetchone()
         return dict(zip(self._fields, row)) if row else None
 
-    def _credential(self, profile):
+    @staticmethod
+    def _binding(profile_id, provider, endpoint, model):
+        return ("model", profile_id, provider, endpoint, model)
+
+    def _credential(self, profile, db):
+        if profile["credential"] == "vault":
+            if self._vault.state != "ready":
+                return None
+            row = db.execute("SELECT sealed FROM model_vault_secrets WHERE profile_id=?", (profile["id"],)).fetchone()
+            if row:
+                try:
+                    key = self._vault.unseal(self._binding(*(profile[k] for k in ("id", "provider", "endpoint", "model"))), row[0])
+                    return key if isinstance(key, str) and re.fullmatch(r"[\x21-\x7e]{1,1024}", key) else None
+                except (VaultError, ValueError):
+                    return None
+            return None
         if profile["credential"] == "session":
             return self._keys.get(profile["id"])
         if profile["credential"] == "environment":
@@ -180,12 +208,12 @@ class ModelSettings:
             profiles = []
             for row in db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles ORDER BY rowid"):
                 profile = dict(zip(self._fields, row))
-                profile["key_configured"] = bool(self._credential(profile))
+                profile["key_configured"] = bool(self._credential(profile, db))
                 profile["check"] = self._checks.get(profile["id"], {"status": "unchecked", "checked_at": None}).copy()
                 profiles.append(profile)
             active = next((p for p in profiles if p["id"] == default_id), None)
             return {"profile": active, "profiles": profiles, "default_id": default_id,
-                    "key_configured": bool(active and active["key_configured"]), "research_integration": "not_connected"}
+                    "key_configured": bool(active and active["key_configured"]), "research_integration": "not_connected", "vault_state": self._vault.state}
 
     def _test(self, profile, key, version):
         result = []
@@ -231,6 +259,8 @@ class ModelSettings:
                 old = self._get(db, profile_id)
                 if profile_id and not old:
                     raise ModelSettingsError()
+                if old and old["credential"] == "vault" and self._vault.state != "ready":
+                    raise ModelSettingsError()
                 if not old and db.execute("SELECT COUNT(*) FROM model_profiles").fetchone()[0] >= 32:
                     raise ModelSettingsError()
                 provider, endpoint, model, credential, api_key = (
@@ -242,9 +272,9 @@ class ModelSettings:
                 elif not _label(label, 80):
                     raise ModelSettingsError()
                 if (provider not in ("openai_compatible", "ollama") or not _label(model, 160) or model in {".", ".."}
-                        or not _label(label, 160) or credential not in ("session", "environment", "none")
+                        or not _label(label, 160) or credential not in ("session", "vault", "environment", "none")
                         or not isinstance(api_key, str) or (api_key and
-                        (credential != "session" or not re.fullmatch(r"[\x21-\x7e]{1,1024}", api_key)))):
+                        (credential not in ("session", "vault") or not re.fullmatch(r"[\x21-\x7e]{1,1024}", api_key)))):
                     raise ModelSettingsError()
                 try:
                     endpoint = _endpoint(endpoint)
@@ -253,6 +283,22 @@ class ModelSettings:
                 saved = profile_id or uuid4().hex
                 same = old and (provider, endpoint, model) == (old["provider"], old["endpoint"], old["model"])
                 key = (api_key or (self._keys.get(saved) if same else None)) if credential == "session" else None
+                if credential == "vault":
+                    if self._vault.state != "ready":
+                        raise ModelSettingsError()
+                    # New persistent storage always requires fresh explicit key entry;
+                    # editing the label without changing identity can retain the old encrypted key.
+                    vault_key = api_key or (self._credential(old, db) if same and old["credential"] == "vault" else None)
+                    if not vault_key:
+                        raise ModelSettingsError()
+                    try:
+                        sealed = self._vault.seal(self._binding(saved, provider, endpoint, model), vault_key)
+                    except VaultError:
+                        raise ModelSettingsError() from None
+                    db.execute("INSERT INTO model_vault_secrets VALUES (?,?) ON CONFLICT(profile_id) DO UPDATE SET sealed=excluded.sealed",
+                               (saved, sealed))
+                else:
+                    db.execute("DELETE FROM model_vault_secrets WHERE profile_id=?", (saved,))
                 db.execute("INSERT INTO model_profiles VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                            "label=excluded.label,provider=excluded.provider,endpoint=excluded.endpoint,"
                            "model=excluded.model,credential=excluded.credential", (saved, label, provider, endpoint, model, credential))
@@ -266,7 +312,7 @@ class ModelSettings:
                 self._versions[saved] = object()
                 if not legacy:
                     profile = self._get(db, saved)
-                    test = (profile, self._credential(profile), self._versions[saved])
+                    test = (profile, self._credential(profile, db), self._versions[saved])
             elif action in ("select", "clear", "delete", "test"):
                 if action == "clear" and set(payload) == {"action"}:
                     profile_id = default_id
@@ -281,8 +327,11 @@ class ModelSettings:
                     db.execute("UPDATE model_defaults SET profile_id=? WHERE id=1", (profile_id,))
                 elif action == "test":
                     self._versions[profile_id] = object()
-                    test = (profile, self._credential(profile), self._versions[profile_id])
+                    test = (profile, self._credential(profile, db), self._versions[profile_id])
                 else:
+                    if profile["credential"] == "vault" and self._vault.state != "ready":
+                        raise ModelSettingsError()
+                    db.execute("DELETE FROM model_vault_secrets WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_profiles WHERE id=?", (profile_id,))
                     if default_id == profile_id:
                         db.execute("UPDATE model_defaults SET profile_id=(SELECT id FROM model_profiles ORDER BY rowid LIMIT 1) WHERE id=1")

@@ -1,13 +1,10 @@
 (() => {
  'use strict';
- const key='beyondprice.display.v1';
  const defaults=Object.freeze({language:'zh-CN',zone:'Asia/Shanghai',clock:'h23',chart:'candles',volume:true,turnover:false,ma5:false,ma20:false});
  const zones=['Asia/Shanghai','Asia/Hong_Kong','Asia/Singapore','America/New_York','Europe/London','UTC','local'];
  const pick=(d,k,allowed)=>allowed.includes(d?.[k])?d[k]:defaults[k];
  const select=d=>({language:pick(d,'language',['zh-CN','en-US']),zone:pick(d,'zone',zones),clock:pick(d,'clock',['h23','h12']),chart:pick(d,'chart',['candles','line']),...Object.fromEntries(['volume','turnover','ma5','ma20'].map(k=>[k,typeof d?.[k]==='boolean'?d[k]:defaults[k]]))});
- let saved;
- try{saved=JSON.parse(localStorage.getItem(key));}catch{}
- const prefs=Object.freeze(select(saved));
+ const prefs=Object.freeze(select(window.BPWorkspace.get('display')));
  const formatter=d=>new Intl.DateTimeFormat(d.language,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:d.clock,timeZone:d.zone==='local'?undefined:d.zone,timeZoneName:'shortOffset'});
  const fmt=formatter(prefs);
  function time(value, f=fmt){
@@ -15,7 +12,7 @@
   const d=new Date(value);return Number.isFinite(+d)?f.format(d):value;
  }
  function save(data){
-  try{localStorage.setItem(key,JSON.stringify(select(data)));return true;}catch{return false;}
+  return window.BPWorkspace.save('display',select(data));
  }
  const tr=(zh,en)=>prefs.language==='en-US'?en:zh;
  const strings={

@@ -1,5 +1,6 @@
 """Opt-in connections, with public prices and private accounts kept separate."""
 from collections import OrderedDict
+from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -12,6 +13,7 @@ from threading import Lock, RLock
 from time import monotonic
 from uuid import uuid4
 
+from .credential_vault import CredentialVault, VaultError
 from .data.ashare_failover import AShareStandby
 from .data.baostock_daily import BaoStockDailyError, read_daily
 from .data.exchange_calendar import coverage as exchange_coverage
@@ -241,6 +243,27 @@ class LiveSources:
         self._session_override = set()
         self._okx_accounts = {}
         self._default_account_version = uuid4().hex
+        self._vault = CredentialVault(parent)
+        self._vault_accounts = set()
+        self._vault_unavailable_accounts = 0
+        if self._vault.state == "ready":
+            try:
+                with closing(self._vault.connect()) as db:
+                    stored = db.execute("SELECT id,label,region,version,sealed FROM vault_okx_accounts ORDER BY rowid LIMIT 10").fetchall()
+                for key, label, region, version, sealed in stored:
+                    if not all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{32}", v) for v in (key, version)):
+                        self._vault_unavailable_accounts += 1
+                        continue
+                    try:
+                        secrets = self._vault.unseal(("okx", key, region, version), sealed)
+                        client = OKXReadAccount(region=region, **secrets)
+                    except (VaultError, OKXAccountError, TypeError, ValueError):
+                        self._vault_unavailable_accounts += 1
+                        continue
+                    self._okx_accounts[key] = (label, region, client, version)
+                    self._vault_accounts.add(key)
+            except sqlite3.Error:
+                self._vault.state = "locked"
 
     def status(self):
         with self._config_lock:
@@ -252,19 +275,27 @@ class LiveSources:
 
     def accounts(self):
         with self._config_lock:
-            items = [{"id": key, "label": value[0], "region": value[1], "managed": False, "version": value[3]}
+            items = [{"id": key, "label": value[0], "region": value[1], "managed": False, "version": value[3],
+                      "storage": "vault" if key in self._vault_accounts else "session"}
                      for key, value in self._okx_accounts.items()]
             if self.account is not None:
                 items.insert(0, {"id": "default", "label": "现有只读账户",
                                  "region": None, "managed": True, "version": self._default_account_version})
-            return {"accounts": items, "volatile": True}
+            return {"accounts": items, "volatile": not self._vault_accounts or len(self._okx_accounts) > len(self._vault_accounts), "vault_state": self._vault.state,
+                    "vault_unavailable_accounts": self._vault_unavailable_accounts}
 
     def configure_account(self, body):
         fields = {"add": {"label", "region", "api_key", "api_secret", "passphrase"},
                   "replace": {"id", "label", "region", "api_key", "api_secret", "passphrase"},
                   "remove": {"id"}, "rename": {"id", "label"}}
         action = body.get("action")
-        if not isinstance(action, str) or action not in fields or set(body) != {"action"} | fields[action]:
+        if not isinstance(action, str) or action not in fields:
+            raise LiveError("LIVE_SETTINGS_INVALID")
+        required = {"action"} | fields[action]
+        if set(body) != required and (action not in ("add", "replace") or set(body) != required | {"storage"}):
+            raise LiveError("LIVE_SETTINGS_INVALID")
+        storage = body.get("storage", "session")
+        if storage not in ("session", "vault") or (storage == "vault" and self._vault.state != "ready"):
             raise LiveError("LIVE_SETTINGS_INVALID")
         key = body.get("id")
         label = body.get("label")
@@ -279,18 +310,42 @@ class LiveSources:
             raise LiveError("LIVE_SETTINGS_INVALID") from None
         with self._config_lock:
             if action == "add":
-                if len(self._okx_accounts) >= 10:
+                if len(self._okx_accounts) + self._vault_unavailable_accounts >= 10:
                     raise LiveError("LIVE_SETTINGS_INVALID")
                 key = uuid4().hex
             elif not isinstance(key, str) or key not in self._okx_accounts:
                 raise LiveError("LIVE_SETTINGS_INVALID")
+            was_saved = key in self._vault_accounts
+            if action == "replace" and was_saved and "storage" not in body:
+                raise LiveError("LIVE_SETTINGS_INVALID")
+            version = uuid4().hex
+            if was_saved or storage == "vault":
+                try:
+                    with closing(self._vault.connect()) as db, db:
+                        if action == "rename":
+                            db.execute("UPDATE vault_okx_accounts SET label=? WHERE id=?", (label, key))
+                        elif action == "remove" or storage == "session":
+                            db.execute("DELETE FROM vault_okx_accounts WHERE id=?", (key,))
+                        else:
+                            secret = {k: body[k] for k in ("api_key", "api_secret", "passphrase")}
+                            sealed = self._vault.seal(("okx", key, body["region"], version), secret)
+                            db.execute("INSERT INTO vault_okx_accounts VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                                       "label=excluded.label,region=excluded.region,version=excluded.version,sealed=excluded.sealed",
+                                       (key, label, body["region"], version, sealed))
+                except (sqlite3.Error, VaultError):
+                    raise LiveError("LIVE_SETTINGS_INVALID") from None
             if action == "remove":
                 del self._okx_accounts[key]
+                self._vault_accounts.discard(key)
             elif action == "rename":
-                _, region, old, version = self._okx_accounts[key]
-                self._okx_accounts[key] = (label, region, old, version)
+                _, region, old, old_version = self._okx_accounts[key]
+                self._okx_accounts[key] = (label, region, old, old_version)
             else:
-                self._okx_accounts[key] = (label, body["region"], client, uuid4().hex)
+                self._okx_accounts[key] = (label, body["region"], client, version)
+                if storage == "vault":
+                    self._vault_accounts.add(key)
+                else:
+                    self._vault_accounts.discard(key)
             self._config_revision += 1
             return self.accounts()
 
