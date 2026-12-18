@@ -19,6 +19,9 @@ const menu=(k,short=false)=>{
 };
 const navGroup=(title,keys)=>'<section class="rail-group"><div class="rail-caption">'+title+'</div>'+keys.map(k=>menu(k)).join('')+'</section>';
 const heading=(k,line)=>window.BPDisplay.copy('<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">')+paths[k][0]+'</h1><p class="sub">'+line+'</p></header>';
+function syncLayoutControls(){
+ for(const b of document.querySelectorAll('[data-tier-settings] [data-tier]'))b.setAttribute('aria-pressed',String(b.dataset.tier===tier));
+}
 function rail(){
  document.body.classList.toggle('rail-fold',fold);document.body.classList.toggle('rail-mobile-open',mobile);
  const isShown=mq.matches?mobile:!fold;
@@ -26,7 +29,7 @@ function rail(){
   navGroup(t('盯盘','Markets'),['market','watch'])+navGroup(t('研究','Research'),['chat','journal'])+(tier==='desk'?navGroup(t('专业工具','Professional tools'),pro):'')+
   '</nav><div class="rail-foot">'+menu('portfolio')+'<div class="rail-system">'+menu('preferences')+menu('usage',true)+'</div>'+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
  $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right"><span class="sub bp-workspace-sync" data-workspace-status aria-live="polite"></span><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
- live.rail();paintWorkspaceStatus();
+ live.rail();paintWorkspaceStatus();syncLayoutControls();
 }
 function paintWorkspaceStatus(){
  const node=$('[data-workspace-status]');if(!node)return;
@@ -43,7 +46,7 @@ function journal(msg=''){
  return heading('journal',t('记录自己的观察和待核对事项。笔记保存于本机工作区。','Save observations and items to verify in the local workspace.'))+window.BPDisplay.copy('<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">')+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?notes.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):window.BPDisplay.copy('<p class="sub">还没有研究笔记。</p>'))+'</div></section>';
 }
 const prefsSections={
- display:[window.BPDisplay.tr('显示与图表','Display & charts'),'<div class="bp-live-pref"><section class="bp-pref-panel" data-display-settings></section></div>'],
+ display:[window.BPDisplay.tr('显示与图表','Display & charts'),'<div class="bp-live-pref"><section class="bp-pref-panel" data-tier-settings><h2>'+t('工作台布局','Workspace layout')+'</h2><p class="sub">'+t('入门保留行情、自选和投研；专业额外显示证据对照、回测和策略。两种布局都在本机运行。','Beginner keeps markets, watchlist and research. Pro also shows evidence comparison, backtesting and strategies. Both run locally.')+'</p><div class="toggle" role="group" aria-label="'+t('工作台布局','Workspace layout')+'"><button type="button" data-tier="learn">'+t('入门','Beginner')+'</button><button type="button" data-tier="desk">'+t('专业','Pro')+'</button></div></section><section class="bp-pref-panel" data-display-settings></section></div>'],
  sources:[window.BPDisplay.tr('行情来源','Data sources'),'<section data-live-settings></section>'],
  models:[window.BPDisplay.tr('模型配置','Models'),'<section data-model-settings></section>']
 };
@@ -59,6 +62,7 @@ function selectPrefs(key, focus=false){
  pane.dataset.panel=key;
  pane.setAttribute('aria-labelledby','bp-settings-tab-'+key);
  pane.innerHTML=prefsSections[key][1];
+ syncLayoutControls();
 }
 function drawPrefs(){
  const t=window.BPDisplay.tr;
@@ -91,10 +95,11 @@ document.addEventListener('click',e=>{
   rail();(mobile&&mq.matches?$('#rail .mobile-close'):$('#brandbar .rail-toggle'))?.focus();return;
  }
  if(button.dataset.tier){
+  const inSettings=!!button.closest('[data-tier-settings]');
   const next=button.dataset.tier==='desk'?'desk':'learn';
   if(!workspace.save('layout',{tier:next}))return;tier=next;
   if(tier==='learn'&&pro.includes(page)){go('chat');return;}
-  rail();document.querySelector('[data-tier="'+tier+'"]')?.focus();return;
+  rail();(inSettings?button:document.querySelector('#rail [data-tier="'+tier+'"]'))?.focus({preventScroll:true});return;
  }
  if(button.dataset.settingsTab&&page==='preferences'){selectPrefs(button.dataset.settingsTab,true);return;}
  if(button.dataset.page)go(button.dataset.page);
