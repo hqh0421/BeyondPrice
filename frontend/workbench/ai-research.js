@@ -2,6 +2,7 @@
 window.MakeAIResearch=function(){
  const t=window.BPDisplay.tr, endpoint='/api/v1/ai-research';
  const ticker=/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/;
+ const persistedId=/^[a-f0-9]{32}$/;
  let current=null, profileCache=null, profilePending=null, historyDrawer=null, historySelection=null;
  const states=new Map();
  const el=(tag,value,css)=>{const n=document.createElement(tag);if(value!=null)n.textContent=String(value);if(css)n.className=css;return n;};
@@ -37,7 +38,38 @@ window.MakeAIResearch=function(){
   if(code&&/LIMIT|BUSY/.test(code))return t('研究暂时繁忙，请稍后再试。','Research is busy. Please try again later.');
   return t('未获得可核对的报告。之前的研究仍可查看。','No verifiable report was returned. Earlier reports remain available.');
  }
- function report(row){
+ const savedTime=row=>typeof row.review_saved_at==='string'&&Number.isFinite(Date.parse(row.review_saved_at))?row.review_saved_at:null;
+ function updateReviewButton(button,s,row){
+  const state=s.reviewEdits.get(row.id), saved=state?state.at!==null:!!savedTime(row);
+  button.disabled=s.reviewPending.has(row.id);
+  button.setAttribute('aria-pressed',String(saved));
+  button.textContent=saved?t('取消保存复盘','Remove from saved reviews'):t('保存复盘','Save review');
+  if(saved)button.title=t('仅取消保存标记，不会删除原报告','Removes the saved mark without deleting the report');
+  else button.removeAttribute('title');
+ }
+ function paintReview(s,row,notice){
+  const turn=[...s.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===row.id);
+  const button=turn?.querySelector('[data-review-toggle]');
+  if(button)updateReviewButton(button,s,row);
+  const status=turn?.querySelector('[data-review-status]');
+  if(notice&&status)status.textContent=notice;
+ }
+ async function changeReview(s,row){
+  if(current!==s||!s.section.isConnected||!persistedId.test(row.id)||s.reviewPending.has(row.id))return;
+  const before=s.reviewEdits.get(row.id), saved=before?before.at!==null:!!savedTime(row);
+  const action=saved?'unmark':'save';
+  s.reviewPending.add(row.id);paintReview(s,row,'');
+  let notice;
+  try{
+   const r=await request(endpoint+'/review',{id:row.id,action}),item=r?.item;
+   const at=normalized(item,s.symbol)&&item.id===row.id?savedTime(item):null;
+   if(!normalized(item,s.symbol)||item.id!==row.id||(action==='save'?!at:item.review_saved_at!==null))throw fail('INVALID_RESPONSE');
+   s.reviewEdits.set(row.id,{at,revision:++s.reviewRevision});
+   notice=action==='save'?t('已保存报告和引用依据。','Report and cited evidence saved.'):t('已取消保存，原报告仍在历史。','Saved mark removed; the report remains in history.');
+  }catch{notice=t('未能确认保存状态，请稍后重试。','Could not confirm save status. Please try again.');}
+  finally{s.reviewPending.delete(row.id);paintReview(s,row,notice);}
+ }
+ function report(s,row){
   const turn=el('article',null,'bp-research-turn');turn.dataset.researchId=row.id;turn.tabIndex=-1;
   const question=el('div',null,'bp-chat-user');
   question.append(el('p',row.question));turn.append(question);
@@ -62,6 +94,14 @@ window.MakeAIResearch=function(){
    }
    ev.append(list);d.append(ev);
   }
+  if(persistedId.test(row.id)){
+   const actions=el('div',null,'bp-chat-review-action');
+   const review=button(null,'bp-chat-review-button');review.dataset.reviewToggle='';
+   updateReviewButton(review,s,row);
+   const status=el('small',null,'sub');status.dataset.reviewStatus='';status.setAttribute('role','status');
+   review.addEventListener('click',()=>void changeReview(s,row));
+   actions.append(review,status);d.append(actions);
+  }
   turn.append(d);return turn;
  }
  function history(s){
@@ -84,10 +124,10 @@ window.MakeAIResearch=function(){
   if(records.length){
    const archived=el('div',null,'bp-research-sessions');
    archived.append(el('p',t('本标的历史研究 · 每条独立生成','Earlier research for this instrument · independent requests'),'bp-chat-response-meta'));
-   for(const row of records)archived.append(report(row));
+   for(const row of records)archived.append(report(s,row));
    s.history.append(archived);
   }
-  if(s.latest)s.history.append(report(s.latest));
+  if(s.latest)s.history.append(report(s,s.latest));
   if(s.pendingQuestion){
    const pending=el('article',null,'bp-research-turn');
    pending.append(el('p',s.pendingQuestion,'bp-chat-user'),el('p',t('正在读取公开依据并生成…','Fetching public evidence and generating…'),'sub'));
@@ -115,10 +155,19 @@ window.MakeAIResearch=function(){
  async function loadHistory(s,force=false){
   if(s.historyPending||(s.loaded&&!force))return;
   s.historyPending=true;
+  const revision=s.reviewRevision;
   try{
    const r=await request(endpoint+'?symbol='+encodeURIComponent(s.symbol));
    if(!Array.isArray(r?.items))throw fail('INVALID_RESPONSE');
    s.items=r.items.filter(row=>normalized(row,s.symbol));s.loaded=true;s.errorHistory=false;
+   for(const row of s.items){
+    const edit=s.reviewEdits.get(row.id);
+    if(edit&&edit.revision<=revision&&!s.reviewPending.has(row.id)){
+     if(s.latest?.id===row.id)s.latest={...s.latest,review_saved_at:row.review_saved_at};
+     if(s.selectedReport?.id===row.id)s.selectedReport={...s.selectedReport,review_saved_at:row.review_saved_at};
+     s.reviewEdits.delete(row.id);
+    }
+   }
   }catch{s.errorHistory=true;}
   finally{s.historyPending=false;history(s);}
  }
@@ -171,7 +220,7 @@ window.MakeAIResearch=function(){
   const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-haspopup','dialog');send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
   const status=el('p',null,'sub');status.setAttribute('role','status');
   const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar'),instrumentSlot=el('div',null,'bp-chat-target');
-  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,profileState:'loading',items:[],loaded:false,busy:false};
+  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}

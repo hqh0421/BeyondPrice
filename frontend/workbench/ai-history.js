@@ -14,14 +14,17 @@ window.MakeResearchHistory=function({onSelect}){
  const head=el('header',null,'bp-ai-history-head');
  const intro=el('div',null);
  const title=el('h2',t('历史研究','Research history'));title.id=htmlId+'-title';
- intro.append(title,makeLabel(t('按标的查看已保存的研究报告。每条独立生成，不会自动带入新提问。','Open saved research by instrument. Reports are independent and not automatically included in new requests.'),'sub'));
+ intro.append(title,makeLabel(t('查看历史研究，或只看你保存的复盘。每条独立生成，不会自动带入新提问。','Open earlier research or view only your saved reviews. Reports are independent and are not included in new requests.'),'sub'));
  const exit=el('button',t('关闭','Close'),'outline');exit.type='button';
  head.append(intro,exit);
  const filters=el('div',null,'bp-ai-history-filter');
  const search=el('input',null);search.type='search';search.id=htmlId+'-find';search.maxLength=200;search.autofocus=true;
  search.placeholder=t('例如：比特币、600519 或研究问题','e.g. Bitcoin, 600519 or a research question');
  const label=el('label',t('筛选历史研究','Filter research history'));label.htmlFor=search.id;
- filters.append(label,search);
+ const savedFilter=el('input',null);savedFilter.type='checkbox';savedFilter.id=htmlId+'-saved';
+ const savedLabel=el('label',null,'bp-ai-history-saved-filter');savedLabel.htmlFor=savedFilter.id;
+ savedLabel.append(savedFilter,document.createTextNode(t('已保存复盘','Saved reviews')));
+ filters.append(label,search,savedLabel);
  const status=makeLabel('', 'bp-ai-history-status sub');status.setAttribute('role','status');
  const retry=el('button',t('重新读取历史','Reload history'),'outline');retry.type='button';retry.hidden=true;
  filters.append(status,retry);
@@ -58,7 +61,7 @@ window.MakeResearchHistory=function({onSelect}){
     row.symbol==='BTC-USDT'?'比特币 bitcoin btc usdt':''].join('\n'));
    return terms.every(term=>corpus.includes(term));
   });
-  status.textContent=!items.length?t('还没有保存的研究报告。','No saved research reports yet.'):
+  status.textContent=!items.length?(savedFilter.checked?t('还没有收藏的复盘。','No reviews saved yet.'):t('还没有历史研究报告。','No research reports yet.')):
    !found.length?t('没有符合筛选条件的报告。','No reports match this search.'):
    t('显示 '+found.length+' 条报告',found.length+' report'+(found.length===1?'':'s'));
   const fragment=document.createDocumentFragment();
@@ -66,7 +69,10 @@ window.MakeResearchHistory=function({onSelect}){
    const li=el('li',null);
    const open=el('button',null,'bp-ai-history-item');open.type='button';
    const name=byName(row);
-   open.append(el('strong',safely(row.question,500),'bp-ai-history-question'));
+   const line=el('span',null,'bp-ai-history-item-line');
+   line.append(el('strong',safely(row.question,500),'bp-ai-history-question'));
+   if(typeof row.review_saved_at==='string'&&Number.isFinite(Date.parse(row.review_saved_at)))line.append(el('small',t('已保存复盘','Saved review'),'bp-ai-history-badge'));
+   open.append(line);
    const dt=typeof row.created_at==='string'&&Number.isFinite(Date.parse(row.created_at))
     ? safely(window.BPDisplay.time(row.created_at),100):'';
    open.append(el('small',[name,row.symbol,safely(row.model,160),dt].filter(Boolean).join(' · ')));
@@ -77,12 +83,13 @@ window.MakeResearchHistory=function({onSelect}){
  }
  async function load(){
   const serial=++revision;
+  const wantedSaved=savedFilter.checked;
   request?.abort();
   const controller=new AbortController();
   request=controller;items=[];view='loading';draw();
   const deadline=setTimeout(()=>controller.abort(),10000);
   try{
-   const response=await fetch('/api/v1/ai-research/history',{
+   const response=await fetch('/api/v1/ai-research/history'+(wantedSaved?'?saved=1':''),{
     mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal
    });
    if(!response.ok)throw Error('history');
@@ -92,6 +99,7 @@ window.MakeResearchHistory=function({onSelect}){
    const seen=new Set();
    items=ordered(data.items.slice(0,300).filter(row=>{
     if(!valid(row)||seen.has(row.id))return false;
+    if(wantedSaved&&(typeof row.review_saved_at!=='string'||!Number.isFinite(Date.parse(row.review_saved_at))))return false;
     seen.add(row.id);return true;
    }));
    view='ready';draw();
@@ -110,6 +118,7 @@ window.MakeResearchHistory=function({onSelect}){
  }
  exit.addEventListener('click',()=>finish());
  search.addEventListener('input',draw);
+ savedFilter.addEventListener('change',()=>void load());
  retry.addEventListener('click',()=>{search.focus();void load();});
  node.addEventListener('cancel',e=>{e.preventDefault();finish();});
  node.addEventListener('keydown',e=>{

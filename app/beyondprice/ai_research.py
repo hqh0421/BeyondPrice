@@ -20,6 +20,7 @@ class ResearchProblem(ValueError):
 
 _SYMBOL = re.compile(r"(?:[0-9]{6}\.(?:SH|SZ)|BTC-USDT)")
 _PROFILE = re.compile(r"(?:legacy|[0-9a-f]{32})")
+_REPORT_ID = re.compile(r"[0-9a-f]{32}")
 _DECIMAL = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,12})?")
 _CITATION = re.compile(r"\[E([0-9]{1,3})\]")
 _SYSTEM = (
@@ -108,6 +109,8 @@ class AiResearch:
         try:
             conn.execute("CREATE TABLE IF NOT EXISTS ai_reports(id TEXT PRIMARY KEY, symbol TEXT NOT NULL, record TEXT NOT NULL)")
             conn.execute("CREATE INDEX IF NOT EXISTS ai_symbol ON ai_reports(symbol)")
+            conn.execute("CREATE TABLE IF NOT EXISTS ai_saved_reviews(report_id TEXT PRIMARY KEY, saved_at TEXT NOT NULL,"
+                         " FOREIGN KEY(report_id) REFERENCES ai_reports(id))")
             return conn
         except Exception:
             conn.close()
@@ -118,15 +121,43 @@ class AiResearch:
         if not self.db.exists():
             return {"items": []}
         with closing(self._db()) as conn:
-            items = conn.execute("SELECT record FROM ai_reports WHERE symbol=? ORDER BY rowid DESC LIMIT 20", (symbol,))
-            return {"items": [json.loads(row[0]) for row in items]}
+            items = conn.execute("SELECT r.record,s.saved_at FROM ai_reports r LEFT JOIN ai_saved_reviews s"
+                                 " ON s.report_id=r.id WHERE r.symbol=? ORDER BY r.rowid DESC LIMIT 20", (symbol,))
+            return {"items": [{**json.loads(record), "review_saved_at": saved} for record, saved in items]}
 
-    def recent_conversations(self):
+    def recent_conversations(self, *, saved_only=False):
         if not self.db.exists():
             return {"items": []}
         with closing(self._db()) as conn:
-            items = conn.execute("SELECT record FROM ai_reports ORDER BY rowid DESC LIMIT 50")
-            return {"items": [json.loads(row[0]) for row in items]}
+            if saved_only:
+                items = conn.execute("SELECT r.record,s.saved_at FROM ai_saved_reviews s"
+                                     " JOIN ai_reports r ON r.id=s.report_id ORDER BY s.saved_at DESC,r.rowid DESC LIMIT 50")
+            else:
+                items = conn.execute("SELECT r.record,s.saved_at FROM ai_reports r LEFT JOIN ai_saved_reviews s"
+                                     " ON s.report_id=r.id ORDER BY r.rowid DESC LIMIT 50")
+            return {"items": [{**json.loads(record), "review_saved_at": saved} for record, saved in items]}
+
+    def save_review(self, body):
+        if not isinstance(body, dict) or body.keys() != {"id", "action"}:
+            raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+        rid, action = body["id"], body["action"]
+        if not isinstance(rid, str) or not _REPORT_ID.fullmatch(rid) or action not in ("save", "unmark"):
+            raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+        if not self.db.exists():
+            raise ResearchProblem(404, "AI_RESEARCH_NOT_FOUND")
+        with closing(self._db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT record FROM ai_reports WHERE id=?", (rid,)).fetchone()
+            if not row:
+                raise ResearchProblem(404, "AI_RESEARCH_NOT_FOUND")
+            if action == "save":
+                conn.execute("INSERT INTO ai_saved_reviews VALUES (?,?) ON CONFLICT(report_id) DO NOTHING",
+                             (rid, datetime.now(timezone.utc).isoformat(timespec="microseconds")))
+                saved = conn.execute("SELECT saved_at FROM ai_saved_reviews WHERE report_id=?", (rid,)).fetchone()[0]
+            else:
+                conn.execute("DELETE FROM ai_saved_reviews WHERE report_id=?", (rid,))
+                saved = None
+            return {"item": {**json.loads(row[0]), "review_saved_at": saved}}
 
     def run(self, data):
         if not isinstance(data, dict) or data.keys() != {"symbol", "profile_id", "question"}:
@@ -164,6 +195,6 @@ class AiResearch:
                 if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
                     raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
                 conn.execute("INSERT INTO ai_reports VALUES (?,?,?)", (request_id, symbol, json.dumps(row, ensure_ascii=False)))
-            return {"item": row}
+            return {"item": {**row, "review_saved_at": None}}
         finally:
             self.inflight.release()

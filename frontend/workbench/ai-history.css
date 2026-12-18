@@ -37,3 +37,43 @@
  overflow:hidden; overflow-wrap:anywhere; text-wrap:pretty; line-height:1.35; font-size:14px;
 }
 .bp-ai-history-item small { display:block; margin-top:4px; color:var(--soft,#585e59); font-size:11px; overflow-wrap:anywhere; }
+.bp-ai-history-saved-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 0;
+  width: fit-content;
+}
+.bp-ai-history-saved-filter input { accent-color: #252525; }
+.bp-ai-history-item-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+.bp-ai-history-item .bp-ai-history-badge {
+  border: 1px solid var(--line, #dedede);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: .72rem;
+  white-space: nowrap;
+}
+.bp-chat-review-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+}
+.bp-chat-review-action button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line, #dedede);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.bp-chat-review-action button[aria-pressed="true"] { background: #f0f0f0; }
+.bp-chat-review-action button:disabled { opacity: .55; cursor: wait; }

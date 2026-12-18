@@ -20,7 +20,7 @@ ERROR_CODES = frozenset({
     "VOICE_INVALID_WAV", "VOICE_INVALID_AUDIO", "VOICE_AUDIO_TOO_LONG", "VOICE_BUSY",
     "VOICE_UNAVAILABLE", "VOICE_NO_SPEECH", "VOICE_TIMEOUT",
     "AI_ATTACHMENT_INVALID", "AI_ATTACHMENT_TYPE", "AI_ATTACHMENT_SIZE", "AI_ATTACHMENT_LIMIT",
-    "AI_RESEARCH_INVALID", "AI_RESEARCH_NO_EVIDENCE", "AI_RESEARCH_BUSY",
+    "AI_RESEARCH_INVALID", "AI_RESEARCH_NOT_FOUND", "AI_RESEARCH_NO_EVIDENCE", "AI_RESEARCH_BUSY",
     "AI_RESEARCH_STORAGE_FULL", "AI_RESEARCH_MODEL_UNAVAILABLE", "AI_RESEARCH_INVALID_RESULT",
     "INVALID_TARGET", "METHOD_NOT_ALLOWED", "UNEXPECTED_QUERY", "INVALID_CURSOR", "NOT_FOUND",
     "INSTRUMENT_BUSY", "HISTORY_CONFLICT", "HISTORY_ACTIVE", "CONFLICT", "INVALID_REQUEST",
@@ -42,7 +42,7 @@ ERROR_CODES = frozenset({
 })
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
-    "ai-research", "ai-research/history", "ai-attachments", "ai-voice/status", "ai-voice/transcribe",
+    "ai-research", "ai-research/history", "ai-research/review", "ai-attachments", "ai-voice/status", "ai-voice/transcribe",
     "health", "ready", "global-context", "index-quotes", "index-daily", "ledger/status", "ledger/authorize", "ledger/read", "models/settings", "models/usage", "workspace", "instruments", "research-history", "research-workspace", "research-runs",
     "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "live/accounts", "filing-version", "ticker-search", "ticker-labels",
 ))

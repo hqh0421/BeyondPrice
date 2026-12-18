@@ -304,7 +304,7 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-research", "review"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if desktop_only and tail in (["ai-voice", "status"], ["ai-voice", "transcribe"]):
@@ -344,9 +344,29 @@ def make_handler(
                     self.connection.settimeout(timeout)
                     voice_ingest.release()
             if tail == ["ai-research", "history"] and desktop_only:
-                if method != "GET" or qs:
+                if method != "GET" or qs not in ({}, {"saved": ["1"]}):
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持读取本机历史。")
-                return 200, ai_research.recent_conversations()
+                return 200, ai_research.recent_conversations(saved_only=bool(qs))
+            if tail == ["ai-research", "review"] and desktop_only:
+                if method != "POST" or qs:
+                    raise Problem(422, "AI_RESEARCH_INVALID", "只支持更新本机复盘保存状态。")
+                host = self.headers.get("Host", "")
+                if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请从本机对话更新复盘。")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "需要一个有效请求长度。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(5)
+                    data = self._read_json(strict=True, max_bytes=512)
+                    self.connection.settimeout(timeout)
+                    return 200, ai_research.save_review(data)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
+                except ResearchProblem as exc:
+                    raise Problem(exc.status, exc.code, "未更新复盘保存状态。") from None
+                finally:
+                    self.connection.settimeout(timeout)
             if tail == ["ai-attachments"] and desktop_only:
                 if method != "POST" or qs:
                     raise Problem(422, "AI_ATTACHMENT_INVALID", "附件仅支持本机上传和移除。")
