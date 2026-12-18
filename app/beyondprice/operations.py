@@ -95,9 +95,13 @@ FIELDS = {
     "attempt": lambda value: _is_int(value, 1, 2**31-1),
     "duration_ms": lambda value: _is_int(value, 0, 86_400_000),
     "error_code": lambda value: _choice(value, ERROR_CODES),
+    "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot"}),
+    "market_endpoint": lambda value: _choice(value, {"candles", "history-candles"}),
+    "market_quality": lambda value: _choice(value, {"returned", "no_quote", "gap", "old", "last_good", "failure"}),
 }
 ALLOWED = {
-    ("http", "request"): ("request_id", "run_id", "job_id", "route", "method", "status", "duration_ms", "error_code"),
+    ("http", "request"): ("request_id", "run_id", "job_id", "route", "method", "status", "duration_ms",
+                          "error_code", "market_action", "market_endpoint", "market_quality"),
     ("worker", "claimed"): ("run_id", "job_id", "job_status", "attempt"),
     ("worker", "reclaimed"): ("run_id", "job_id", "job_status", "attempt"),
     ("worker", "finished"): ("run_id", "job_id", "job_status", "attempt", "duration_ms", "error_code"),

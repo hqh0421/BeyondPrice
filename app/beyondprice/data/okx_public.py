@@ -9,6 +9,7 @@ from time import monotonic
 
 HOST = "openapi.okx.com"
 PATH = "/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=49"
+HISTORY_PATH = "/api/v5/market/history-candles?instId=BTC-USDT&bar=1H&limit=49"
 CAP = 128 * 1024
 UTC = timezone.utc
 HOUR = timedelta(hours=1)
@@ -103,15 +104,17 @@ def parse_candles(raw, received_at):
     }
 
 
-def _request():
+def _request(path=PATH):
+    if path not in (PATH, HISTORY_PATH):
+        raise OKXPublicError("LIVE_PROVIDER_INVALID")
     # Standard verified TLS. No proxy discovery, redirects, signing or secrets.
     conn = HTTPSConnection(HOST, timeout=5)
     try:
-        conn.request("GET", PATH, headers={"Accept": "application/json", "Accept-Encoding": "identity"})
+        conn.request("GET", path, headers={"Accept": "application/json", "Accept-Encoding": "identity"})
         response = conn.getresponse()
         if response.status == 429:
             raise OKXPublicError("LIVE_PROVIDER_LIMITED")
-        if response.status in (401, 403, 451):
+        if 300 <= response.status < 500:
             raise OKXPublicError("LIVE_PROVIDER_REJECTED")
         if response.status != 200:
             raise OKXPublicError("LIVE_PROVIDER_UNAVAILABLE")
@@ -131,7 +134,9 @@ def _request():
 
 class OKXPublicMarket:
     """One request per cache interval; stale/failed data is never faked."""
-    def __init__(self, *, fetch=_request, utc_now=lambda: datetime.now(UTC), clock=monotonic):
+    def __init__(self, *, fetch=_request, fetch_history=None, utc_now=lambda: datetime.now(UTC), clock=monotonic):
+        # Explicit custom transport never falls through to default networking.
+        self._history = (lambda: _request(HISTORY_PATH)) if fetch is _request and fetch_history is None else fetch_history
         self._fetch = fetch
         self._now = utc_now
         self._clock = clock
@@ -147,7 +152,15 @@ class OKXPublicMarket:
                     raise OKXPublicError(self._error)
                 return self._record
             try:
-                self._record = parse_candles(self._fetch(), self._now())
+                try:
+                    self._record = {**parse_candles(self._fetch(), self._now()), "provider_endpoint": "candles"}
+                except OKXPublicError as primary:
+                    if primary.code != "LIVE_PROVIDER_UNAVAILABLE" or self._history is None:
+                        raise
+                    recent = parse_candles(self._history(), self._now())
+                    if recent["freshness"] != "fresh":
+                        raise primary from None
+                    self._record = {**recent, "provider_endpoint": "history-candles"}
             except OKXPublicError as exc:
                 self._record = None
                 self._error = exc.code

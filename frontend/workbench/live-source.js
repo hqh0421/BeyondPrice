@@ -26,7 +26,7 @@ function draw(action,value){
   if(!Array.isArray(value.bars))throw Error('官方返回的现货小时线不完整。');
   const t=value.bars[0]||{},f='end_at' in t?'end_at':'bar_end_at';
   const stale=value.freshness!=='fresh'?' · 数据偏旧':'';
-  return `<h3>OKX · BTC/USDT 现货 · 已收盘小时线${stale}</h3><p class="sub">最近收线 ${val(value.latest_closed_at)}；本机取数 ${val(value.retrieved_at)}。不与永续或 USD 报价混用。</p>${value.gaps?.length?'<p>数据有缺口，不计算整段涨跌。</p>':''}${marketList(value.bars,f,'close')}`;
+  return `<h3>OKX · BTC/USDT 现货 · 已收盘小时线${stale}</h3><p class="sub">最近收线 ${val(value.latest_closed_at)}；本机取数 ${val(value.retrieved_at)}。不与永续或 USD 报价混用。${value.provider_endpoint==='history-candles'?'本次使用 OKX 同场所历史接口。':''}</p>${value.gaps?.length?'<p>数据有缺口，不计算整段涨跌。</p>':''}${marketList(value.bars,f,'close')}`;
  }
  const head=`<h3>同花顺官方行情 · ${val(value.instrument_id)} · CNY</h3><p class="sub">提供方批次时间 ${val(value.provider_batch_at)}；本机取数 ${val(value.received_at)}。批次时间不是单只股票更新时间。</p>`;
  if(action==='a_quote')return head+(value.quote_state==='no_quote'
@@ -59,8 +59,9 @@ function mount(){
   try{
    const data=await request('query',hasSymbol?{action,symbol}:{action},task.signal);
    if(ticket!==sequence||!dialog.open)return;
-   output.innerHTML=draw(action,data);
-   status.textContent=data.capture_unavailable?'已取数；本机行情留存暂不可用。':(data.capture_id?'已取数，并按本机设置留存。':'已取数；不留存到本机库。');
+   const cached=data.stale===true&&data.fallback_source==='last_good_memory';
+   output.innerHTML=(cached?`<p class="warn">主源暂不可用，以下是此前取到的真实数据，不是实时行情。原取数：${val(data.received_at??data.retrieved_at)}</p>`:'')+draw(action,data);
+   status.textContent=cached?'已回退至同标的旧数据。':data.capture_unavailable?'已取数；本机行情留存暂不可用。':(data.capture_id?'已取数，并按本机设置留存。':'已取数；不留存到本机库。');
   }catch(e){if(ticket===sequence&&dialog.open)status.textContent=e.message||'查询未完成。';}
  });
 }

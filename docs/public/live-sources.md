@@ -35,3 +35,5 @@ docker compose -f compose.yaml -f compose.live.yaml up -d --build --wait
 如已持有专用 OKX **Read** API Key，交易和提币权限均须关闭。在 Git 目录外用安全位置保存 JSON，仅含 `region`、`api_key`、`api_secret`、`passphrase` 与布尔 `simulated`；`region` 取注册地区对应的 `global`、`us-au` 或 `eea`，不能通过换区绕过限制。路径可由 `BP_OKX_READ_KEY_FILE` 提供给原生服务，或以 `BP_OKX_READ_HOST_KEY_FILE` 配合 `-f compose.okx-read.yaml` 注入 Docker。不要把真实 Key 发到聊天、提交 Git、复制旧交易保险库或写进 CLI 参数。路径未配置时不会调用私有 API。
 
 SaaS 付费版的独立数据库、缓存、对象存储和租户验收标准见 [SaaS 基础设施基线](saas-infra.md)。
+
+官方主备顺位、允许的失效降级和授权边界见[数据源顺位与降级](provider-order.md)。

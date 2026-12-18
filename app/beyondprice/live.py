@@ -1,4 +1,6 @@
 """Opt-in connections, with public prices and private accounts kept separate."""
+from collections import OrderedDict
+from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -117,6 +119,96 @@ class _ClosingSQLite:
             self.conn.close()
 
 
+_FALLBACK_MAX = 64
+_FALLBACK_AGES = {"a_quote": 30 * 60, "a_daily": 3 * 86400, "btc_spot": 4 * 3600}
+_TRANSIENT = {
+    "a_quote": frozenset({"HITHINK_RATE_LIMIT", "HITHINK_UNAVAILABLE"}),
+    "a_daily": frozenset({"HITHINK_RATE_LIMIT", "HITHINK_UNAVAILABLE"}),
+    "btc_spot": frozenset({"LIVE_PROVIDER_LIMITED", "LIVE_PROVIDER_UNAVAILABLE"}),
+}
+
+
+def _market_scope(action, symbol):
+    if action == "btc_spot":
+        return ("OKX_PUBLIC", "btc_spot", "OKX", "BTC-USDT", "SPOT", "1H", "USDT")
+    if not isinstance(symbol, str) or not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ)", symbol):
+        raise LiveError("HITHINK_INVALID_SCOPE")
+    venue = "XSHG" if symbol.endswith(".SH") else "XSHE"
+    return ("HiThink Financial-API", action, venue, symbol, "CN_A",
+            "1d" if action == "a_daily" else "quote", "CNY")
+
+
+def _same_scope(key, record):
+    source, action, venue, symbol, product, interval, currency = key
+    if (record.get("synthetic") is not False or record.get("source") != source
+            or record.get("venue") != venue or record.get("currency") != currency):
+        return False
+    if action == "btc_spot":
+        return (record.get("instrument") == symbol and record.get("product") == product
+                and record.get("interval") == interval)
+    return (record.get("instrument_id") == symbol and record.get("market") == product
+            and record.get("kind") == ("daily" if action == "a_daily" else "quote")
+            and (action != "a_daily" or (record.get("interval") == interval
+                                        and record.get("adjust") == "none")))
+
+
+class _LastGood:
+    """Short-lived same-provider fallback, measured from the original receipt."""
+    def __init__(self, *, clock=monotonic, utc_now=lambda: datetime.now(timezone.utc)):
+        self._clock, self._utc_now = clock, utc_now
+        self._items = OrderedDict()
+        self._lock = Lock()
+
+    def forget(self, key):
+        with self._lock:
+            self._items.pop(key, None)
+
+    def remember(self, key, record):
+        action = key[1]
+        if (record.get("stale") is True or record.get("freshness") == "stale"
+                or (action == "a_quote" and (record.get("quote_state") != "reported"
+                                               or record.get("last_price") is None))
+                or (action == "a_daily" and not record.get("items"))
+                or (action == "btc_spot" and not record.get("bars"))):
+            self.forget(key)
+            return
+        stamp = record.get("retrieved_at" if action == "btc_spot" else "received_at")
+        try:
+            received = datetime.fromisoformat(stamp)
+            prior_age = (self._utc_now() - received).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            self.forget(key)
+            return
+        if not 0 <= prior_age < _FALLBACK_AGES[action]:
+            self.forget(key)
+            return
+        with self._lock:
+            # A provider's own in-process cache can return an identical receipt.
+            # Never move the expiry forward on a replay, nor replace newer data
+            # with an out-of-order completion.
+            current = self._items.get(key)
+            if current and current[0] >= received:
+                return
+            self._items[key] = received, self._clock() - prior_age, deepcopy(record)
+            self._items.move_to_end(key)
+            while len(self._items) > _FALLBACK_MAX:
+                self._items.popitem(last=False)
+
+    def fallback(self, key, reason):
+        with self._lock:
+            entry = self._items.get(key)
+            if entry is None:
+                return None
+            received, start, record = entry
+            age = max(self._clock() - start, (self._utc_now() - received).total_seconds())
+            if age < 0 or age >= _FALLBACK_AGES[key[1]]:
+                self._items.pop(key, None)
+                return None
+            return {**deepcopy(record), "freshness": "stale", "stale": True,
+                    "fallback_reason": reason, "fallback_age_seconds": int(age),
+                    "fallback_source": "last_good_memory"}
+
+
 class LiveSources:
     def __init__(self, parent):
         self.hithink = _market_key(os.getenv("BP_HITHINK_KEY_FILE"))
@@ -125,6 +217,7 @@ class LiveSources:
         self.tape = (MarketTape(parent / "market.sqlite3")
                      if os.getenv("BP_LIVE_MARKET_RETENTION_APPROVED") == "1" else None)
         self._account_lock, self._account_next = Lock(), 0
+        self._last_good = _LastGood()
 
     def status(self):
         return {"hithink_market": self.hithink is not None, "hithink_broker": False,
@@ -132,15 +225,7 @@ class LiveSources:
                 "market_capture": self.tape is not None}
 
     def query(self, action, symbol=None):
-        if action in {"a_quote", "a_daily"}:
-            if not self.hithink:
-                raise LiveError("HITHINK_NOT_CONFIGURED")
-            record = (self.hithink.quote(symbol) if action == "a_quote" else self.hithink.daily(symbol))
-        elif action == "btc_spot":
-            if not self.okx:
-                raise LiveError("OKX_PUBLIC_NOT_ENABLED")
-            record = self.okx.spot_1h()
-        elif action == "okx_balance":
+        if action == "okx_balance":
             if not self.account:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
             with self._account_lock:
@@ -148,8 +233,30 @@ class LiveSources:
                     raise LiveError("LIVE_PROVIDER_LIMITED")
                 self._account_next = monotonic()+5
             return self.account.balances()
-        else:
+        if action not in _FALLBACK_AGES:
             raise LiveError("LIVE_INVALID_ACTION")
+        key = _market_scope(action, symbol)
+        try:
+            if action == "btc_spot":
+                if not self.okx:
+                    raise LiveError("OKX_PUBLIC_NOT_ENABLED")
+                record = self.okx.spot_1h()
+            else:
+                if not self.hithink:
+                    raise LiveError("HITHINK_NOT_CONFIGURED")
+                record = self.hithink.quote(symbol) if action == "a_quote" else self.hithink.daily(symbol)
+        except (HiThinkError, OKXPublicError, LiveError) as exc:
+            if exc.code in _TRANSIENT[action]:
+                previous = self._last_good.fallback(key, exc.code)
+                if previous is not None:
+                    return previous
+            else:
+                self._last_good.forget(key)
+            raise
+        if not isinstance(record, dict) or not _same_scope(key, record):
+            self._last_good.forget(key)
+            raise LiveError("LIVE_PROVIDER_INVALID" if action == "btc_spot" else "HITHINK_BAD_RESPONSE")
+        self._last_good.remember(key, record)
         if self.tape:
             try:
                 return {**record, "capture_id": self.tape.capture(action, record)}

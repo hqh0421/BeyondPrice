@@ -253,8 +253,18 @@ def make_handler(
                 if (not isinstance(action, str) or set(body) !=
                         ({"action", "symbol"} if action in {"a_quote", "a_daily"} else {"action"})):
                     raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
+                public_market = action in {"a_quote", "a_daily", "btc_spot"}
+                if public_market:
+                    self._op_ids.update(market_action=action, market_quality="failure")
                 try:
-                    return 200, live.query(action, body.get("symbol"))
+                    result = live.query(action, body.get("symbol"))
+                    if public_market:
+                        quality = ("last_good" if result.get("stale") is True else
+                                   "no_quote" if result.get("quote_state") == "no_quote" else
+                                   "old" if result.get("freshness") == "stale" else
+                                   "gap" if result.get("gaps") else "returned")
+                        self._op_ids.update(market_quality=quality, market_endpoint=result.get("provider_endpoint"))
+                    return 200, result
                 except (LiveError, HiThinkError, OKXPublicError, OKXAccountError) as exc:
                     descriptions = {
                         "HITHINK_NOT_CONFIGURED": (503, "没有配置同花顺行情密钥。"),

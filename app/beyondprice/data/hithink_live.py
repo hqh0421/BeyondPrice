@@ -107,8 +107,12 @@ class HiThinkClient:
                 self._cooldown(delay)
             if status in (401,403):
                 _fail("HITHINK_NOT_AUTHORIZED")
-            if status!=200 or type(raw) is not bytes or not 0<len(raw)<=MAX_BYTES:
+            if status == 408 or (type(status) is int and 500 <= status <= 599):
                 _fail("HITHINK_UNAVAILABLE")
+            if status != 200:
+                _fail("HITHINK_UPSTREAM_REJECTED")
+            if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
+                _fail("HITHINK_BAD_RESPONSE")
             try:
                 envelope = json.loads(raw.decode("utf-8"), parse_float=Decimal,
                                       parse_constant=lambda _: _fail("HITHINK_BAD_RESPONSE"),
