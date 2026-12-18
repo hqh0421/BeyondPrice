@@ -98,11 +98,14 @@ FIELDS = {
     "error_code": lambda value: _choice(value, ERROR_CODES),
     "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot", "a_income", "a_balance", "a_cash", "a_notices", "a_baostock_daily"}),
     "market_endpoint": lambda value: _choice(value, {"candles", "history-candles"}),
-    "market_quality": lambda value: _choice(value, {"returned", "no_quote", "gap", "old", "last_good", "failure"}),
+    "market_quality": lambda value: _choice(value, {"returned", "no_quote", "gap", "old", "last_good", "failure", "standby"}),
+    "market_source": lambda value: _choice(value, {"HiThink Financial-API", "Galaxy AmazingData", "BaoStock", "OKX_PUBLIC"}),
+    "market_switch_reason": lambda value: _choice(value, {"HITHINK_UNAVAILABLE", "HITHINK_RATE_LIMIT"}),
 }
 ALLOWED = {
     ("http", "request"): ("request_id", "run_id", "job_id", "route", "method", "status", "duration_ms",
-                          "error_code", "market_action", "market_endpoint", "market_quality"),
+                          "error_code", "market_action", "market_endpoint", "market_quality",
+                           "market_source", "market_switch_reason"),
     ("worker", "claimed"): ("run_id", "job_id", "job_status", "attempt"),
     ("worker", "reclaimed"): ("run_id", "job_id", "job_status", "attempt"),
     ("worker", "finished"): ("run_id", "job_id", "job_status", "attempt", "duration_ms", "error_code"),

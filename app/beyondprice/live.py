@@ -11,6 +11,7 @@ import sqlite3
 from threading import Lock, RLock
 from time import monotonic
 
+from .data.ashare_failover import AShareStandby
 from .data.baostock_daily import BaoStockDailyError, read_daily
 from .data.exchange_calendar import coverage as exchange_coverage
 from .data.hithink_live import COMPANY_ACTIONS, HiThinkClient, HiThinkError
@@ -222,6 +223,8 @@ class LiveSources:
     def __init__(self, parent, *, allow_demo=True):
         self._allow_demo = allow_demo
         self._baostock_path = os.getenv("BP_BAOSTOCK_DAILY_FILE")
+        self._galaxy_dir = os.getenv("BP_GALAXY_QUOTE_DIR")
+        self._ashare_standby = AShareStandby(galaxy_dir=self._galaxy_dir, baostock_path=self._baostock_path)
         self.hithink = _market_key(os.getenv("BP_HITHINK_KEY_FILE"))
         self.okx = OKXPublicMarket() if os.getenv("BP_ENABLE_OKX_PUBLIC") == "1" else None
         self.account = _account_key(os.getenv("BP_OKX_READ_KEY_FILE"), allow_demo=allow_demo)
@@ -238,6 +241,7 @@ class LiveSources:
             return {"hithink_market": self.hithink is not None, "hithink_broker": False,
                     "okx_public": self.okx is not None, "okx_read_account": self.account is not None,
                     "market_capture": self.tape is not None,
+                    "galaxy_quote_standby_configured": bool(self._galaxy_dir and Path(self._galaxy_dir).is_dir()),
                     "baostock_daily": bool(self._baostock_path and Path(self._baostock_path).is_file())}
 
     def settings(self):
@@ -325,6 +329,15 @@ class LiveSources:
                     raise LiveError("HITHINK_NOT_CONFIGURED")
                 record = hithink.quote(symbol) if action == "a_quote" else hithink.daily(symbol)
         except (HiThinkError, OKXPublicError, LiveError) as exc:
+            # Do not rotate on suspended/no-quote, market scope, credential,
+            # rejected requests, or bad schema. Independent opt-in evidence is
+            # tried before an old primary result. Never tape a standby payload.
+            if exc.code in _TRANSIENT[action] and action in {"a_quote", "a_daily"}:
+                alternate = self._ashare_standby.read(action, symbol, key[2], exc.code)
+                if alternate is not None:
+                    with self._config_lock:
+                        self._check_revision(revision)
+                        return _with_exchange_coverage(alternate) if action == "a_daily" else alternate
             with self._config_lock:
                 self._check_revision(revision)
                 if exc.code in _TRANSIENT[action]:

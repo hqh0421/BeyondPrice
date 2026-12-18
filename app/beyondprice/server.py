@@ -299,8 +299,12 @@ def make_handler(
                         quality = ("last_good" if result.get("stale") is True else
                                    "no_quote" if result.get("quote_state") == "no_quote" else
                                    "old" if result.get("freshness") == "stale" else
+                                   "standby" if result.get("fallback_source") == "provider_failover" else
                                    "gap" if result.get("gaps") else "returned")
-                        self._op_ids.update(market_quality=quality, market_endpoint=result.get("provider_endpoint"))
+                        self._op_ids.update(market_quality=quality, market_endpoint=result.get("provider_endpoint"),
+                                            market_source=result.get("source"),
+                                            market_switch_reason=(result.get("fallback_reason")
+                                                                  if quality == "standby" else None))
                     return 200, result
                 except (LiveError, HiThinkError, OKXPublicError, OKXAccountError, BaoStockDailyError) as exc:
                     descriptions = {

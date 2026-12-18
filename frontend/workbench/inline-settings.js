@@ -8,7 +8,7 @@
     <p class="bp-live-pref-status" data-pref-status role="status" aria-live="polite">读取配置状态中…</p>
     <div class="bp-live-pref-grid">
       <form data-pref-form="hithink" autocomplete="off">
-        <h3>同花顺 · A 股行情</h3><p class="bp-live-pref-tag" data-pref-origin="hithink"></p><p data-pref-help="hithink_broker"></p>
+        <h3>同花顺 · A 股行情</h3><p class="bp-live-pref-tag" data-pref-origin="hithink"></p><p data-pref-help="hithink_broker"></p><p data-pref-standby></p>
         <label>行情 API Key<input name="key" type="password" required maxlength="2048" autocomplete="new-password" spellcheck="false"></label>
         <div class="bp-live-pref-actions"><button type="submit">保存行情密钥</button><button type="button" data-pref-reset="hithink">恢复启动配置</button></div>
       </form>
@@ -58,6 +58,8 @@
       });
       q('[name=enabled]').checked = data.okx_public;
       q('[data-pref-help=hithink_broker]').textContent = '券商账户授权：' + (data.hithink_broker ? '已由部署端配置，未验证' : '未配置') + '。行情密钥不能授权账户读取。';
+      q('[data-pref-standby]').textContent = '盘中银河备源：' + (data.galaxy_quote_standby_configured === true ? '已配置本机目录，按实际行情时间校验' : '未启用') +
+        '；BaoStock 日线备源：' + (data.baostock_daily === true ? '已配置本机档案，按标的和日期校验' : '未配置本机档案') + '。';
       q('[data-pref-capture]').textContent = data.market_capture ? '已由部署端启用' : '未启用';
       ready = true;
     }

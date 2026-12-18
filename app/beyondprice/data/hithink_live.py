@@ -54,7 +54,9 @@ def _wire(path, params, key):
                 break
             chunks.append(block)
             left -= len(block)
-        if not left or monotonic() > expires:
+        if monotonic() > expires:
+            _fail("HITHINK_UNAVAILABLE")
+        if not left:
             _fail("HITHINK_BAD_RESPONSE")
         return 200, None, b"".join(chunks)
     except (OSError, ValueError, http.client.HTTPException):
@@ -95,22 +97,30 @@ class HiThinkClient:
                 or any(ord(c)<33 or ord(c)>126 for c in key)):
             _fail("HITHINK_NOT_CONFIGURED")
         self._key, self._transport, self._clock, self._mono = key, transport, clock, mono
-        self._lock, self._next = Lock(), 0
+        self._lock, self._next, self._unavailable_until = Lock(), 0, 0
 
     def _fetch(self, path, params):
         if not self._lock.acquire(blocking=False):
             raise HiThinkError("HITHINK_RATE_LIMIT", 1)
         try:
             now = self._mono()
+            if now < self._unavailable_until:
+                _fail("HITHINK_UNAVAILABLE")
             if now < self._next:
                 raise HiThinkError("HITHINK_RATE_LIMIT", max(1, int(self._next-now+0.999)))
             self._next = now + 1
-            status, delay, raw = self._transport(path, params, self._key)
+            try:
+                status, delay, raw = self._transport(path, params, self._key)
+            except HiThinkError as exc:
+                if exc.code == "HITHINK_UNAVAILABLE":
+                    self._unavailable_until = self._mono() + 8
+                raise
             if status == 429:
                 self._cooldown(delay)
             if status in (401,403):
                 _fail("HITHINK_NOT_AUTHORIZED")
             if status == 408 or (type(status) is int and 500 <= status <= 599):
+                self._unavailable_until = self._mono() + 8
                 _fail("HITHINK_UNAVAILABLE")
             if status != 200:
                 _fail("HITHINK_UPSTREAM_REJECTED")

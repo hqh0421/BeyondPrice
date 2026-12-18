@@ -33,7 +33,11 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   if(action==='btc_spot')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.interval==='1H'&&Array.isArray(v.bars);
   if(action==='a_baostock_daily')return v.source==='BaoStock'&&v.instrument_id===target&&v.market==='CN_A'&&
    v.venue===(target.endsWith('.SH')?'XSHG':'XSHE')&&v.currency==='CNY'&&v.kind==='daily'&&v.interval==='1d'&&v.adjust==='none'&&Array.isArray(v.items);
-  if(v.source!=='HiThink Financial-API'||v.instrument_id!==target||v.market!=='CN_A'||v.venue!==(target.endsWith('.SH')?'XSHG':'XSHE'))return false;
+  const standby=v.fallback_source==='provider_failover'&&['HITHINK_UNAVAILABLE','HITHINK_RATE_LIMIT'].includes(v.fallback_reason);
+  const galaxy=standby&&action==='a_quote'&&v.source==='Galaxy AmazingData'&&v.quote_state==='reported'&&
+   v.freshness==='source_timestamp_validated'&&typeof v.symbol_time==='string'&&usable(v.last_price);
+  const bao=standby&&action==='a_daily'&&v.source==='BaoStock';
+  if((v.source!=='HiThink Financial-API'&&!galaxy&&!bao)||v.instrument_id!==target||v.market!=='CN_A'||v.venue!==(target.endsWith('.SH')?'XSHG':'XSHE'))return false;
   if(Object.hasOwn(corporate,action))return Array.isArray(v.items)&&v.kind===corpKinds[action]&&(action==='a_notices'||v.currency==='CNY'&&v.period==='annual'&&v.scope==='consolidated'&&v.historical_as_of_verified===false);
   return v.currency==='CNY'&&(action==='a_quote'?v.kind==='quote'&&['reported','no_quote'].includes(v.quote_state):v.kind==='daily'&&v.interval==='1d'&&v.adjust==='none'&&Array.isArray(v.items));
  }
@@ -238,7 +242,9 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  function stale(v){return v?.stale===true||v?.freshness==='stale';}
  function label(v){
-  return '<p class="sub">来源：'+(v.product==='SPOT'?'OKX 官方公开行情':v.source==='BaoStock'?'BaoStock':'同花顺 Financial-API')+(v.source==='BaoStock'?' · 本机文件取数时间 ':' · 获取于 ')+esc(v.received_at??v.retrieved_at)+(v.provider_batch_at?' · 提供商批次 '+esc(v.provider_batch_at):'')+'</p>'+
+  const galaxy=v.source==='Galaxy AmazingData';
+  return '<p class="sub">来源：'+(v.product==='SPOT'?'OKX 官方公开行情':v.source==='BaoStock'?'BaoStock':galaxy?'银河 · AmazingData':'同花顺 Financial-API')+(v.source==='BaoStock'?' · 本机文件取数时间 ':' · 获取于 ')+esc(v.received_at??v.retrieved_at)+(galaxy?' · 行情时间 '+esc(v.symbol_time):v.provider_batch_at?' · 提供商批次 '+esc(v.provider_batch_at):'')+'</p>'+
+   (v.fallback_source==='provider_failover'?'<p class="official-warn" role="status">'+(v.fallback_reason==='HITHINK_RATE_LIMIT'?'主源限流':'主源暂不可用')+'，已切到'+(galaxy?'银河同标的盘中快照':' BaoStock 同标的不复权历史日线')+'。</p>':'')+
    (stale(v)?'<p class="official-warn">'+(v.fallback_source==='last_good_memory'?'同一标的的上次官方数据，非实时':'最近闭合 K 线已偏旧，非实时')+'</p>':'');
  }
  function series(v,rs,btc){
@@ -252,11 +258,11 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const out=body.querySelector('#official-output');if(!out)return;
   const btc=kind==='crypto',q=results.a_quote?.data,v=results[btc?'btc_spot':'a_daily']?.data,rs=rows(v),valid=btc||stock.test(symbol);
   const errors=Object.entries(results).filter(([,x])=>x.error).map(([a,x])=>'<p>'+(a==='a_quote'?'报价':a==='a_daily'?'日线':'现货小时线')+'：'+esc(x.error)+'。</p>').join('');
-  const summary=report?(q?.quote_state==='reported'&&usable(q.last_price)?'<p>官方返回的最近报价：'+esc(q.last_price)+' '+currency()+'。'+(stale(q)?'这是先前取得的报价。':'没有可验证的单标的时间戳。')+'</p>':'')+
+  const summary=report?(q?.quote_state==='reported'&&usable(q.last_price)?'<p>官方返回的最近报价：'+esc(q.last_price)+' '+currency()+'。'+(stale(q)?'这是先前取得的报价。':q.source==='Galaxy AmazingData'?'银河行情时间：'+esc(q.symbol_time)+'。':'没有可验证的单标的时间戳。')+'</p>':'')+
    (rs.length?'<p>官方返回 '+rs.length+' 条可展示的收盘记录；最后一条为 '+esc(rs.at(-1).t)+'，收盘价 '+esc(rs.at(-1).c)+' '+currency()+'。'+(stale(v)?'该序列已经偏旧。':'')+'</p>':'')+
    (!rs.length&&!(q?.quote_state==='reported'&&usable(q.last_price))?'<p>缺少可用官方数据，不能给出摘要。</p>':''):'';
   out.innerHTML='<p role="status" class="sub">'+esc(validation||(loading?'正在读取官方数据…':!valid?'输入实际 A 股代码后读取。':''))+'</p>'+errors+
-   (q?'<section class="pro-card"><h2>官方报价</h2>'+label(q)+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':'<p>该代码暂无有效报价，不推断停牌或休市。</p>')+'<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p></section>':'')+
+   (q?'<section class="pro-card"><h2>官方报价</h2>'+label(q)+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':'<p>该代码暂无有效报价，不推断停牌或休市。</p>')+(q.source==='Galaxy AmazingData'?'<p class="sub">盘中快照，不是逐笔流式行情。</p>':'<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>')+'</section>':'')+
    (page()==='chat'&&valid?'<section class="pro-card"><h2>行情研究摘要</h2><p class="sub">只根据当前官方报价和已收 K 线生成固定格式摘要。不包含财报研判、模型投资建议或历史会话保存。</p><button type="button" class="outline" data-official="report" '+(loading?'disabled':'')+'>生成行情摘要</button>'+summary+'</section>':'')+
    series(v,rs,btc);
   paintCorporate();paintBao();

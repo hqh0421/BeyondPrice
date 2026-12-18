@@ -1,0 +1,12 @@
+# Optional; this mounts a local quote projection, not SDK or broker credentials.
+services:
+  workspace:
+    environment:
+      BP_GALAXY_QUOTE_DIR: /run/galaxy-quotes
+    volumes:
+      - type: bind
+        source: "${BP_GALAXY_HOST_QUOTE_DIR:?Set to an approved market-only projection directory}"
+        target: /run/galaxy-quotes
+        read_only: true
+        bind:
+          create_host_path: false
