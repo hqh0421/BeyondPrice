@@ -115,7 +115,7 @@ export function paint(state) {
  document.body.classList.toggle('market-open',state.mobileMarketOpen);
  $('#market-panel').innerHTML=rail(state);
  const item=instrument(state), r=visibleRun(state);
- $('#top').innerHTML=`<div class="crumb"><button type="button" data-action="mobile-market" class="icon-only mobile-button" aria-label="${state.mobileMarketOpen?'关闭标的栏':'打开标的栏'}" aria-expanded="${state.mobileMarketOpen}">${icon('panel',19)}</button><span>价格之外</span>${icon('chev',12)}<strong>AI 投研</strong></div><div class="top-actions">${tag('合成样本 · 只读')}${btn('history','研究历史',undefined,'outline','clock','aria-haspopup="dialog"')}</div>`;
+ $('#top').innerHTML=`<div class="crumb"><button type="button" data-action="mobile-market" class="icon-only mobile-button" aria-label="${state.mobileMarketOpen?'关闭标的栏':'打开标的栏'}" aria-expanded="${state.mobileMarketOpen}">${icon('panel',19)}</button><span>价格之外</span>${icon('chev',12)}<strong>AI 投研</strong></div><div class="top-actions">${tag('合成样本 · 只读')}${btn('local-data','本机资料',undefined,'outline','layers','aria-haspopup="dialog"')}${btn('history','研究历史',undefined,'outline','clock','aria-haspopup="dialog"')}</div>`;
  if(!item) {
   main.innerHTML=`<section class="landing"><span class="agent-mark">${icon('layers',18)}</span><h1>价格之外</h1><p>${state.loading?'正在读取标的…':state.instrumentsError?'未取得合成标的。':'请选择有样本资料的市场与标的。'}</p>${notice(state.instrumentsError)}${state.instrumentsError?btn('retry-instruments','重试读取',undefined,'primary') :''}</section>`;
   return;

@@ -23,13 +23,16 @@ ERROR_CODES = frozenset({
     "JSON_REQUIRED", "INVALID_JSON", "NOT_READY", "UNEXPECTED_FIELDS", "INVALID_IDEMPOTENCY_KEY",
     "INVALID_QUESTION", "INVALID_INSTRUMENT", "INVALID_AS_OF", "INVALID_SCOPE", "INVALID_IDENTIFIER",
     "UNKNOWN_INSTRUMENT", "UNKNOWN_SNAPSHOT", "UNKNOWN_EVIDENCE", "CLIENT_DISCONNECTED",
+    "LOCAL_DATA_INVALID", "LOCAL_DATA_UNAVAILABLE", "LOCAL_DATA_PREVIEW_STALE", "LOCAL_DATA_CONFLICT", "LOCAL_DATA_LIMIT",
     "FROZEN_SNAPSHOT_SCOPE_MISMATCH", "FROZEN_SNAPSHOT_UNAVAILABLE", "RESEARCH_FAILED", "WORKER_LOOP_ERROR",
 })
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
     "health", "ready", "instruments", "research-history", "research-workspace", "research-runs",
+    "local-data/preview", "local-data/packages",
 ))
 TEMPLATED = {
+    ('local-data', 3, '*'): 'local-data/packages/{receipt}',
     ("snapshots", 2, ""): "snapshots/{snapshot_id}",
     ("research-history", 2, ""): "research-history/{run_id}",
     ("research-runs", 2, ""): "research-runs/{run_id}",
@@ -59,6 +62,8 @@ def route_template(path: str, method: str) -> str:
     if not path.startswith(API):
         return "unmatched"
     tail = path[len(API):].split("/")
+    if len(tail) == 3 and tail[:2] == ["local-data", "packages"]:
+        return API + TEMPLATED[("local-data", 3, "*")]
     template = TEMPLATED.get((tail[0], len(tail), tail[2] if len(tail) == 3 else ""))
     return API + template if template is not None else "unmatched"
 

@@ -2,6 +2,7 @@
 import { api, ApiError, protocol, newKey } from './api.js';
 import { MARKETS, marketOf, normalizeInstruments, state, TERMINAL, titleFor, instrument, visibleDraft, visibleRun, asUTC, onlyObjects, instrumentBusy, canSubmit } from './model.js';
 import { $, paint, paintDrawer } from './view.js';
+import { mountLocalData } from './local-data.js';
 
 const watching=new Set();
 let drawer=null, opener=null, feedbackTimer=0;
@@ -478,4 +479,6 @@ document.addEventListener('click',e=>{
 if(location.protocol==='file:'){
  state.loading=false;state.instrumentsError=new ApiError('client.origin','请通过价格之外的同源本机服务打开前端，而不是直接双击文件。');
  redraw();
-}else loadInstruments();
+}else{
+ mountLocalData();loadInstruments();
+}

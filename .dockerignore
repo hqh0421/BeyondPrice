@@ -18,3 +18,8 @@
 !frontend/model.js
 !frontend/styles.css
 !frontend/view.js
+!app/beyondprice/data/local_pack.py
+!app/beyondprice/data/local_repo.py
+!app/beyondprice/data/local_service.py
+!frontend/local-data.js
+!frontend/local-data.css

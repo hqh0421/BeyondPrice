@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -13,6 +14,9 @@ from uuid import uuid4
 
 from .data import DataError, get_snapshot, list_instruments, resolve_context
 from .data.catalog import normalize_cutoff, validate_snapshot
+from .data.local_pack import PackError, parse_pack, unique
+from .data.local_repo import LocalPackError, LocalPackRepository, report_digest
+from .data.local_service import preview_report
 from .jobs import (
     ActiveResearchError, ConflictError, HistoryActiveError, HistoryConflictError, InvalidCursorError,
     JobRepository, NotFoundError,
@@ -23,6 +27,9 @@ from .worker import ResearchWorker, SCOPE
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_BODY = 8 * 1024
+LOCAL_SCOPE = 'local-owner'
+LOCAL_INPUT_BYTES = 128 * 1024
+LOCAL_BODY_BYTES = 1024 * 1024
 STATIC = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -55,6 +62,7 @@ def make_handler(
     operational: OperationalLogs | None = None,
 ):
     static_root = static_root.resolve()
+    local_data = LocalPackRepository(repo.path)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
@@ -85,6 +93,8 @@ def make_handler(
                 path = unquote(uri.path, errors="strict")
                 self._op_route = route_template(path, method)
                 if path.startswith("/api/"):
+                    if (path == "/api/v1/local-data" or path.startswith("/api/v1/local-data/")) and uri.query:
+                        raise Problem(400, "UNEXPECTED_QUERY", "本机资料接口不接受查询参数。")
                     if method == "HEAD":
                         raise Problem(405, "METHOD_NOT_ALLOWED", "此接口不支持 HEAD。")
                     if method == "GET" and path.rstrip("/") in {"/api/v1/research-runs", "/api/v1/research-workspace"} and uri.query:
@@ -151,27 +161,88 @@ def make_handler(
             if method == "POST" and self.headers.get("Transfer-Encoding"):
                 raise Problem(400, "INVALID_BODY", "不支持分块写入。")
 
-        def _read_json(self, required=True):
+        def _read_json(self, required=True, *, max_bytes=MAX_BODY, strict=False):
             raw = self.headers.get("Content-Length", "0")
             if not raw.isdigit() or len(raw) > 7:
                 raise Problem(400, "INVALID_BODY", "无效的请求长度。")
             size = int(raw)
-            if size > MAX_BODY:
+            if size > max_bytes:
                 raise Problem(413, "BODY_TOO_LARGE", "研究请求过长。")
             if not size and not required:
                 return {}
             if not size or self.headers.get_content_type() != "application/json":
                 raise Problem(415, "JSON_REQUIRED", "请提交 JSON 请求。")
-            obj = json.loads(self.rfile.read(size).decode("utf-8"))
+            try:
+                payload = self.rfile.read(size).decode("utf-8")
+                obj = json.loads(payload, object_pairs_hook=unique if strict else None)
+            except (PackError, RecursionError):
+                raise Problem(400, "INVALID_JSON", "请求 JSON 格式不正确。") from None
             if not isinstance(obj, dict):
                 raise Problem(422, "INVALID_JSON", "请求必须是一个 JSON 对象。")
             return obj
+
+        def _local_data(self, method, tail, qs):
+            if qs:
+                raise Problem(400, "UNEXPECTED_QUERY", "本机资料接口不接受查询参数。")
+            try:
+                if method == "GET" and tail == ["packages"]:
+                    return 200, {"items": local_data.list(LOCAL_SCOPE)}
+                if method == "GET" and len(tail) == 2 and tail[0] == "packages":
+                    saved = local_data.get(LOCAL_SCOPE, tail[1])
+                    report = saved.pop("report")
+                    return 200, {**report, **saved}
+                if method != "POST" or tail not in (["preview"], ["packages"]):
+                    raise Problem(404, "NOT_FOUND", "没有此接口。")
+                saving = tail == ["packages"]
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "需要一个有效的请求长度。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(8)
+                    body = self._read_json(max_bytes=LOCAL_BODY_BYTES, strict=True)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取本机资料请求超时。") from None
+                finally:
+                    self.connection.settimeout(timeout)
+                keys = {"raw", "authorized"} | ({"expected_sha256", "expected_report_sha256"} if saving else set())
+                if (set(body) != keys or body.get("authorized") is not True
+                        or not isinstance(body.get("raw"), str)):
+                    raise Problem(422, "LOCAL_DATA_INVALID", "需要选择有权使用的 UTF-8 JSON 资料包。")
+                raw = body["raw"].encode("utf-8")
+                if not 0 < len(raw) <= LOCAL_INPUT_BYTES:
+                    raise Problem(413, "BODY_TOO_LARGE", "单个文件须在 128 KiB 以内。")
+                if saving and not all(isinstance(body[k], str) and re.fullmatch(r"[a-f0-9]{64}", body[k])
+                                      for k in ("expected_sha256", "expected_report_sha256")):
+                    raise Problem(409, "LOCAL_DATA_PREVIEW_STALE", "请重新预览，再保存。")
+                pack = parse_pack(raw, authorized=True)
+                report = preview_report(pack)
+                if not saving:
+                    return 200, {**report, "preview_sha256": report_digest(report)}
+                result = local_data.save(LOCAL_SCOPE, pack, report, sha256(raw).hexdigest(),
+                                         expected_sha256=body["expected_sha256"],
+                                         expected_report_sha256=body["expected_report_sha256"])
+                return (200 if result["reused"] else 201), result
+            except PackError as exc:
+                row = f"第 {exc.row} 条：" if isinstance(exc.row, int) else ""
+                raise Problem(422, "LOCAL_DATA_INVALID", f"{row}资料格式不符（{exc.code}）。") from None
+            except LocalPackError as exc:
+                errors = {
+                    "LOCAL_DATA_UNAVAILABLE": (404, "找不到可读取的原资料，或资料校验未通过。"),
+                    "LOCAL_DATA_PREVIEW_STALE": (409, "资料或预览已经变化，请重新选择文件并预览。"),
+                    "LOCAL_DATA_CONFLICT": (409, "本机已有与本次保存冲突的资料。"),
+                    "LOCAL_DATA_LIMIT": (409, "本机已保存 25 份资料或超过存储限额。"),
+                    "LOCAL_DATA_INVALID": (422, "资料格式无效。"),
+                }
+                status, message = errors.get(exc.code, errors["LOCAL_DATA_INVALID"])
+                raise Problem(status, exc.code if exc.code in errors else "LOCAL_DATA_INVALID", message) from None
 
         def _route(self, method, path, qs):
             parts = path.strip("/").split("/")
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if tail and tail[0] == "local-data":
+                return self._local_data(method, tail[1:], qs)
             if method == "GET" and tail == ["health"]:
                 return 200, {"status": "ok", "version": "0.1.0", "synthetic": True, "scope": "loopback"}
             if method == "GET" and tail == ["ready"]:
