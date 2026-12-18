@@ -42,3 +42,5 @@
 !frontend/workbench/model-settings.js
 !frontend/workbench/model-settings.css
 !frontend/workbench/hithink-ledger.js
+!app/beyondprice/data/global_context.py
+!frontend/workbench/global-context.js

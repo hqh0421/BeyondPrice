@@ -53,10 +53,30 @@ window.MakeResearchConnections=function({body}){
  const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  let list=[], selected='', editing='', notice='', balance=null, busy=null, provider='okx', ready=false;
  const slot=()=>body.querySelector('[data-account-live]');
+ const balances=new Map();
+ const overview=()=>!!slot()?.hasAttribute('data-portfolio-live');
+ const validAccount=a=>a&&typeof a.label==='string'&&typeof a.id==='string'&&/^[a-f0-9]{32}$/.test(a.version);
+ const currentReceipt=a=>{const v=balances.get(a?.id);return v?.account_version===a?.version?v:null;};
+ function balanceTable(data){
+  return data.balances.length?'<div class="conn-scroll"><table><thead><tr><th scope="col">'+t('币种','Currency')+'</th><th scope="col">'+t('权益','Equity')+'</th><th scope="col">'+t('可用','Available')+'</th></tr></thead><tbody>'+data.balances.map(b=>'<tr><th scope="row">'+esc(b.currency)+'</th><td>'+esc(b.equity)+'</td><td>'+esc(b.available)+'</td></tr>').join('')+'</tbody></table></div>':'<p>'+t('OKX 未返回 BTC 或 USDT 记录，不代表账户资产为零。','No BTC or USDT records returned. This does not mean the account is empty.')+'</p>';
+ }
+ function paintOverview(out,focus){
+  let html='<div class="conn-meta"><h2>OKX · '+t('交易账户余额','Trading Account Balances')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="okx">'+t('管理账户','Manage accounts')+'</button></div></div>';
+  html+='<p class="conn-subtext">'+t('只列 BTC / USDT，按账户和币种分开展示。不包含资金账户、其他币种或券商资产；不折算总资产。','BTC / USDT only, separated by account and currency. Excludes funding accounts, other assets and broker balances. No converted total.')+'</p>';
+  if(!ready)html+='<div class="conn-stage"><p>'+t('正在确认本机账户连接。','Checking local account connections.')+'</p>'+(busy?'':'<div class="conn-actions">'+button('reload',t('重新读取账户','Reload accounts'))+'</div>')+'</div>';
+  else if(!list.length)html+='<div class="conn-stage"><p>'+t('尚未配置 OKX 账户。','No OKX accounts configured.')+'</p></div>';
+  else html+='<div class="conn-portfolio-grid">'+list.map(a=>{
+   const v=currentReceipt(a), caption=v?t('上次读取：','Last read: ')+window.BPDisplay.time(v.retrieved_at):t('本标签页尚未读取。','Not read in this tab.');
+   return '<article class="conn-stage conn-portfolio-card" data-balance-account="'+esc(a.id)+'"><div class="conn-meta"><div><h3>'+esc(a.label)+'</h3><p>'+esc(caption)+'</p></div><div class="conn-actions"><button type="button" data-portfolio-read="'+esc(a.id)+'"'+(busy?' disabled':'')+'>'+ (v?t('刷新余额','Refresh balance'):t('读取余额','Read balance'))+'</button></div></div>'+(v?balanceTable(v):'')+'</article>';
+  }).join('')+'</div>';
+  out.innerHTML=html+'<p class="conn-status conn-subtext" role="status">'+esc(notice)+'</p>';
+  if(focus)out.querySelector(focus)?.focus({preventScroll:true});
+ }
  const active=()=>list.find(a=>a.id===selected);
  const button=(action,label,primary=false)=>'<button type="button" data-conn-action="'+action+'"'+(primary?' class="primary"':'')+(busy?' disabled':'')+'>'+label+'</button>';
  function paint(focus){
   const out=slot();if(!out)return;
+  if(overview()){paintOverview(out,focus);return;}
   body.querySelectorAll('[data-conn-provider]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.connProvider===provider)));
   if(provider==='hithink'){
    out.innerHTML=window.BPDisplay.copy('<h2>同花顺</h2><section data-hithink-ledger></section>');return;
@@ -80,7 +100,8 @@ window.MakeResearchConnections=function({body}){
  async function call(path,payload){
   if(busy)return;
   const job=busy=new AbortController(), id=selected;
-  const reading=path==='query'; if(reading)balance=null;
+  const reading=path==='query', target=reading?payload.account_id:id;
+  if(reading){balance=null;balances.delete(target);}
   notice=reading?t('正在向 OKX 核验权限并查询余额…','Checking key permissions with OKX and reading balance…'):payload?window.BPDisplay.copy('正在保存…'):'';
   paint();
   try{
@@ -88,16 +109,24 @@ window.MakeResearchConnections=function({body}){
    if(!r.ok){const issue=r.headers.get('content-type')?.includes('application/json')?await r.json().catch(()=>null):null;throw Error(Object.hasOwn(okxErrors,issue?.code)?issue.code:String(r.status));}
    const data=await r.json();if(busy!==job||!slot())return;
    if(reading){
-    if(data.account_id!==id||data.source!=='OKX_ACCOUNT_READ_ONLY'||data.simulated!==false||!Array.isArray(data.key_permissions)||!data.key_permissions.includes('read_only')||data.key_permissions.length>3||!data.key_permissions.every(p=>Object.hasOwn(permissionLabels,p))||new Set(data.key_permissions).size!==data.key_permissions.length||typeof data.retrieved_at!=='string'||!Array.isArray(data.balances)||data.balances.length>2||!data.balances.every(b=>['BTC','USDT'].includes(b?.currency))||new Set(data.balances.map(b=>b.currency)).size!==data.balances.length)throw Error();
-    balance=data;notice=window.BPDisplay.copy('已读取当前账户。');
+    if(data.account_id!==target||data.account_version!==list.find(a=>a.id===target)?.version||data.source!=='OKX_ACCOUNT_READ_ONLY'||data.simulated!==false||!Array.isArray(data.key_permissions)||!data.key_permissions.includes('read_only')||data.key_permissions.length>3||!data.key_permissions.every(p=>Object.hasOwn(permissionLabels,p))||new Set(data.key_permissions).size!==data.key_permissions.length||typeof data.retrieved_at!=='string'||!Array.isArray(data.balances)||data.balances.length>2||!data.balances.every(b=>['BTC','USDT'].includes(b?.currency))||new Set(data.balances.map(b=>b.currency)).size!==data.balances.length)throw Error();
+    if(!overview()&&id===target)balance=data;
+    balances.set(target,data);notice=window.BPDisplay.copy('已读取当前账户。');
    }else{
-    if(!Array.isArray(data.accounts)||data.volatile!==true)throw Error();
+    if(!Array.isArray(data.accounts)||!data.accounts.every(validAccount)||data.volatile!==true)throw Error();
     const added=payload?.action==='add'&&data.accounts.find(x=>!list.some(y=>y.id===x.id));
-    list=data.accounts; selected=added?.id||(active()?selected:list[0]?.id||'');editing='';ready=true;
+    list=data.accounts; for(const [key,receipt] of balances)if(!list.some(a=>a.id===key&&a.version===receipt.account_version))balances.delete(key);
+    selected=added?.id||(active()?selected:list[0]?.id||'');editing='';ready=true;
     if(payload){balance=null;notice=payload.action==='remove'?window.BPDisplay.copy('已移除本机连接。'):window.BPDisplay.copy('已保存。未向交易所验证连接。');}
    }
-  }catch(e){if(job===busy)notice=e.message==='429'?window.BPDisplay.copy('查询太频繁，稍后再试。'):reading?explain(e.message):payload?window.BPDisplay.copy('未确认保存。核对字段，密钥需要重新输入。'):window.BPDisplay.copy('未能读取本机账户列表。');}
-  finally{if(busy===job){busy=null;paint(reading?'[data-conn-action="read"]':editing?'[name="label"]':payload?'[data-conn-action="add"]':null);}}
+  }catch(e){if(job===busy&&!payload){ready=false;list=[];balances.clear();}if(job===busy)notice=e.message==='429'?window.BPDisplay.copy('查询太频繁，稍后再试。'):reading?explain(e.message):payload?window.BPDisplay.copy('未确认保存。核对字段，密钥需要重新输入。'):window.BPDisplay.copy('未能读取本机账户列表。');}
+  finally{if(busy===job){busy=null;paint(reading?(overview()?'[data-portfolio-read="'+CSS.escape(target)+'"]':'[data-conn-action="read"]'):editing?'[name="label"]':payload?'[data-conn-action="add"]':null);}}
+ }
+ function drawPortfolio(){
+  editing='';notice='';balance=null;ready=false;
+  busy?.abort();busy=null;
+  body.innerHTML='<section class="connections-page"><header class="pro-title"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('查看此标签页已读取的余额，按账户刷新。不会自动查询交易所。','See balances already read in this tab and refresh by account. No automatic exchange queries.')+'</p></header><section class="conn-main" data-account-live data-portfolio-live></section></section>';
+  void call('accounts');
  }
  function draw(){
   body.innerHTML=window.BPDisplay.copy('<section class="connections-page"><header class="pro-title"><h1 id="page-title">账户连接</h1><p class="sub">在此添加、切换和管理账户。</p></header><div class="conn-layout"><aside class="conn-list" aria-label="平台"><h2>平台</h2><button type="button" class="conn-choice" data-conn-provider="okx"><b>OKX</b></button><button type="button" class="conn-choice" data-conn-provider="hithink"><b>同花顺</b></button></aside><section class="conn-main" data-account-live aria-label="账户管理"></section></div></section>');
@@ -109,6 +138,7 @@ window.MakeResearchConnections=function({body}){
   if(b.dataset.connProvider){provider=b.dataset.connProvider;editing='';balance=null;notice='';paint();return;}
   if(b.dataset.connId&&list.some(a=>a.id===b.dataset.connId)){selected=b.dataset.connId;editing='';balance=null;notice='';paint('[aria-pressed="true"].conn-account');return;}
   const action=b.dataset.connAction;
+  if(overview()&&b.dataset.portfolioRead&&ready&&list.some(a=>a.id===b.dataset.portfolioRead)){void call('query',{action:'okx_balance',account_id:b.dataset.portfolioRead});return;}
   if(action==='read'&&active())void call('query',{action:'okx_balance',account_id:selected});
   else if(action==='confirm'&&active()&&!active().managed&&editing==='remove')void call('accounts',{action:'remove',id:selected});
   else if(action==='reload')void call('accounts');
@@ -124,5 +154,5 @@ window.MakeResearchConnections=function({body}){
   void call('accounts',{action:editing,...(editing==='add'?{}:{id:selected}),...values});
  });
  new MutationObserver(()=>{if(!slot()&&(ready||busy||editing)){busy?.abort();busy=null;ready=false;editing='';list=[];balance=null;notice='';}}).observe(body,{childList:true,subtree:true});
- return {draw};
+ return {draw,drawPortfolio};
 };

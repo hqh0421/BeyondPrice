@@ -27,7 +27,7 @@ const info={
  lab:[window.BPDisplay.copy('暂未接入真实公告及财报原文。'),window.BPDisplay.copy('核对证据需要原始文件、披露时间和可定位的出处。')],
  backtest:[window.BPDisplay.copy('暂无可用的回测运行数据。'),window.BPDisplay.copy('真实行情图不等于回测；完整历史覆盖、交易规则和成本未验证之前，不生成收益或绩效。')],
  strategy:[window.BPDisplay.copy('暂无已发布的研究策略。'),window.BPDisplay.copy('策略执行未启用。这个工作台不会下单、撤单或划转。')],
- portfolio:[window.BPDisplay.copy('暂无可汇总的资产数据。'),window.BPDisplay.copy('当前仅支持在「账户连接」中主动读取 OKX BTC/USDT 余额；券商持仓尚未接入。')]
+
 };
 function journal(msg=''){
  return heading('journal',window.BPDisplay.copy('记录自己的观察和待核对事项。笔记只保存在当前浏览器。'))+window.BPDisplay.copy('<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">')+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?notes.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):window.BPDisplay.copy('<p class="sub">还没有研究笔记。</p>'))+'</div></section>';
@@ -36,10 +36,11 @@ function render(){
  rail();
  if(live.draw())return;
  if(page==='connections'){connections.draw();return;}
+ if(page==='portfolio'){connections.drawPortfolio();return;}
  if(page==='preferences'){body.innerHTML=heading(page,window.BPDisplay.copy('管理界面显示和行情来源。'))+'<div class="bp-live-pref"><section class="bp-pref-panel" data-display-settings></section></div><section data-live-settings></section><section data-model-settings></section>';return;}
  if(page==='journal'){body.innerHTML=journal();return;}
  const [status,detail]=info[page];
- body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+(page==='portfolio'?window.BPDisplay.copy('<button type="button" class="outline" data-page="connections">去账户连接</button>'):'')+'</section>';
+ body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+'</section>';
 }
 function go(k){if(!Object.hasOwn(paths,k)||pro.includes(k)&&tier!=='desk')return;page=k;mobile=false;render();body.focus({preventScroll:true});}
 const connections=window.MakeResearchConnections({body});

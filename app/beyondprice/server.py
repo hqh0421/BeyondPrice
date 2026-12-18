@@ -25,6 +25,7 @@ from .operations import OperationalLogs, WARN, route_template
 from .data.disclosure_versions import filing_version
 from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
+from .data.global_context import GlobalContext
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .model_settings import ModelSettings, ModelSettingsError
 
@@ -56,7 +57,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "inline-market.js", "app.js",
+        "display-preferences.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "inline-market.js", "app.js",
     )
 )
 
@@ -79,6 +80,7 @@ def make_handler(
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
     ledger = LedgerAccounts()
+    global_context = GlobalContext()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
@@ -258,9 +260,17 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["global-context"], ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail == ["global-context"]:
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "全球宏观接口不接受查询参数。")
+                if method != "GET":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "全球宏观仅支持读取。")
+                if not desktop_only:
+                    raise Problem(404, "NOT_FOUND", "全球宏观仅在本机桌面版启用。")
+                return 200, global_context.read()
             if tail in (["ledger", "status"], ["ledger", "read"]):
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "账本接口不接受查询参数。")

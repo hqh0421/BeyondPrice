@@ -239,6 +239,7 @@ class LiveSources:
         self._managed = {"hithink": self.hithink, "okx_public": self.okx, "okx_read": self.account}
         self._session_override = set()
         self._okx_accounts = {}
+        self._default_account_version = uuid4().hex
 
     def status(self):
         with self._config_lock:
@@ -250,11 +251,11 @@ class LiveSources:
 
     def accounts(self):
         with self._config_lock:
-            items = [{"id": key, "label": value[0], "region": value[1], "managed": False}
+            items = [{"id": key, "label": value[0], "region": value[1], "managed": False, "version": value[3]}
                      for key, value in self._okx_accounts.items()]
             if self.account is not None:
                 items.insert(0, {"id": "default", "label": "现有只读账户",
-                                 "region": None, "managed": True})
+                                 "region": None, "managed": True, "version": self._default_account_version})
             return {"accounts": items, "volatile": True}
 
     def configure_account(self, body):
@@ -285,10 +286,10 @@ class LiveSources:
             if action == "remove":
                 del self._okx_accounts[key]
             elif action == "rename":
-                _, region, old = self._okx_accounts[key]
-                self._okx_accounts[key] = (label, region, old)
+                _, region, old, version = self._okx_accounts[key]
+                self._okx_accounts[key] = (label, region, old, version)
             else:
-                self._okx_accounts[key] = (label, body["region"], client)
+                self._okx_accounts[key] = (label, body["region"], client, uuid4().hex)
             self._config_revision += 1
             return self.accounts()
 
@@ -328,6 +329,8 @@ class LiveSources:
             raise LiveError("LIVE_SETTINGS_INVALID") from None
         with self._config_lock:
             setattr(self, parts[name], new)
+            if name == "okx_read":
+                self._default_account_version = uuid4().hex
             if operation == "reset":
                 self._session_override.discard(name)
             else:
@@ -360,9 +363,11 @@ class LiveSources:
         with self._config_lock:
             revision = self._config_revision
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
+            account_version = self._default_account_version
             if action == "okx_balance" and account_id not in (None, "default"):
                 selected = self._okx_accounts.get(account_id) if isinstance(account_id, str) else None
                 account = selected[2] if selected else None
+                account_version = selected[3] if selected else None
         if action == "okx_balance":
             if not account:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
@@ -373,7 +378,7 @@ class LiveSources:
             balances = account.balances()
             with self._config_lock:
                 self._check_revision(revision)
-                return {**balances, "account_id": account_id} if account_id is not None else balances
+                return {**balances, "account_id": account_id, "account_version": account_version} if account_id is not None else balances
         if action == "btc_derivatives":
             if not okx:
                 raise LiveError("OKX_PUBLIC_NOT_ENABLED")
