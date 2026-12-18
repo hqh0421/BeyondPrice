@@ -127,7 +127,8 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   stockSearchRequest=null;stockSearchResult=result;paintStockSearch();
  }
  function openStock(symbolCode){
-  stopStockSearch();select(symbolCode);rerender();load();body.querySelector(page()==='market'?'#market-instrument':'#official-title')?.focus();
+  if(page()==='chat'&&body.querySelector('.bp-chat-instrument-picker'))body.querySelector('.bp-chat-instrument-picker').open=false;
+  stopStockSearch();select(symbolCode);rerender();load();body.querySelector(page()==='chat'?'#bp-research-question':page()==='market'?'#market-instrument':'#official-title')?.focus();
  }
  let filingRequest=null,filingResult=null,filingDate='';
  const dayPattern=/^\d{4}-\d{2}-\d{2}$/;
@@ -190,7 +191,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  async function load(){
   stop();
-  if(!pages[page()]||page()==='watch'||kind==='stock'&&!stock.test(symbol))return;
+  if(!pages[page()]||['watch','chat'].includes(page())||kind==='stock'&&!stock.test(symbol))return;
   const token=round, target=symbol, actions=kind==='crypto'?['btc_ticker','btc_spot']:['a_quote','a_daily'];
   request=new AbortController(); const {signal}=request;loading=true;paint();
   const pairs=[];for(const a of actions){if(signal.aborted)return;pairs.push([a,await one(a,target,signal)]);}
@@ -534,6 +535,20 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   }
   if(adding){adding=false;watchQuery='';stopStockSearch();}
   if(!pages[p]){if(!suspended){stopStockSearch();restoreReport=report;stop();stopCorporate(true);suspended=true;}return false;}
+  if(p==='chat'){
+   if(suspended){suspended=false;restoreReport=false;}
+   const prevOpen=body.querySelector('.bp-chat-instrument-picker')?.open||!!stockSearchRequest||!!stockSearchResult;
+   body.innerHTML='<div class="bp-chat-workspace"></div>';
+   const host=body.firstElementChild, picker=document.createElement('details');
+   const key=currentKey(), chosen=kind==='crypto'||stock.test(symbol);
+   picker.className='bp-chat-instrument-picker';
+   picker.open=prevOpen;
+   picker.innerHTML='<summary>'+esc(chosen?(kind==='crypto'?'BTC/USDT':displayName(key)+' · '+key):t('＋ 选择标的','+ Select instrument'))+'</summary><div class="bp-chat-instrument-pop"><div class="toggle" aria-label="'+t('市场','Market')+'"><button type="button" data-official="stock" aria-pressed="'+(kind==='stock')+'">'+t('A 股','A shares')+'</button><button type="button" data-official="crypto" aria-pressed="'+(kind==='crypto')+'">'+t('BTC 现货','BTC spot')+'</button></div>'+(kind==='stock'?'<form id="official-stock-form"><label class="bp-chat-sr" for="official-symbol">'+t('股票名称或代码','Stock name or code')+'</label><input id="official-symbol" aria-controls="official-stock-results" autocomplete="off" maxlength="24" placeholder="'+t('搜索名称或代码','Search by name or code')+'" value="'+esc(input)+'"><button type="submit" class="outline">'+t('搜索','Search')+'</button></form><div id="official-stock-results"></div>':'<p class="sub">'+t('已选择 OKX BTC/USDT 现货。','OKX BTC/USDT spot selected.')+'</p>')+'</div>';
+   picker.addEventListener('keydown',e=>{if(e.key==='Escape'&&picker.open){e.preventDefault();picker.open=false;picker.querySelector('summary').focus();}});
+   research?.mount(host,key,chosen?(kind==='crypto'?'BTC/USDT':name()):'',picker);
+   paintStockSearch();
+   return true;
+  }
   if(p==='market'){
    drawMarket();
    if(suspended){suspended=false;restoreReport=false;load();}
@@ -543,11 +558,6 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    window.BPDisplay.copy('<div class="official-controls"><div class="toggle" aria-label="市场"><button type="button" data-official="stock" aria-pressed="')+(kind==='stock')+window.BPDisplay.copy('">A 股</button><button type="button" data-official="crypto" aria-pressed="')+(kind==='crypto')+window.BPDisplay.copy('">加密货币</button></div>')+
    (kind==='stock'?window.BPDisplay.copy('<form id="official-stock-form"><label for="official-symbol">股票名称或代码</label><input id="official-symbol" aria-describedby="official-stock-help" aria-controls="official-stock-results" autocomplete="off" maxlength="24" placeholder="如 平安、6013" value="')+esc(input)+window.BPDisplay.copy('"><button type="submit" class="outline">搜索</button><span id="official-stock-help" class="sub">支持部分代码和简称</span></form>'):'')+
    ((kind==='crypto'||stock.test(symbol))?window.BPDisplay.copy('<button type="button" class="outline" data-official="refresh">刷新行情</button>'):'')+'</div>'+(kind==='stock'?'<div id="official-stock-results"></div>':'')+'<div id="official-output" class="official-output"></div>' +(p==='profile'?profileEvidence():baoTools()+corporateTools()+filingTools()+derivativeTools())+'</div>';
-  if(p==='chat') {
-   const researchHost=document.createElement('div');
-   body.querySelector('#official-output')?.before(researchHost);
-   research?.mount(researchHost,currentKey(),name());
-  }
   paint();
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
   return true;
@@ -589,7 +599,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    case 'add-btc':addKey('BTC-USDT');break;
    case 'remove-watch':if(watch.has(b.dataset.symbol))removeKey(b.dataset.symbol);break;
    case 'undo-watch':undoRemove();break;
-   case 'stock':case 'crypto':if(kind!==b.dataset.official){stopStockSearch();resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();rerender();load();body.querySelector('[data-official="'+kind+'"]')?.focus();}break;
+   case 'stock':case 'crypto':if(kind!==b.dataset.official){stopStockSearch();resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();if(page()==='chat'&&kind==='crypto'&&body.querySelector('.bp-chat-instrument-picker'))body.querySelector('.bp-chat-instrument-picker').open=false;rerender();load();(page()==='chat'?(kind==='crypto'?body.querySelector('#bp-research-question'):body.querySelector('#official-symbol')):body.querySelector('[data-official="'+kind+'"]'))?.focus();}break;
    case 'save-watch':{const k=currentKey();if(watch.has(k))removeKey(k);else addKey(k);break;}
    case 'rail-watch':case 'open-watch':{
     const key=b.dataset.symbol;if(!watch.has(key))return;
