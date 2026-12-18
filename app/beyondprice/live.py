@@ -15,6 +15,7 @@ from uuid import uuid4
 from .data.ashare_failover import AShareStandby
 from .data.baostock_daily import BaoStockDailyError, read_daily
 from .data.exchange_calendar import coverage as exchange_coverage
+from .data.index_quotes import index_daily, index_snapshot
 from .data.hithink_live import COMPANY_ACTIONS, HiThinkClient, HiThinkError
 from .data.okx_derivatives import OkxDerivativesClient
 from .data.okx_public import OKXPublicMarket, OKXPublicError
@@ -346,6 +347,16 @@ class LiveSources:
     def search_stocks(self, keyword):
         return self._ticker_metadata(keyword, labels=False)
 
+    def index_quotes(self, symbol):
+        with self._config_lock:
+            revision, provider = self._config_revision, self.hithink
+        if not provider:
+            raise LiveError("HITHINK_NOT_CONFIGURED")
+        result = index_snapshot(provider) if symbol is None else index_daily(provider, symbol)
+        with self._config_lock:
+            self._check_revision(revision)
+        return result
+
     def ticker_labels(self, symbols):
         return self._ticker_metadata(symbols, labels=True)
 
@@ -379,6 +390,15 @@ class LiveSources:
             with self._config_lock:
                 self._check_revision(revision)
                 return {**balances, "account_id": account_id, "account_version": account_version} if account_id is not None else balances
+        if action == "btc_ticker":
+            if not okx:
+                raise LiveError("OKX_PUBLIC_NOT_ENABLED")
+            if symbol is not None:
+                raise LiveError("LIVE_INVALID_ACTION")
+            result = okx.spot_ticker()
+            with self._config_lock:
+                self._check_revision(revision)
+                return result
         if action == "btc_derivatives":
             if not okx:
                 raise LiveError("OKX_PUBLIC_NOT_ENABLED")

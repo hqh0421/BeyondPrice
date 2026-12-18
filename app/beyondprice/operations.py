@@ -37,7 +37,7 @@ ERROR_CODES = frozenset({
 })
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
-    "health", "ready", "global-context", "ledger/status", "ledger/read", "models/settings", "models/usage", "instruments", "research-history", "research-workspace", "research-runs",
+    "health", "ready", "global-context", "index-quotes", "index-daily", "ledger/status", "ledger/read", "models/settings", "models/usage", "instruments", "research-history", "research-workspace", "research-runs",
     "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "live/accounts", "filing-version", "ticker-search", "ticker-labels",
 ))
 TEMPLATED = {
@@ -98,8 +98,8 @@ FIELDS = {
     "attempt": lambda value: _is_int(value, 1, 2**31-1),
     "duration_ms": lambda value: _is_int(value, 0, 86_400_000),
     "error_code": lambda value: _choice(value, ERROR_CODES),
-    "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot", "btc_derivatives", "a_income", "a_balance", "a_cash", "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly", "a_notices", "a_baostock_daily", "a_dragon_tiger", "a_stock_news"}),
-    "market_endpoint": lambda value: _choice(value, {"candles", "history-candles"}),
+    "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot", "btc_ticker", "btc_derivatives", "a_income", "a_balance", "a_cash", "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly", "a_notices", "a_baostock_daily", "a_dragon_tiger", "a_stock_news"}),
+    "market_endpoint": lambda value: _choice(value, {"candles", "history-candles", "ticker"}),
     "market_quality": lambda value: _choice(value, {"returned", "no_quote", "gap", "old", "last_good", "failure", "standby", "partial"}),
     "market_source": lambda value: _choice(value, {"HiThink Financial-API", "Galaxy AmazingData", "BaoStock", "OKX_PUBLIC"}),
     "market_switch_reason": lambda value: _choice(value, {"HITHINK_UNAVAILABLE", "HITHINK_RATE_LIMIT"}),

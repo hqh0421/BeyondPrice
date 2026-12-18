@@ -57,7 +57,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "inline-market.js", "app.js",
+        "display-preferences.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "inline-market.js", "app.js",
     )
 )
 
@@ -119,7 +119,7 @@ def make_handler(
                         raise Problem(400, "UNEXPECTED_QUERY", "本机研究列表不支持查询参数。")
                     if method == "POST" and path.startswith("/api/v1/research-history/") and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "历史编辑不支持查询参数。")
-                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") in {"/api/v1/research-history", "/api/v1/filing-version", "/api/v1/ticker-search", "/api/v1/ticker-labels"},
+                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") in {"/api/v1/research-history", "/api/v1/filing-version", "/api/v1/ticker-search", "/api/v1/ticker-labels", "/api/v1/index-daily", "/api/v1/index-quotes"},
                                      max_num_fields=8, errors="strict")
                     status, data = self._route(method, path, query)
                     self._json(status, data)
@@ -260,9 +260,26 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["global-context"], ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail in (["index-quotes"], ["index-daily"]):
+                if not desktop_only:
+                    raise Problem(404, "NOT_FOUND", "指数行情目前仅用于本机桌面版。")
+                if method != "GET":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "指数仅支持读取。")
+                is_daily = tail[0] == "index-daily"
+                if (is_daily and (set(qs) != {"symbol"} or len(qs["symbol"]) != 1)) or (not is_daily and qs):
+                    raise Problem(400, "UNEXPECTED_QUERY", "需要一个已接入的指数代码。")
+                try:
+                    return 200, live.index_quotes(qs["symbol"][0] if is_daily else None)
+                except (LiveError, HiThinkError) as exc:
+                    states = {"HITHINK_NOT_CONFIGURED": 503, "HITHINK_INVALID_SCOPE": 422,
+                              "HITHINK_NOT_AUTHORIZED": 403, "HITHINK_RATE_LIMIT": 429,
+                              "HITHINK_NO_DATA": 404, "HITHINK_UNAVAILABLE": 503,
+                              "LIVE_SETTINGS_CHANGED": 409}
+                    status = states.get(exc.code, 502)
+                    raise Problem(status, exc.code, "无法确认指数行情。", status in (429, 502, 503)) from None
             if tail == ["global-context"]:
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "全球宏观接口不接受查询参数。")
@@ -388,7 +405,7 @@ def make_handler(
                         raise Problem(403, "CROSS_ORIGIN", "请在本机账户连接页操作。")
                     if not isinstance(account_id, str) or len(account_id) > 32 or not account_id:
                         raise Problem(422, "LIVE_INVALID_ACTION", "账户标识无效。")
-                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
+                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:

@@ -44,3 +44,6 @@
 !frontend/workbench/hithink-ledger.js
 !app/beyondprice/data/global_context.py
 !frontend/workbench/global-context.js
+!frontend/workbench/market-chart.js
+!app/beyondprice/data/index_quotes.py
+!frontend/workbench/index-quotes.js

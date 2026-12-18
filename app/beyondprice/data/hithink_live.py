@@ -44,7 +44,7 @@ def _fail(code):
 
 
 def _wire(path, params, key):
-    if path not in (QUOTE, DAILY, NOTICE, TICKER_SEARCH, TICKER_CATALOG, *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
+    if path not in (QUOTE, DAILY, NOTICE, TICKER_SEARCH, TICKER_CATALOG, "/api/a-share-index/prices/snapshot", "/api/a-share-index/prices/historical", *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
         _fail("HITHINK_INVALID_SCOPE")
     conn = http.client.HTTPSConnection(HOST, timeout=TIMEOUT)
     expires = monotonic() + TIMEOUT

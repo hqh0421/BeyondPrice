@@ -109,3 +109,7 @@
  .bp-watchpage>header,.bp-profile-head{align-items:flex-start;flex-wrap:wrap;padding-bottom:15px}
  .bp-add-controls{align-items:flex-start}.bp-adder{padding:12px}.bp-profile .official-controls input{width:155px}
 }
+
+.bp-market-figure{margin:14px 0}.bp-chart-caption{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:13px}.bp-chart-caption span{font-weight:650;color:var(--soft)}
+.official-chart text{fill:var(--soft);font-size:10px;font-variant-numeric:tabular-nums}.bp-market-figure .bp-price-chart{max-height:230px}.bp-market-figure .bp-volume-chart{max-height:70px}.bp-market-figure .bp-ma5{color:#8b671c}.bp-market-figure .bp-ma20{color:#536d88}
+.bp-market-figure .up{color:#a53731}.bp-market-figure .down{color:#116653}.bp-market-figure .flat{color:#535a56}.bp-market-figure .bp-candle line{stroke:currentColor;stroke-width:1}.bp-market-figure .bp-candle rect{fill:currentColor}.bp-market-figure .bp-volume-bar{fill:currentColor;fill-opacity:.48}.bp-market-figure .bp-volume-zero{stroke:var(--soft);stroke-width:1}.bp-quantity{margin:8px 0}.bp-quantity p{margin:0}

@@ -1,4 +1,4 @@
-"""Explicitly opted-in, unauthenticated OKX BTC-USDT spot candles."""
+"""Explicitly opted-in, unauthenticated OKX BTC-USDT spot candles and last-price snapshots."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.client import HTTPSConnection, HTTPException
@@ -10,6 +10,7 @@ from time import monotonic
 HOST = "openapi.okx.com"
 PATH = "/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=49"
 HISTORY_PATH = "/api/v5/market/history-candles?instId=BTC-USDT&bar=1H&limit=49"
+TICKER_PATH = "/api/v5/market/ticker?instId=BTC-USDT"
 CAP = 128 * 1024
 UTC = timezone.utc
 HOUR = timedelta(hours=1)
@@ -104,8 +105,62 @@ def parse_candles(raw, received_at):
     }
 
 
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def parse_ticker(raw, received_at):
+    """Validate a fixed spot instrument; ts is ticker generation, not execution time."""
+    invalid = "LIVE_PROVIDER_INVALID"
+    if (not isinstance(raw, bytes) or not 0 < len(raw) <= CAP
+            or not isinstance(received_at, datetime) or received_at.utcoffset() is None):
+        raise OKXPublicError(invalid)
+    now = received_at.astimezone(UTC)
+    try:
+        payload = json.loads(raw, object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError):
+        raise OKXPublicError(invalid) from None
+    if type(payload) is not dict or type(payload.get("code")) is not str:
+        raise OKXPublicError(invalid)
+    if payload["code"] in ("50011", "50040"):
+        raise OKXPublicError("LIVE_PROVIDER_LIMITED")
+    if payload["code"] != "0":
+        raise OKXPublicError("LIVE_PROVIDER_REJECTED")
+    rows = payload.get("data")
+    if type(rows) is not list or len(rows) != 1 or type(rows[0]) is not dict:
+        raise OKXPublicError(invalid)
+    row = rows[0]
+    if row.get("instType") != "SPOT" or row.get("instId") != "BTC-USDT":
+        raise OKXPublicError(invalid)
+    stamp = row.get("ts")
+    if not isinstance(stamp, str) or re.fullmatch(r"[1-9][0-9]{12}", stamp) is None:
+        raise OKXPublicError(invalid)
+    generated = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=int(stamp))
+    if generated > now + timedelta(seconds=15):
+        raise OKXPublicError(invalid)
+    last, op, hi, lo = (_amount(row.get(k), positive=True) for k in ("last", "open24h", "high24h", "low24h"))
+    if not Decimal(lo) <= min(Decimal(last), Decimal(op)) <= max(Decimal(last), Decimal(op)) <= Decimal(hi):
+        raise OKXPublicError(invalid)
+    return {
+        "kind": "ticker", "synthetic": False, "source": "OKX_PUBLIC", "venue": "OKX",
+        "product": "SPOT", "instrument": "BTC-USDT", "currency": "USDT",
+        "last_price": last, "open_24h": op, "high_24h": hi, "low_24h": lo,
+        "volume_24h_btc": _amount(row.get("vol24h")),
+        "turnover_24h_usdt": _amount(row.get("volCcy24h")),
+        "ticker_generated_at": generated.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "retrieved_at": now.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "freshness": "stale" if now - generated >= timedelta(seconds=60) else "fresh",
+        "provider_endpoint": "ticker",
+    }
+
+
 def _request(path=PATH):
-    if path not in (PATH, HISTORY_PATH):
+    if path not in (PATH, HISTORY_PATH, TICKER_PATH):
         raise OKXPublicError("LIVE_PROVIDER_INVALID")
     # Standard verified TLS. No proxy discovery, redirects, signing or secrets.
     conn = HTTPSConnection(HOST, timeout=5)
@@ -134,9 +189,12 @@ def _request(path=PATH):
 
 class OKXPublicMarket:
     """One request per cache interval; stale/failed data is never faked."""
-    def __init__(self, *, fetch=_request, fetch_history=None, utc_now=lambda: datetime.now(UTC), clock=monotonic):
+    def __init__(self, *, fetch=_request, fetch_history=None, fetch_ticker=None, utc_now=lambda: datetime.now(UTC), clock=monotonic):
         # Explicit custom transport never falls through to default networking.
         self._history = (lambda: _request(HISTORY_PATH)) if fetch is _request and fetch_history is None else fetch_history
+        self._ticker = (lambda: _request(TICKER_PATH)) if fetch is _request and fetch_ticker is None else fetch_ticker
+        self._ticker_lock = Lock()
+        self._ticker_next, self._ticker_record, self._ticker_error = 0, None, None
         self._fetch = fetch
         self._now = utc_now
         self._clock = clock
@@ -169,3 +227,22 @@ class OKXPublicMarket:
             self._error = None
             self._next = self._clock() + 10
             return self._record
+
+    def spot_ticker(self):
+        with self._ticker_lock:
+            if self._clock() < self._ticker_next:
+                if self._ticker_error:
+                    raise OKXPublicError(self._ticker_error)
+                return dict(self._ticker_record)
+            try:
+                if self._ticker is None:
+                    raise OKXPublicError("LIVE_PROVIDER_UNAVAILABLE")
+                self._ticker_record = parse_ticker(self._ticker(), self._now())
+            except OKXPublicError as exc:
+                self._ticker_record = None
+                self._ticker_error = exc.code
+                self._ticker_next = self._clock() + 30
+                raise
+            self._ticker_error = None
+            self._ticker_next = self._clock() + 3
+            return dict(self._ticker_record)
