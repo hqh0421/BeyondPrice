@@ -9,7 +9,7 @@ const workspace=window.BPWorkspace;
 const prefs=workspace.get('layout'), notes=workspace.get('notes');
 const pro=['lab','backtest','strategy'];
 let page=location.hash==='#display-preferences'?'preferences':'chat', tier=prefs.tier==='desk'?'desk':'learn', fold=false, mobile=false;
-let activePrefs='display';
+let activePrefs='display', noteIndex=0;
 const mq=matchMedia('(max-width: 730px)');
 const t=window.BPDisplay.tr;
 const menu=(k,short=false)=>{
@@ -43,7 +43,8 @@ const info={
 
 };
 function journal(msg=''){
- return heading('journal',t('记录自己的观察和待核对事项。笔记保存于本机工作区。','Save observations and items to verify in the local workspace.'))+window.BPDisplay.copy('<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">')+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?notes.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):window.BPDisplay.copy('<p class="sub">还没有研究笔记。</p>'))+'</div></section>';
+ const slice=window.BPPageSections.paginate(notes,noteIndex,'notes',6);noteIndex=slice.index;
+ return heading('journal',t('记录自己的观察和待核对事项。笔记保存于本机工作区。','Save observations and items to verify in the local workspace.'))+window.BPDisplay.copy('<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">')+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):window.BPDisplay.copy('<p class="sub">还没有研究笔记。</p>'))+'</div>'+slice.controls+'</section>';
 }
 const prefsSections={
  display:[window.BPDisplay.tr('显示与图表','Display & charts'),'<div class="bp-live-pref"><section class="bp-pref-panel" data-tier-settings><h2>'+t('工作台布局','Workspace layout')+'</h2><p class="sub">'+t('入门保留行情、自选和投研；专业额外显示证据对照、回测和策略。两种布局都在本机运行。','Beginner keeps markets, watchlist and research. Pro also shows evidence comparison, backtesting and strategies. Both run locally.')+'</p><div class="toggle" role="group" aria-label="'+t('工作台布局','Workspace layout')+'"><button type="button" data-tier="learn">'+t('入门','Beginner')+'</button><button type="button" data-tier="desk">'+t('专业','Pro')+'</button></div></section><section class="bp-pref-panel" data-display-settings></section></div>'],
@@ -85,7 +86,7 @@ function render(){
  const [status,detail]=info[page];
  body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+'</section>';
 }
-function go(k){if(!Object.hasOwn(paths,k)||pro.includes(k)&&tier!=='desk')return;page=k;mobile=false;render();body.focus({preventScroll:true});}
+function go(k){if(!Object.hasOwn(paths,k)||pro.includes(k)&&tier!=='desk')return;page=k;mobile=false;render();body.scrollTop=0;body.focus({preventScroll:true});}
 const connections=window.MakeResearchConnections({body});
 const live=window.MakeInlineMarket({body,page:()=>page,rerender:render,navigate:go});
 document.addEventListener('click',e=>{
@@ -102,6 +103,11 @@ document.addEventListener('click',e=>{
   rail();(inSettings?button:document.querySelector('#rail [data-tier="'+tier+'"]'))?.focus({preventScroll:true});return;
  }
  if(button.dataset.settingsTab&&page==='preferences'){selectPrefs(button.dataset.settingsTab,true);return;}
+ if(button.dataset.pager==='notes'&&page==='journal'){
+  const draft=$('#real-note-text').value, old=noteIndex;
+  noteIndex=Number(button.dataset.index);body.innerHTML=journal();$('#real-note-text').value=draft;
+  window.BPPageSections.pagerFocus('notes',noteIndex+(noteIndex-old));return;
+ }
  if(button.dataset.page)go(button.dataset.page);
 });
 body.addEventListener('keydown',e=>{
@@ -117,7 +123,7 @@ body.addEventListener('submit',e=>{
  const value=$('#real-note-text').value.trim();if(!value)return;
  const n={text:value,time:new Date().toISOString()};
  if(!workspace.save('notes',[n,...notes].slice(0,100))){e.target.querySelector('[role=status]').textContent=window.BPDisplay.copy('无法保存到当前浏览器，笔记未清空。');return;}
- notes.unshift(n);notes.length=Math.min(100,notes.length);body.innerHTML=journal(window.BPDisplay.copy('已保存'));$('#real-note-text').focus();
+ notes.unshift(n);notes.length=Math.min(100,notes.length);noteIndex=0;body.innerHTML=journal(window.BPDisplay.copy('已保存'));$('#real-note-text').focus();
 });
 mq.addEventListener('change',()=>{mobile=false;rail();});
 render();

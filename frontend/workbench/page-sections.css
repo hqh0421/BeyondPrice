@@ -1,0 +1,20 @@
+/* The real desktop has one vertical scroll owner for its main content. */
+body.real-desktop { min-width:0; overflow:hidden; }
+.real-desktop #shell { height:100dvh; min-height:0; overflow:clip; }
+.real-desktop #workspace { height:100%; min-height:0; display:flex; flex-direction:column; }
+.real-desktop #workspace #brandbar { position:relative; flex:none; }
+.real-desktop #workarea { flex:1; min-height:0; }
+.real-desktop #workarea #body { position:relative; height:100%; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; }
+.real-desktop #rail { overflow:hidden; }
+.real-desktop #rail .rail-nav { overscroll-behavior:contain; }
+.real-desktop #body .bp-page-tabs { position:sticky; top:0; z-index:3; background:var(--paper); }
+.real-desktop [data-section-panel] { min-width:0; }
+.real-desktop [data-section-panel][hidden] { display:none!important; }
+.bp-pages { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:10px 12px; border-top:1px solid var(--line); }
+.bp-pages [role=status] { margin:0; font-size:12px; color:var(--soft); }
+.bp-pages>div { display:flex; gap:6px; }
+.bp-context-search { scroll-margin-top:54px; }
+@media (max-width:480px) {
+ .real-desktop #body .bp-page-tabs button { padding:7px 9px; }
+ .real-desktop #brandbar .trail { min-width:0; white-space:normal; }
+}

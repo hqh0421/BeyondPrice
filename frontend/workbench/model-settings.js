@@ -174,10 +174,13 @@
         const {totals,daily,models}=view;
         const calls=t('有用量回执的调用','Calls with usage'), input=t('输入 Token','Input tokens'), output=t('输出 Token','Output tokens'), total=t('总 Token','Total tokens');
         if(totals.calls===0){pane.innerHTML='<p class="bp-model-empty">'+t('暂无用量记录。投研目前未接入模型。','No usage recorded. Research is not connected to a model yet.')+'</p>';return;}
+        const selected=pane.querySelector('[data-section-tab][aria-selected="true"]')?.dataset.sectionTab;
         pane.innerHTML='<div class="bp-model-metrics">'+metric('calls',calls,totals)+metric('input_tokens',input,totals)+metric('output_tokens',output,totals)+metric('total_tokens',total,totals)+'</div>'+
           '<p>'+t('字段回传次数（输入 / 输出 / 总量）：','Calls reporting each field (input / output / total): ')+' '+[totals.input_reported,totals.output_reported,totals.total_reported].map(nb).join(' / ')+'. '+t('缺失字段不记为零，也不推算总量。','Missing values are not counted as zero or used to estimate a total.')+'</p>'+
-          '<h3>'+t('按日','By day')+'</h3>'+table(daily,[t('日期（UTC）','Date (UTC)'),calls,input,output,total],d=>d.day_utc)+
-          '<h3>'+t('按模型（最多 12 项）','By model (up to 12)')+'</h3>'+table(models,[t('模型','Model'),calls,input,output,total],d=>(names[d.provider]??d.provider)+' · '+d.model);
+          window.BPPageSections.render('usage',t('用量明细分类','Usage breakdown'),[
+           ['daily',t('按日','By day'),table(daily,[t('日期（UTC）','Date (UTC)'),calls,input,output,total],d=>d.day_utc)],
+           ['models',t('按模型','By model'),'<p class="sub">'+t('最多显示 12 项。','Shows up to 12 models.')+'</p>'+table(models,[t('模型','Model'),calls,input,output,total],d=>(names[d.provider]??d.provider)+' · '+d.model)],
+          ],selected);
       }catch{pane.textContent=t('Token 用量暂不可读。','Token usage is temporarily unavailable.');}
       finally{refreshing=false;control.disabled=false;pane.removeAttribute('aria-busy');}
     }

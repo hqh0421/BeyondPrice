@@ -128,8 +128,10 @@ window.MakeResearchConnections=function({body}){
   editing='';notice='';balance=null;ready=false;
   busy?.abort();busy=null;
   body.innerHTML='<section class="connections-page"><header class="pro-title"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 余额独立展示，不折算或合计。仅在你点击读取时向对应平台查询。','A-share ledger holdings and OKX balances are shown separately, without conversion or aggregation. A provider is queried only when you choose to read.')+'</p></header>'+
-   '<div class="conn-portfolio-grid"><section class="conn-main" data-portfolio-ledger aria-labelledby="portfolio-ledger-title"><div class="conn-meta"><h2 id="portfolio-ledger-title">'+t('A 股 · 同花顺投资账本','A-shares · HiThink Investment Ledger')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="hithink">'+t('管理账本连接','Manage ledger connection')+'</button></div></div><section data-hithink-ledger data-ledger-overview></section></section>'+
-   '<section class="conn-main" data-account-live data-portfolio-live></section></div></section>';
+   window.BPPageSections.render('portfolio',t('资产分类','Asset categories'),[
+    ['ashare',t('A 股账本','A-share ledger'),'<section class="conn-main" data-portfolio-ledger aria-labelledby="portfolio-ledger-title"><div class="conn-meta"><h2 id="portfolio-ledger-title">'+t('A 股 · 同花顺投资账本','A-shares · HiThink Investment Ledger')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="hithink">'+t('管理账本连接','Manage ledger connection')+'</button></div></div><section data-hithink-ledger data-ledger-overview></section></section>'],
+    ['okx',t('OKX 余额','OKX balances'),'<section class="conn-main" data-account-live data-portfolio-live></section>'],
+   ])+'</section>';
   void call('accounts');
  }
  function draw(){

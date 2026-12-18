@@ -53,6 +53,8 @@
 !frontend/workbench/ai-voice.js
 !frontend/workbench/ai-voice-worklet.js
 !frontend/workbench/ai-voice.css
+!frontend/workbench/page-sections.js
+!frontend/workbench/page-sections.css
 !app/beyondprice/data/hithink_ledger.py
 !app/beyondprice/data/hithink_ledger_oauth.py
 !frontend/workbench/display-preferences.js

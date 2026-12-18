@@ -65,6 +65,7 @@ DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "ai-research.js", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
+        "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
         "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )

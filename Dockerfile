@@ -24,6 +24,7 @@ COPY frontend/workbench/brand/mark-mono.svg ./frontend/workbench/brand/
 COPY frontend/workbench/ai-research.js ./frontend/workbench/
 COPY frontend/workbench/ai-tools.js frontend/workbench/ai-tools.css frontend/workbench/ai-history.js frontend/workbench/ai-history.css ./frontend/workbench/
 COPY frontend/workbench/ai-voice.js frontend/workbench/ai-voice-worklet.js frontend/workbench/ai-voice.css ./frontend/workbench/
+COPY frontend/workbench/page-sections.js frontend/workbench/page-sections.css ./frontend/workbench/
 
 USER 10001:10001
 STOPSIGNAL SIGINT

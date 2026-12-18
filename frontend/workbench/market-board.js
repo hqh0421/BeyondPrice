@@ -100,21 +100,26 @@ const stockBusy=()=>[...requests.keys()].some(k=>k==='index'||k.startsWith('dail
 function schedule(){
  clearTimeout(timer);if(!visible())return;
  const now=Date.now(), at=[];
- for(const k of ['btc','macro'])if(!requests.has(k))at.push(cache.get(k)?.until??now);
+ const section=active();
+ for(const k of section==='macro'?['macro']:section==='overview'?['btc']:[])if(!requests.has(k))at.push(cache.get(k)?.until??now);
  const i=cache.get('index');
- if(!stockBusy()&&(!i||i.error||openHours()))at.push(Math.max(gate,i?.until??now));
- if(!stockBusy()&&i?.data&&!i.error&&selected!==btc)at.push(Math.max(gate,cache.get('daily:'+selected)?.until??now));
+ if(section==='overview'&&!stockBusy()&&(!i||i.error||openHours()))at.push(Math.max(gate,i?.until??now));
+ if(section==='overview'&&!stockBusy()&&i?.data&&!i.error&&selected!==btc)at.push(Math.max(gate,cache.get('daily:'+selected)?.until??now));
  if(at.length)timer=setTimeout(cycle,Math.max(50,Math.min(...at)-now));
 }
 function cycle(){
  if(!visible())return;
+ const section=active();
+ if(section==='macro'){void get('macro','global-context',900000);schedule();return;}
+ if(section!=='overview'){schedule();return;}
  const now=Date.now(), i=cache.get('index');
  if(!stockBusy()&&now>=gate){
   if((!i||i.error||openHours())&&(i?.until??0)<=now)void get('index','index-quotes',60000);
   else if(i?.data&&!i.error&&selected!==btc)void get('daily:'+selected,'index-daily?symbol='+encodeURIComponent(selected),900000);
  }
- void get('btc','live/query',60000,{action:'btc_ticker'});void get('macro','global-context',900000);schedule();
+ void get('btc','live/query',60000,{action:'btc_ticker'});schedule();
 }
+const active=()=>node?.closest('[data-page-sections]')?.querySelector('[data-section-tab][aria-selected=true]')?.dataset.sectionTab;
 function mount(root){
  const grid=el('div',undefined,'bp-board-grid'), cards={}, stats={}, plot=el('section',undefined,'bp-board-plot');
  plot.setAttribute('aria-live','polite');
@@ -129,7 +134,10 @@ function mount(root){
  for(const [id,[name,,,url]] of Object.entries(macro)){
   const card=el('article',undefined,'bp-board-card'),link=el('a',name,'bp-board-name'),price=el('strong','—'),detail=el('small');link.href=url;link.target='_blank';link.rel='noopener noreferrer';card.append(link,price,detail);mg.append(card);stats[id]={price,detail};
  }
- root.classList.add('bp-market-board');root.append(el('h2',t('市场概览','Market overview')),el('p',t('进入即加载。A 股为同花顺批次，BTC 为 OKX 现货快照；均非逐笔实时。','Loads automatically. HiThink batch quotes and OKX spot snapshots are not live trade ticks.'),'sub'),grid,plot,el('h3',t('全球宏观背景','Global macro context')),el('p',t('日度数据，非即时汇率；各指标观测日期可能不同。','Daily data, not live FX. Observation dates may differ.'),'sub'),mg);
+ root.classList.add('bp-market-board');root.append(el('h2',t('市场概览','Market overview')),el('p',t('进入即加载。A 股为同花顺批次，BTC 为 OKX 现货快照；均非逐笔实时。','Loads automatically. HiThink batch quotes and OKX spot snapshots are not live trade ticks.'),'sub'),grid,plot);
+ const data=root.closest('[data-page-sections]')?.querySelector('[data-market-macro]');
+ data?.classList.add('bp-market-board');
+ data?.append(el('h2',t('全球宏观背景','Global macro context')),el('p',t('日度数据，非即时汇率；各指标观测日期可能不同。','Daily data, not live FX. Observation dates may differ.'),'sub'),mg);
  mounts.set(root,{cards,stats,plot});
 }
 function pause(){clearTimeout(timer);for(const c of requests.values())c.abort();requests.clear();}
@@ -140,5 +148,6 @@ function scan(){
  paint();cycle();
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else{paint();cycle();}});
+main.addEventListener('bp:page-section',e=>{if(e.detail.group==='market'){paint();cycle();}});
 new MutationObserver(scan).observe(main,{childList:true,subtree:true});scan();
 })();
