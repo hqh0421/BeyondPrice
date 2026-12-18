@@ -1,0 +1,57 @@
+# Independent infrastructure candidate; no app or published ports.
+name: beyondprice-saas-infra
+services:
+  pg:
+    image: "${BP_SAAS_PG_IMAGE:?Set a reviewed PostgreSQL image digest}"
+    pull_policy: never
+    environment:
+      POSTGRES_DB: beyondprice
+      POSTGRES_USER: bp_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_bootstrap
+      PGDATA: /var/lib/postgresql/data/beyondprice
+    secrets: [pg_bootstrap]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 160
+    stop_grace_period: 40s
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bp_bootstrap", "-d", "beyondprice"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  cache:
+    image: "${BP_SAAS_CACHE_IMAGE:?Set a reviewed Redis image digest}"
+    pull_policy: never
+    command: ["redis-server","--aclfile","/run/secrets/cache_acl","--maxmemory","128mb","--maxmemory-policy","allkeys-lfu","--maxclients","128","--save","","--appendonly","no","--protected-mode","yes"]
+    secrets: [cache_acl]
+    tmpfs: [/data]
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+    restart: "no"
+    healthcheck:
+      # NOAUTH confirms a live listener and default unauthenticated access is blocked.
+      # Separate canary below verifies the named application ACL.
+      test: ["CMD-SHELL", "redis-cli -h 127.0.0.1 --raw PING | grep -q '^NOAUTH Authentication required'"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+secrets:
+  pg_bootstrap:
+    file: "${BP_SAAS_PG_BOOTSTRAP_FILE:?Absolute private password file outside Git}"
+  cache_acl:
+    file: "${BP_SAAS_CACHE_ACL_FILE:?Absolute private ACL file outside Git}"
+
+volumes:
+  pg_data:
+
+networks:
+  backend:
+    internal: true

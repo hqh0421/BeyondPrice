@@ -46,8 +46,9 @@ def exercise(port, recreate, read_operational):
     workbench = ROOT / "frontend" / "workbench"
     require(request("/") == (workbench / "index.html").read_bytes(), "stale desktop workspace")
     require(request("/workbench/") == request("/"), "workspace alias differs")
-    for file in ("workbench.js", "sidebar.js", "session.js", "preview.js", "local-data-entry.js", "research-local.js", "pro-tools.js"):
+    for file in ("workbench.js", "sidebar.js", "session.js", "preview.js", "local-data-entry.js", "research-local.js", "pro-tools.js", "live-source.js"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
+    require(not any(request("/api/v1/live/status").values()), "default image should not connect live")
     request("/api/v1/health", headers={"Host": "other.invalid"}, status=403)
     request("/api/v1/health", headers={"Origin": "https://other.invalid"}, status=403)
     request("/api/v1/health", headers={"Sec-Fetch-Site": "cross-site"}, status=403)

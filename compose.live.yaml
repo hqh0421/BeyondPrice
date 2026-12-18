@@ -1,0 +1,13 @@
+# Opt-in local read-only market data. Never place credentials in Compose.
+services:
+  workspace:
+    environment:
+      BP_HITHINK_KEY_FILE: /run/secrets/bp_hithink_market
+      BP_ENABLE_OKX_PUBLIC: "${BP_ENABLE_OKX_PUBLIC:-0}"
+      BP_LIVE_MARKET_RETENTION_APPROVED: "${BP_LIVE_MARKET_RETENTION_APPROVED:-0}"
+    secrets:
+      - bp_hithink_market
+
+secrets:
+  bp_hithink_market:
+    file: "${BP_HITHINK_HOST_KEY_FILE:?Set path to an existing single-key file outside Git}"

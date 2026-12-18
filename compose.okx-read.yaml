@@ -1,0 +1,10 @@
+# Optional dedicated OKX READ credential file. Never mount the old trade vault.
+services:
+  workspace:
+    environment:
+      BP_OKX_READ_KEY_FILE: /run/secrets/bp_okx_read
+    secrets:
+      - bp_okx_read
+secrets:
+  bp_okx_read:
+    file: "${BP_OKX_READ_HOST_KEY_FILE:?Set path to dedicated read-only OKX JSON file outside Git}"

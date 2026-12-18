@@ -31,7 +31,7 @@ window.MakeResearchConnections=function({$,btn,icon,store,persistNow,render,toas
  }
  function page(){
  const p=pNow(),q=get(p.id),tabs=p.id==='hithink'?[['config','连接配置'],['overview','数据概览']]:[['config','连接配置'],['overview','账户概览'],['positions','持仓']];
- return '<section class="connections-page"><header class="pro-title"><div class="eyebrow">Connections · 只读与数据授权</div><h1 id="connections-title" tabindex="-1">账户连接</h1><p>行情来源和账户权限分开管理。此试用仅模拟验证、刷新和断开，不连接真实服务。</p></header><div class="conn-layout"><aside class="pro-card conn-list" aria-label="连接服务"><h2>可用连接</h2>'+
+ return '<section class="connections-page"><header class="pro-title"><div class="eyebrow">Connections · 只读与数据授权</div><h1 id="connections-title" tabindex="-1">账户连接</h1><p>以下卡片只用于模拟，不代表真实账户状态。实际余额须另有只读权限。</p><p><button type="button" class="live-market-trigger" data-action="live-source" aria-haspopup="dialog">打开真实数据与账户</button></p></header><div class="conn-layout"><aside class="pro-card conn-list" aria-label="连接服务"><h2>可用连接</h2>'+
  providers.map(o=>'<button class="conn-choice" data-action="conn-select" data-v="'+o.id+'" aria-pressed="'+(chosen===o.id)+'"><span class="conn-mark" aria-hidden="true">'+o.mark+'</span><span><b>'+o.name+'</b><small>'+o.kind+' · '+label(get(o.id))+'</small></span>'+icon('chev',14)+'</button>').join('')+
  '</aside><section class="pro-card conn-main"><div class="pro-row"><div><h2>'+p.name+' <span class="pill">'+label(q)+'</span></h2><p class="conn-muted">'+p.detail+'</p></div>'+
  (q.status==='demo'?'<div class="conn-actions">'+btn('conn-refresh','刷新样例',undefined,'outline')+btn('conn-remove','断开样例',undefined,'outline')+'</div>':'')+

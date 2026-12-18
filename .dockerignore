@@ -38,3 +38,9 @@
 !frontend/workbench/brand/mark-mono.svg
 !frontend/workbench/research-local.js
 !frontend/workbench/pro-tools.js
+!app/beyondprice/live.py
+!app/beyondprice/data/source_normalize.py
+!app/beyondprice/data/okx_public.py
+!app/beyondprice/data/hithink_live.py
+!frontend/workbench/live-source.js
+!app/beyondprice/data/okx_account.py

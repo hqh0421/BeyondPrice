@@ -22,6 +22,7 @@ from .jobs import (
     JobRepository, NotFoundError,
 )
 from .operations import OperationalLogs, WARN, route_template
+from .live import LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
 
 
@@ -63,6 +64,7 @@ def make_handler(
 ):
     static_root = static_root.resolve()
     local_data = LocalPackRepository(repo.path)
+    live = LiveSources(repo.path.parent)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
@@ -241,6 +243,36 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if tail == ["live", "status"] and method == "GET":
+                return 200, live.status()
+            if tail == ["live", "query"] and method == "POST":
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "实时接口不接受查询参数。")
+                body = self._read_json(strict=True)
+                action = body.get("action")
+                if (not isinstance(action, str) or set(body) !=
+                        ({"action", "symbol"} if action in {"a_quote", "a_daily"} else {"action"})):
+                    raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
+                try:
+                    return 200, live.query(action, body.get("symbol"))
+                except (LiveError, HiThinkError, OKXPublicError, OKXAccountError) as exc:
+                    descriptions = {
+                        "HITHINK_NOT_CONFIGURED": (503, "没有配置同花顺行情密钥。"),
+                        "HITHINK_NOT_AUTHORIZED": (403, "同花顺拒绝了本次数据授权。"),
+                        "HITHINK_INVALID_SCOPE": (422, "A 股标的应使用带交易所后缀的 6 位代码。"),
+                        "HITHINK_NO_DATA": (404, "同花顺未返回该范围的数据。"),
+                        "HITHINK_RATE_LIMIT": (429, "同花顺限制了请求，请稍后再查。"),
+                        "OKX_PUBLIC_NOT_ENABLED": (503, "本机未启用 OKX 公开行情。"),
+                        "OKX_READ_NOT_CONFIGURED": (503, "未配置专用 OKX 只读凭据，没有访问真实账户。"),
+                        "OKX_ACCOUNT_READ_PERMISSION_REQUIRED": (403, "这不是专用只读 Key，未读取余额。"),
+                        "OKX_ACCOUNT_DENIED": (403, "OKX 未批准此账号域名或权限；不会切换域名重试。"),
+                        "OKX_ACCOUNT_RATE_LIMIT": (429, "OKX 限制了查询，请稍后再试。"),
+                        "LIVE_PROVIDER_REJECTED": (403, "官方接口拒绝该请求；不会尝试绕过限制。"),
+                        "LIVE_PROVIDER_LIMITED": (429, "查询太频繁，请稍后重试。"),
+                        "LIVE_INVALID_ACTION": (422, "没有这个只读查询。"),
+                    }
+                    status, message = descriptions.get(exc.code, (502, "官方接口暂未返回可识别的数据；不会以样例代替。"))
+                    raise Problem(status, exc.code, message, status in (429, 502)) from None
             if tail and tail[0] == "local-data":
                 return self._local_data(method, tail[1:], qs)
             if method == "GET" and tail == ["health"]:

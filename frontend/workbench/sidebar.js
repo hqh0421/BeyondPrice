@@ -36,7 +36,7 @@ window.MakeSidebar=function(ctx){
  <div class="rail-list">${candidates.length?candidates.map(x=>`<button data-action="railasset" data-v="${x.id}" aria-pressed="${a.id===x.id}"><span><b>${x.name}</b><small>${x.code}${x.empty?' · 缺资料':''}</small></span><span><b>${x.price}</b><small class="${x.empty?'sub':x.change.startsWith('+')?'rising':'falling'}">${x.empty?'未提供':x.change}</small></span></button>`).join(''):'<p class="sub">这个市场还没有自选。</p>'}</div></section>
  <div class="rail-foot">${menu('preferences','数据与设置','note')}<p>只读合成样本 · 不联网</p></div>`;
  $('#brandbar').innerHTML=`<div class="trail"><button data-action="railfold" class="square rail-toggle" aria-label="${railShown?'收起侧栏':'展开侧栏'}" aria-expanded="${railShown}" aria-controls="rail">${icon('rail',17)}</button><span>价格之外</span>${icon('chev',13)}<strong>${s.page==='chat'&&desk?'AI 投研':labels[s.page]||'研究员'}</strong></div>
- <div class="bar-right"><span class="pill live-clue"><i></i>合成样本 · 不联网</span></div>`;
+ <div class="bar-right"><button type="button" data-action="live-source" class="live-market-trigger" aria-haspopup="dialog">真实数据与账户</button><span class="pill live-clue"><i></i>工作台样例 · 独立于真实数据</span></div>`;
  }
  function profile(){
  const a=now(),p=store.valuation?.[a.id]||{eps:2.8,mult:16},enabled=a.id==='BP01';
