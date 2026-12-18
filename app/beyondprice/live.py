@@ -294,6 +294,16 @@ class LiveSources:
         if self._config_revision != revision:
             raise LiveError("LIVE_SETTINGS_CHANGED")
 
+    def search_stocks(self, keyword):
+        with self._config_lock:
+            revision, provider = self._config_revision, self.hithink
+        if not provider:
+            raise LiveError("HITHINK_NOT_CONFIGURED")
+        result = provider.search_stocks(keyword)
+        with self._config_lock:
+            self._check_revision(revision)
+        return result
+
     def query(self, action, symbol=None):
         with self._config_lock:
             revision = self._config_revision

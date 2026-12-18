@@ -20,6 +20,46 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  let corporateRequest=null, corpRound=0, corpResults={}, corpStarted=false, corpMode='annual', baoRequest=null, baoResult=null;
  const activeCorp=()=>corpMode==='quarterly'?quarterly:corpMode==='events'?events:annual;
  let derivativesRequest=null, derivativesResult=null;
+ let stockSearchRequest=null, stockSearchResult=null;
+ function stopStockSearch(){
+  stockSearchRequest?.abort();stockSearchRequest=null;stockSearchResult=null;
+ }
+ function paintStockSearch(){
+  const output=body.querySelector('#official-stock-results');
+  const form=body.querySelector('#official-stock-form');
+  if(!output||!form)return;
+  output.setAttribute('aria-busy',String(!!stockSearchRequest));
+  if(stockSearchRequest){output.innerHTML='<p role="status" class="sub">正在搜索 A 股…</p>';return;}
+  if(!stockSearchResult){output.innerHTML='';return;}
+  if(stockSearchResult.error){output.innerHTML='<p role="status" class="official-warn">'+esc(stockSearchResult.error)+'</p>';return;}
+  const {items,more}=stockSearchResult;
+  if(!items.length){output.innerHTML='<p role="status" class="sub">没有匹配的沪深 A 股，试试更完整的代码或简称。</p>';return;}
+  output.innerHTML='<p role="status" class="sub">找到 '+items.length+' 个候选'+(more?'（可缩小搜索范围）':'')+'，请选择一只。</p>'+
+   '<ul class="corporate-notices" aria-label="A 股搜索结果">'+items.map(r=>'<li><button type="button" class="outline" data-official="choose-stock" data-symbol="'+esc(r.symbol)+'">'+esc(r.name)+' <small>'+esc(r.symbol)+'</small></button></li>').join('')+'</ul>';
+ }
+ async function searchStock(term){
+  stopStockSearch();
+  const request=new AbortController();
+  stockSearchRequest=request;paintStockSearch();
+  let result;
+  try{
+   const response=await fetch('/api/v1/ticker-search',{method:'POST',credentials:'same-origin',mode:'same-origin',
+    cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:term}),signal:request.signal});
+   if(!response.ok){
+    result={error:({429:'搜索请求过于频繁，请稍后再试。',503:'同花顺尚未配置或暂不可用。',403:'同花顺未授权标的搜索。',422:'请输入股票代码或名称。'})[response.status]||'股票搜索暂时不可用，请稍后再试。'};
+   }else{
+    const v=await response.json();
+    if(v?.source!=='HiThink Financial-API'||v.market!=='CN_A'||v.synthetic!==false||!Array.isArray(v.items))throw Error();
+    const items=v.items.slice(0,12).filter(r=>typeof r?.symbol==='string'&&stock.test(r.symbol)&&typeof r.name==='string'&&r.name.length>0&&r.name.length<=48);
+    result={items,more:v.possibly_more===true};
+   }
+  }catch{result={error:'股票搜索暂时不可用，请稍后再试。'};}
+  if(request.signal.aborted||request!==stockSearchRequest||kind!=='stock'||input.normalize('NFKC').trim()!==term)return;
+  stockSearchRequest=null;stockSearchResult=result;paintStockSearch();
+ }
+ function openStock(symbolCode){
+  stopStockSearch();select(symbolCode);rerender();load();body.querySelector('#official-title')?.focus();
+ }
  let filingRequest=null,filingResult=null,filingDate='';
  const dayPattern=/^\d{4}-\d{2}-\d{2}$/;
  function lastClosedDate(){return new Date(Date.now()+8*3600000-86400000).toISOString().slice(0,10);}
@@ -362,7 +402,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    (q?'<section class="pro-card"><h2>官方报价</h2>'+label(q)+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':'<p>该代码暂无有效报价，不推断停牌或休市。</p>')+(q.source==='Galaxy AmazingData'?'<p class="sub">盘中快照，不是逐笔流式行情。</p>':'<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>')+'</section>':'')+
    (page()==='chat'&&valid?'<section class="pro-card"><h2>行情研究摘要</h2><p class="sub">只根据当前官方报价和已收 K 线生成固定格式摘要。不包含财报研判、模型投资建议或历史会话保存。</p><button type="button" class="outline" data-official="report" '+(loading?'disabled':'')+'>生成行情摘要</button>'+summary+'</section>':'')+
    series(v,rs,btc);
-  paintCorporate();paintBao();paintDerivatives();paintFiling();
+  paintCorporate();paintBao();paintDerivatives();paintFiling();paintStockSearch();
  }
  function watchTools(){
   const current=kind==='crypto'?'BTC-USDT':symbol;
@@ -380,28 +420,30 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const p=page();
   if(!corpPage()){if(corporateRequest)stopCorporate(true);resetFiling();}
   if(!baoPage()&&baoRequest)stopBao(true);
-  if(!pages[p]){if(!suspended){restoreReport=report;stop();stopCorporate(true);suspended=true;}return false;}
+  if(!pages[p]){if(!suspended){stopStockSearch();restoreReport=report;stop();stopCorporate(true);suspended=true;}return false;}
   body.innerHTML='<div class="official-workspace"><header class="pro-title"><div class="eyebrow">'+pages[p]+' · 官方数据</div><h1 id="official-title" tabindex="-1">'+esc(name())+'</h1><p class="sub">'+(p==='profile'?'查看同一标的的报价与历史行情，按需读取财报和公告。':p==='chat'?'先选标的，再核对行情、财报和公告。开放问答与研报尚未接入。':'只显示官方来源的同一标的行情。')+'</p></header>'+
    '<div class="official-controls"><div class="toggle" aria-label="市场"><button type="button" data-official="stock" aria-pressed="'+(kind==='stock')+'">A 股</button><button type="button" data-official="crypto" aria-pressed="'+(kind==='crypto')+'">加密货币</button></div>'+
-   (kind==='stock'?'<form id="official-stock-form"><label for="official-symbol">交易所代码</label><input id="official-symbol" aria-describedby="official-stock-help" autocomplete="off" maxlength="9" placeholder="如 600000.SH" value="'+esc(input)+'"><button type="submit" class="outline">打开标的</button><span id="official-stock-help" class="sub">代码含交易所后缀</span></form>':'')+
-   ((kind==='crypto'||stock.test(symbol))?'<button type="button" class="outline" data-official="refresh">刷新行情</button>':'')+'</div>'+(p==='watch'?watchTools():'')+'<div id="official-output" class="official-output"></div>' +baoTools()+corporateTools()+filingTools()+derivativeTools()+'</div>';
+   (kind==='stock'?'<form id="official-stock-form"><label for="official-symbol">股票名称或代码</label><input id="official-symbol" aria-describedby="official-stock-help" aria-controls="official-stock-results" autocomplete="off" maxlength="24" placeholder="如 平安、6013" value="'+esc(input)+'"><button type="submit" class="outline">搜索</button><span id="official-stock-help" class="sub">支持部分代码和简称</span></form>':'')+
+   ((kind==='crypto'||stock.test(symbol))?'<button type="button" class="outline" data-official="refresh">刷新行情</button>':'')+'</div>'+(kind==='stock'?'<div id="official-stock-results"></div>':'')+(p==='watch'?watchTools():'')+'<div id="official-output" class="official-output"></div>' +baoTools()+corporateTools()+filingTools()+derivativeTools()+'</div>';
   paint();
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
   return true;
  }
- body.addEventListener('input',e=>{if(e.target.id==='official-symbol')input=e.target.value;});
+ body.addEventListener('input',e=>{if(e.target.id==='official-symbol'){input=e.target.value;stopStockSearch();paintStockSearch();}});
  body.addEventListener('submit',e=>{
   if(e.target.id==='filing-version-form'){e.preventDefault();loadFiling(e.target.querySelector('input').value);return;}
   if(e.target.id!=='official-stock-form')return;
-  e.preventDefault();const next=input.trim().toUpperCase();
-  if(!stock.test(next)){validation='请输入 6 位数字加 .SH 或 .SZ。';paint();return;}
-  validation='';stopCorporate(true);stopBao(true);resetFiling();symbol=next;input=next;stop();rerender();load();body.querySelector('#official-title')?.focus();
+  e.preventDefault();const query=input.normalize('NFKC').trim();
+  if(!query){stopStockSearch();stockSearchResult={error:'请输入股票代码或名称。'};paintStockSearch();return;}
+  if(stock.test(query.toUpperCase())){openStock(query.toUpperCase());return;}
+  searchStock(query);
  });
- function select(key){resetFiling();kind=key==='BTC-USDT'?'crypto':'stock';if(kind==='stock')symbol=input=key;validation='';stopCorporate(true);stopBao(true);stop();}
+ function select(key){stopStockSearch();resetFiling();kind=key==='BTC-USDT'?'crypto':'stock';if(kind==='stock')symbol=input=key;validation='';stopCorporate(true);stopBao(true);stop();}
  document.addEventListener('click',e=>{
   const b=e.target.closest('[data-official]');if(!b)return;
   switch(b.dataset.official){
-   case 'stock':case 'crypto':if(kind!==b.dataset.official){resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();rerender();load();body.querySelector('[data-official="'+kind+'"]')?.focus();}break;
+   case 'choose-stock':{const code=b.dataset.symbol;if(stockSearchResult?.items?.some(r=>r.symbol===code))openStock(code);break;}
+   case 'stock':case 'crypto':if(kind!==b.dataset.official){stopStockSearch();resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();rerender();load();body.querySelector('[data-official="'+kind+'"]')?.focus();}break;
    case 'save-watch':{
     const key=kind==='crypto'?'BTC-USDT':symbol;if(!key)return;
     const willRemove=watch.has(key);if(!willRemove&&watch.size>=20){validation='每个浏览器最多保存 20 个标的。';paint();return;}

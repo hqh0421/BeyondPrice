@@ -5,6 +5,7 @@ import http.client
 import json
 from threading import Lock
 import re
+import unicodedata
 from time import monotonic
 from urllib.parse import urlencode
 
@@ -13,6 +14,10 @@ from .hithink_statements import STATEMENT_PATHS, normalize_statement, statement_
 from .source_normalize import CST, UTC, EPOCH, ContractError, _ms, _values, _amount
 
 HOST = "fuyao.aicubes.cn"
+TICKER_SEARCH = "/api/meta/tickers/search"
+TICKER_CATALOG = "/api/meta/tickers/list"
+TICKER_CATALOG_LIMIT = 10_000
+TICKER_CATALOG_TTL = 30 * 60
 QUOTE = "/api/a-share/prices/snapshot"
 DAILY = "/api/a-share/prices/historical"
 NOTICE = "/api/news/notice/list"
@@ -23,6 +28,8 @@ TIMEOUT = 5
 
 
 def _response_limit(path):
+    if path == TICKER_CATALOG:
+        return 4 * 1024 * 1024
     return 1024 * 1024 if path == EVENT_PATHS["a_dragon_tiger"] else MAX_BYTES
 
 
@@ -37,7 +44,7 @@ def _fail(code):
 
 
 def _wire(path, params, key):
-    if path not in (QUOTE, DAILY, NOTICE, *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
+    if path not in (QUOTE, DAILY, NOTICE, TICKER_SEARCH, TICKER_CATALOG, *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
         _fail("HITHINK_INVALID_SCOPE")
     conn = http.client.HTTPSConnection(HOST, timeout=TIMEOUT)
     expires = monotonic() + TIMEOUT
@@ -104,6 +111,7 @@ class HiThinkClient:
             _fail("HITHINK_NOT_CONFIGURED")
         self._key, self._transport, self._clock, self._mono = key, transport, clock, mono
         self._lock, self._next, self._unavailable_until = Lock(), 0, 0
+        self._catalog_lock, self._catalog_cache = Lock(), None
 
     def _fetch(self, path, params):
         if not self._lock.acquire(blocking=False):
@@ -175,6 +183,73 @@ class HiThinkClient:
                    and re.fullmatch(r"[0-9]{1,8}",delay) else 60)
         self._next = self._mono()+seconds
         raise HiThinkError("HITHINK_RATE_LIMIT", seconds)
+
+    def search_stocks(self, keyword):
+        if not isinstance(keyword, str) or len(keyword) > 64:
+            _fail("HITHINK_INVALID_SCOPE")
+        keyword = unicodedata.normalize("NFKC", keyword).strip()
+        if not 1 <= len(keyword) <= 24 or not re.fullmatch(
+            r"[A-Za-z0-9\u3400-\u9fff][A-Za-z0-9\u3400-\u9fff .&-]*", keyword
+        ):
+            _fail("HITHINK_INVALID_SCOPE")
+        # The live search endpoint can miss numeric fragments despite its
+        # documented substring semantics. Match these against the official
+        # ticker list in memory; never manufacture six-digit codes.
+        numeric = re.fullmatch(r"[0-9]{1,6}(?:[.](?:S|SH|SZ)?)?", keyword.upper())
+        if numeric:
+            with self._catalog_lock:
+                cached = self._catalog_cache
+                if not cached or self._mono() >= cached[0]:
+                    rows, batch, received = self._fetch(TICKER_CATALOG, {
+                        "asset_type": "a-share", "limit": TICKER_CATALOG_LIMIT, "offset": 0,
+                    })
+                    if len(rows) > TICKER_CATALOG_LIMIT:
+                        _fail("HITHINK_BAD_RESPONSE")
+                    cached = (self._mono() + TICKER_CATALOG_TTL, self._search_candidates(rows),
+                              batch, received, len(rows) == TICKER_CATALOG_LIMIT)
+                    if not cached[1]:
+                        _fail("HITHINK_BAD_RESPONSE")
+                    self._catalog_cache = cached
+            _, catalog, batch, received, capped = cached
+            needle = keyword.upper()
+            found = {code: name for code, name in catalog.items() if needle in code}
+        else:
+            rows, batch, received = self._fetch(TICKER_SEARCH, {
+                "q": keyword, "asset_type": "a-share", "limit": 20,
+            })
+            if len(rows) > 20:
+                _fail("HITHINK_BAD_RESPONSE")
+            found, capped = self._search_candidates(rows), len(rows) == 20
+        needle = keyword.casefold()
+        def rank(item):
+            code, name = item
+            fields = (code.casefold(), code[:6], unicodedata.normalize("NFKC", name).casefold())
+            return (0 if needle in fields else 1 if any(x.startswith(needle) for x in fields)
+                    else 2 if any(needle in x for x in fields) else 3)
+        return {"source": SOURCE, "market": "CN_A", "synthetic": False,
+                "received_at": _iso(received), "provider_batch_at": batch,
+                "possibly_more": capped or len(found) > 12,
+                "items": [{"symbol": code, "name": name} for code, name in
+                          sorted(found.items(), key=rank)[:12]]}
+
+    @staticmethod
+    def _search_candidates(rows):
+        found = {}
+        for row in rows:
+            if not isinstance(row, dict) or row.get("asset_type") != "a-share":
+                continue
+            code, name = row.get("thscode"), row.get("name")
+            if (not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}[.](?:SH|SZ)", code)
+                    or row.get("ticker") != code[:6] or row.get("exchange") != code[-2:]
+                    or row.get("currency") != "CNY" or not isinstance(name, str)
+                    or not 1 <= len(name.strip()) <= 48 or any(
+                        unicodedata.category(c)[0] == "C" for c in name
+                    )):
+                continue
+            if code in found and found[code] != name.strip():
+                _fail("HITHINK_BAD_RESPONSE")
+            found[code] = name.strip()
+        return found
 
     def quote(self, symbol):
         s = _symbol(symbol)

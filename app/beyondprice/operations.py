@@ -36,7 +36,7 @@ ERROR_CODES = frozenset({
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
     "health", "ready", "instruments", "research-history", "research-workspace", "research-runs",
-    "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "filing-version",
+    "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "filing-version", "ticker-search",
 ))
 TEMPLATED = {
     ('local-data', 3, '*'): 'local-data/packages/{receipt}',
