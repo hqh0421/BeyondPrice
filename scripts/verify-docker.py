@@ -42,8 +42,12 @@ def exercise(port, recreate, read_operational):
 
     require(request("/api/v1/ready")["status"] == "ready", "not ready")
     for file in ["index.html", "app.js", "api.js", "view.js", "model.js", "styles.css"]:
-        path = "/" if file == "index.html" else "/" + file
-        require(request(path) == (ROOT / "frontend" / file).read_bytes(), f"stale {file}")
+        require(request("/" + file) == (ROOT / "frontend" / file).read_bytes(), f"stale {file}")
+    workbench = ROOT / "frontend" / "workbench"
+    require(request("/") == (workbench / "index.html").read_bytes(), "stale desktop workspace")
+    require(request("/workbench/") == request("/"), "workspace alias differs")
+    for file in ("workbench.js", "sidebar.js", "session.js", "preview.js", "local-data-entry.js", "research-local.js", "pro-tools.js"):
+        require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     request("/api/v1/health", headers={"Host": "other.invalid"}, status=403)
     request("/api/v1/health", headers={"Origin": "https://other.invalid"}, status=403)
     request("/api/v1/health", headers={"Sec-Fetch-Site": "cross-site"}, status=403)

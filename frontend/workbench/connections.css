@@ -1,0 +1,60 @@
+.connections-page{min-width:0}
+.conn-layout{display:grid;grid-template-columns:minmax(210px,275px) minmax(0,1fr);gap:16px}
+.conn-choice{display:grid;grid-template-columns:34px minmax(0,1fr) 14px;align-items:center;gap:10px;width:100%;text-align:left;padding:12px 8px;margin-top:6px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+.conn-choice:hover,.conn-choice[aria-pressed=true]{background:#f0f0f0;border-color:#dedede}
+.conn-choice small{display:block;font-size:11px;color:#575757;margin-top:4px}
+.conn-mark{display:grid;place-items:center;background:#212121;color:white;width:32px;height:32px;border-radius:7px;font-weight:700}
+.conn-main h2 .pill{vertical-align:middle;margin-left:6px}
+.conn-muted{color:#535353;font-size:13px;line-height:1.5}
+.conn-tabs{display:flex;gap:5px;margin:14px 0;border-bottom:1px solid #dedede;flex-wrap:wrap}
+.conn-tabs button{border:0;border-bottom:2px solid transparent;background:transparent;padding:9px 10px;font:inherit;color:#525252;cursor:pointer}
+.conn-tabs button[aria-pressed=true]{border-color:#191919;color:#161616;font-weight:700}
+.conn-dl>div{display:flex;gap:16px;justify-content:space-between;padding:10px 1px;border-bottom:1px solid #e1e1e1}
+.conn-dl dd{margin:0;text-align:right}
+.conn-dl dt{font-weight:600}
+.conn-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.conn-actions .chosen{outline:1px solid #242424;outline-offset:-1px}
+.conn-message{border:1px solid #d7d7d7;background:#f5f5f5;padding:10px 12px;border-radius:7px;color:#252525}
+.conn-message>button{margin-right:6px}
+.conn-price-up{color:#a52d2d;font-variant-numeric:tabular-nums;font-weight:700}
+@media(max-width:750px){.conn-layout{grid-template-columns:1fr;gap:8px}.conn-choice{margin-top:3px}.conn-dl>div{gap:8px}}
+
+/* Account workbench v1: reusable neutral surfaces, tabular values and dense navigation. */
+.connections-page{--conn-ink:#171717;--conn-muted:#545454;--conn-line:#dedede;--conn-soft:#f5f5f5;--conn-paper:#fff;color:var(--conn-ink)}
+.connections-page .pro-title{padding-block:4px 18px}
+.connections-page .pro-title h1{letter-spacing:-.035em}
+.connections-page .pro-title>p{max-width:62ch}
+.conn-layout{grid-template-columns:minmax(204px,252px) minmax(0,1fr);gap:14px;align-items:start}
+.conn-layout .pro-card{background:var(--conn-paper);border:1px solid var(--conn-line);border-radius:10px;box-shadow:none}
+.conn-list{padding:12px!important}
+.conn-list h2{margin:5px 7px 12px;font-size:14px;font-weight:700}
+.conn-main{padding:19px!important;min-height:352px}
+.conn-choice{min-height:58px;position:relative;gap:9px;margin-top:4px;padding:8px;border-color:transparent}
+.conn-choice[aria-pressed=true]{background:#f0f0f0;border-color:#d8d8d8}
+.conn-choice[aria-pressed=true]::before{content:"";position:absolute;inset:8px auto 8px -1px;width:2px;border-radius:3px;background:#202020}
+.conn-choice small{color:var(--conn-muted);line-height:1.35}
+.conn-choice>svg{color:#5f5f5f}
+.conn-mark{width:31px;height:31px;border-radius:6px;background:#202020}
+.conn-main h2{font-size:19px;letter-spacing:-.025em}
+.conn-main h3{font-size:14px;margin:15px 0 5px}
+.conn-main .pill{border-color:#ddd;background:#f6f6f6;color:#333;font-size:11px}
+.conn-main .pro-row:first-child{gap:8px}
+.conn-tabs{gap:16px;margin:14px 0 15px}
+.conn-tabs button{padding:7px 1px 10px;min-height:35px}
+.conn-tabs button:hover{color:#171717}
+.conn-dl{margin:12px 0}
+.conn-dl>div{padding:12px 2px;gap:12px}
+.conn-dl dd{font-variant-numeric:tabular-nums}
+.conn-main .data-grid{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--conn-line);border-radius:8px;overflow:hidden;font-variant-numeric:tabular-nums}
+.conn-main .data-grid thead th{background:var(--conn-soft);color:#4a4a4a;font-size:11px;font-weight:600}
+.conn-main .data-grid th,.conn-main .data-grid td{padding:10px 12px;white-space:normal}
+.conn-main .data-grid th:not(:first-child),.conn-main .data-grid td{text-align:right}
+.conn-main .data-grid tbody tr:last-child>*{border-bottom:0}
+.conn-main .conn-message{margin-top:12px;font-size:13px}
+.conn-main .conn-message p{margin:0 0 10px}
+.conn-main .not-ready{min-height:158px;display:grid;align-content:center;justify-items:start;gap:5px}
+.conn-main .not-ready h3,.conn-main .not-ready p{margin:0}
+.connections-page button:focus-visible{outline:2px solid #292929;outline-offset:2px}
+@media(max-width:1040px){.conn-layout{grid-template-columns:minmax(160px,205px) minmax(0,1fr)}}
+@media(max-width:780px){.conn-layout{grid-template-columns:1fr}.conn-main{min-height:0;padding:14px!important}}
+@media(max-width:450px){.conn-tabs{gap:11px}.conn-main .data-grid th,.conn-main .data-grid td{padding:9px 7px}}

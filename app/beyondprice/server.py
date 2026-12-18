@@ -349,7 +349,14 @@ def make_handler(
             return value
 
         def _static(self, path, head):
-            rel = "index.html" if path == "/" else path.removeprefix("/")
+            if path in {"/", "/workbench", "/workbench/"}:
+                rel = "workbench/index.html"
+                if path == "/" and not (static_root / rel).is_file():
+                    rel = "index.html"
+            elif path == "/research":
+                rel = "index.html"
+            else:
+                rel = path.removeprefix("/")
             if "\\" in rel or any(part in {"", ".", ".."} or part.startswith(".") for part in rel.split("/")):
                 raise Problem(404, "NOT_FOUND", "没有此页面。")
             file = (static_root / rel).resolve()
