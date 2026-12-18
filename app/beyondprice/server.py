@@ -1,4 +1,4 @@
-"""Loopback HTTP transport for the 0.1 local synthetic pilot."""
+"""BeyondPrice desktop loopback transport and isolated research test harness."""
 from __future__ import annotations
 
 import argparse
@@ -50,6 +50,14 @@ class Problem(Exception):
         self.status, self.code, self.message, self.retryable = status, code, message, retryable
 
 
+DESKTOP_ASSETS = frozenset(
+    f"/workbench/{name}" for name in (
+        "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
+        "inline-settings.css", "inline-settings.js", "inline-market.css", "inline-market.js", "app.js",
+    )
+)
+
+
 class LocalHTTPServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         # http.server otherwise prints full tracebacks (not an allowlisted log).
@@ -61,10 +69,11 @@ def make_handler(
     worker: ResearchWorker,
     static_root: Path,
     operational: OperationalLogs | None = None,
+    *, desktop_only: bool = False,
 ):
     static_root = static_root.resolve()
     local_data = LocalPackRepository(repo.path)
-    live = LiveSources(repo.path.parent)
+    live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
@@ -243,6 +252,10 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if desktop_only and tail not in (
+                ["health"], ["ready"], ["live", "settings"], ["live", "status"], ["live", "query"],
+            ):
+                raise Problem(404, "NOT_FOUND", "没有此接口。")
             if tail == ["live", "settings"]:
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "设置接口不接受查询参数。")
@@ -311,15 +324,15 @@ def make_handler(
             if tail and tail[0] == "local-data":
                 return self._local_data(method, tail[1:], qs)
             if method == "GET" and tail == ["health"]:
-                return 200, {"status": "ok", "version": "0.1.0", "synthetic": True, "scope": "loopback"}
+                return 200, {"status": "ok", "version": "0.1.0", "synthetic": not desktop_only, "scope": "loopback"}
             if method == "GET" and tail == ["ready"]:
                 try:
-                    if not worker.thread.is_alive():
+                    if not desktop_only and not worker.thread.is_alive():
                         raise RuntimeError("worker not started")
                     repo.pending(SCOPE, limit=1)
                 except Exception:
                     raise Problem(503, "NOT_READY", "本地服务尚未就绪。", True) from None
-                return 200, {"status": "ready", "synthetic": True}
+                return 200, {"status": "ready", "synthetic": not desktop_only}
             if method == "GET" and tail == ["instruments"]:
                 return 200, {"instruments": list_instruments(), "synthetic": True}
             if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
@@ -416,7 +429,14 @@ def make_handler(
             return value
 
         def _static(self, path, head):
-            if path in {"/", "/workbench", "/workbench/"}:
+            if desktop_only:
+                if path in {"/", "/index.html", "/research", "/workbench", "/workbench/", "/workbench/index.html"}:
+                    rel = "workbench/index.html"
+                elif path in DESKTOP_ASSETS:
+                    rel = path.removeprefix("/")
+                else:
+                    raise Problem(404, "NOT_FOUND", "没有此页面。")
+            elif path in {"/", "/workbench", "/workbench/"}:
                 rel = "workbench/index.html"
                 if path == "/" and not (static_root / rel).is_file():
                     rel = "index.html"
@@ -462,16 +482,18 @@ def create_server(
     db: Path, port: int = 8765, *, static_root: Path | None = None,
     demo_wait: float = 0.4, bind_host: str = "127.0.0.1",
     operational: OperationalLogs | None = None,
+    desktop_only: bool = False,
 ):
     db.parent.mkdir(parents=True, exist_ok=True)
     repo = JobRepository(db)
     worker = ResearchWorker(repo, demo_wait, operational=operational)
-    server = LocalHTTPServer((bind_host, port), make_handler(repo, worker, static_root or ROOT / "frontend", operational))
+    server = LocalHTTPServer((bind_host, port), make_handler(repo, worker, static_root or ROOT / "frontend", operational,
+                                                            desktop_only=desktop_only))
     return server, worker
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="BeyondPrice 0.1 local synthetic research pilot (loopback only)")
+    parser = argparse.ArgumentParser(description="BeyondPrice 0.1 desktop (loopback only)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=ROOT / ".local" / "research.sqlite3")
     parser.add_argument("--log-dir", type=Path, help="parent directory for local operational-v1 journals")
@@ -492,15 +514,14 @@ def serve(db: Path, port: int, *, bind_host: str = "127.0.0.1",
             except (OSError, AttributeError, ValueError):
                 pass
     try:
-        server, worker = create_server(db, port, bind_host=bind_host, operational=operational)
-        worker.start()
-        print(f"BeyondPrice 0.1.0 · synthetic pilot · http://127.0.0.1:{server.server_address[1]}", flush=True)
+        server, _ = create_server(db, port, bind_host=bind_host, operational=operational,
+                                  desktop_only=True)
+        print(f"BeyondPrice 0.1.0 · desktop · http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever(poll_interval=0.1)
         except KeyboardInterrupt:
             pass
         finally:
-            worker.stop()
             server.server_close()
     finally:
         if operational:

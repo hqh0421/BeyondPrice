@@ -46,7 +46,7 @@ def _market_key(path):
         return None
 
 
-def _account_key(path):
+def _account_key(path, *, allow_demo=True):
     if not path:
         return None
 
@@ -64,6 +64,8 @@ def _account_key(path):
         fields = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=only_unique)
         if type(fields) is not dict or set(fields) != {"region", "api_key", "api_secret", "passphrase", "simulated"}:
             raise ValueError
+        if not allow_demo and fields["simulated"] is not False:
+            return None
         return OKXReadAccount(**fields)
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError, OKXAccountError):
         return None
@@ -210,10 +212,11 @@ class _LastGood:
 
 
 class LiveSources:
-    def __init__(self, parent):
+    def __init__(self, parent, *, allow_demo=True):
+        self._allow_demo = allow_demo
         self.hithink = _market_key(os.getenv("BP_HITHINK_KEY_FILE"))
         self.okx = OKXPublicMarket() if os.getenv("BP_ENABLE_OKX_PUBLIC") == "1" else None
-        self.account = _account_key(os.getenv("BP_OKX_READ_KEY_FILE"))
+        self.account = _account_key(os.getenv("BP_OKX_READ_KEY_FILE"), allow_demo=allow_demo)
         self.tape = (MarketTape(parent / "market.sqlite3")
                      if os.getenv("BP_LIVE_MARKET_RETENTION_APPROVED") == "1" else None)
         self._account_lock, self._account_next = Lock(), 0
@@ -253,6 +256,8 @@ class LiveSources:
             elif name == "hithink":
                 new = HiThinkClient(body["key"])
             elif name == "okx_read":
+                if not self._allow_demo and body["simulated"] is not False:
+                    raise LiveError("LIVE_SETTINGS_INVALID")
                 new = OKXReadAccount(**{key: body[key] for key in fields[action]})
             elif type(body["enabled"]) is bool:
                 new = OKXPublicMarket() if body["enabled"] else None

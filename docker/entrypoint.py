@@ -17,7 +17,7 @@ def main():
         try:
             conn.request("GET", "/api/v1/ready")
             response = conn.getresponse()
-            if response.status != 200 or json.load(response).get("synthetic") is not True:
+            if response.status != 200 or json.load(response).get("status") != "ready":
                 sys.exit("Workspace not ready")
         finally:
             conn.close()

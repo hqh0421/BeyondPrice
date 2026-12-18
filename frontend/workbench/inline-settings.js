@@ -15,7 +15,6 @@
       <form data-pref-form="okx_read" autocomplete="off">
         <h3>OKX · 账户连接</h3><p class="bp-live-pref-tag" data-pref-origin="okx_read"></p><p>只填写只读权限的密钥。保存不验证账户，也不读取资产；通过「账户连接」主动发起只读查询。</p>
         <label>站点<select name="region"><option value="global">全球站</option><option value="us-au">美国 / 澳大利亚站</option><option value="eea">欧洲经济区站</option></select></label>
-        <label class="bp-live-pref-check"><input name="simulated" type="checkbox">模拟账户</label>
         <label>API Key<input name="api_key" type="password" required maxlength="2048" autocomplete="new-password" spellcheck="false"></label>
         <label>Secret Key<input name="api_secret" type="password" required maxlength="2048" autocomplete="new-password" spellcheck="false"></label>
         <label>Passphrase<input name="passphrase" type="password" required maxlength="2048" autocomplete="new-password" spellcheck="false"></label>
@@ -101,7 +100,7 @@
       switch (form.dataset.prefForm) {
         case 'hithink': payload = {action:'set_hithink',key:String(values.get('key')||'').trim()}; break;
         case 'okx_read': payload = {action:'set_okx_read',region:values.get('region'),api_key:String(values.get('api_key')||'').trim(),
-          api_secret:String(values.get('api_secret')||''),passphrase:String(values.get('passphrase')||''),simulated:values.has('simulated')}; break;
+          api_secret:String(values.get('api_secret')||''),passphrase:String(values.get('passphrase')||''),simulated:false}; break;
         case 'okx_public': payload = {action:'set_okx_public',enabled:values.has('enabled')}; break;
         default: return;
       }

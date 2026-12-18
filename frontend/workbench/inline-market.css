@@ -1,6 +1,4 @@
-.official-sample,.official-controls,.official-controls form{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.official-sample{justify-content:flex-end;margin:0 0 8px;min-height:30px}
-#workarea #body>.official-sample+.workbench-view,#workarea #body>.official-sample+.grid-b{height:calc(100% - 38px)}
+.official-controls,.official-controls form{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .official-workspace{width:min(100%,1000px);min-width:0;margin:0 auto;padding-bottom:16px}
 .official-workspace .pro-title{margin-bottom:16px}
 .official-controls{margin:0 0 12px}
@@ -19,4 +17,9 @@
 .official-table :is(th,td):first-child{text-align:left}
 .official-table th{position:sticky;top:0;background:var(--paper)}
 .official-watch{margin-bottom:12px}
-@media(max-width:730px){#workarea #body>.official-sample+.workbench-view,#workarea #body>.official-sample+.grid-b{height:auto}}
+.real-desktop #workarea{display:block}
+.real-desktop .rail-tier .toggle button{flex:1}
+.real-note{display:grid;gap:8px;max-width:620px;margin:12px 0}
+.real-note textarea{padding:9px 12px;border:1px solid var(--line);border-radius:8px;resize:vertical}
+.real-desktop .not-ready .outline{margin-top:12px}
+.real-desktop .conn-actions{margin-block:12px}
