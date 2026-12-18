@@ -3,12 +3,18 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPSConnection, HTTPConnection, HTTPException
+import ipaddress
+import json
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
-from threading import RLock
+from time import monotonic
+from threading import RLock, Thread, BoundedSemaphore
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 
 class ModelSettingsError(ValueError):
@@ -28,14 +34,96 @@ def _endpoint(value):
         raise ModelSettingsError()
     if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "::1", "localhost"}:
         raise ModelSettingsError()
+    if (not re.fullmatch(r"(?:[A-Za-z0-9._~/-]*)", parsed.path)
+            or any(part in {".", ".."} for part in parsed.path.split("/"))):
+        raise ModelSettingsError()
     return value.rstrip("/")
 
 
+class _PinnedHTTPS(HTTPSConnection):
+    def __init__(self, host, port, address):
+        super().__init__(host, port, timeout=2)
+        self._address = address
+
+    def connect(self):
+        sock = socket.create_connection((self._address, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+
+_PROBE_WORKERS = BoundedSemaphore(4)
+_NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
+_PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
+                           "unreachable", "blocked", "missing_key", "rate_limited"})
+
+
+def _probe(profile, key):
+    deadline = monotonic() + 2
+    parsed = urlsplit(_endpoint(profile["endpoint"]))
+    host, port = parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+    local = profile["provider"] == "ollama" and host in {"localhost", "127.0.0.1", "::1"} and port == 11434
+    if not local:
+        if parsed.scheme != "https":
+            return "blocked"
+        addresses = [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+        if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved or
+                                (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or
+                                                      any(ip in prefix for prefix in _NAT64_PREFIXES)))
+                                for ip in addresses):
+            return "blocked"
+    else:
+        addresses = [ipaddress.ip_address("::1" if host == "::1" else "127.0.0.1")]
+    if monotonic() >= deadline:
+        return "unreachable"
+    address = str(addresses[0])
+    conn = (_PinnedHTTPS(host, port, address) if parsed.scheme == "https"
+            else HTTPConnection(address, port, timeout=2))
+    ollama = profile["provider"] == "ollama"
+    model = profile["model"]
+    route = "/api/tags" if ollama else "/models"
+    with closing(conn):
+        conn.request("GET", (parsed.path.rstrip("/") + route),
+                     headers={"Accept": "application/json", **({"Authorization": "Bearer " + key} if key else {})})
+        resp = conn.getresponse()
+        if resp.status in (401, 403):
+            return "auth_failed"
+        if resp.status == 429:
+            return "rate_limited"
+        if 300 <= resp.status < 500:
+            return "unsupported"
+        if resp.status != 200:
+            return "unreachable"
+        raw = resp.read(262145)
+        if len(raw) > 262144:
+            return "unsupported"
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return "unsupported"
+        if not ollama:
+            if not isinstance(data.get("data"), list):
+                return "unsupported"
+            if any(isinstance(item, dict) and item.get("id") == model for item in data["data"]):
+                return "available"
+            return "unsupported" if data.get("has_more") else "model_not_found"
+        if not isinstance(data.get("models"), list):
+            return "unsupported"
+        return "available" if any(isinstance(item, dict) and model in (item.get("model"), item.get("name"))
+                                  for item in data["models"]) else "model_not_found"
+
+
 class ModelSettings:
-    def __init__(self, workspace: Path):
+    _fields = ("id", "label", "provider", "endpoint", "model", "credential")
+
+    def __init__(self, workspace: Path, *, probe=None):
         self.path = workspace.with_name("model-settings.sqlite3")
         self._lock = RLock()
-        self._api_key = None
+        self._keys = {}
+        self._checks = {}
+        self._versions = {}
+        self._probe = probe or _probe
         with closing(self._db()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS model_profile (
@@ -43,65 +131,173 @@ class ModelSettings:
                     provider TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL,
                     credential TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS model_profiles (
+                    id TEXT PRIMARY KEY, label TEXT NOT NULL, provider TEXT NOT NULL,
+                    endpoint TEXT NOT NULL, model TEXT NOT NULL, credential TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS model_defaults (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), profile_id TEXT
+                );
                 CREATE TABLE IF NOT EXISTS model_usage (
                     call_id TEXT PRIMARY KEY, day_utc TEXT NOT NULL, provider TEXT NOT NULL,
                     model TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, total_tokens INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day_utc);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM model_defaults WHERE id=1").fetchone() is None:
+                migrated = db.execute(
+                    "INSERT INTO model_profiles SELECT 'legacy', model, provider, endpoint, model, credential "
+                    "FROM model_profile WHERE id=1"
+                ).rowcount
+                db.execute("INSERT INTO model_defaults VALUES(1,?)", ("legacy" if migrated else None,))
 
     def _db(self):
         return sqlite3.connect(self.path, timeout=3)
 
-    def _profile(self):
-        with closing(self._db()) as db:
-            row = db.execute("SELECT provider, endpoint, model, credential FROM model_profile WHERE id=1").fetchone()
-        return dict(zip(("provider", "endpoint", "model", "credential"), row)) if row else None
+    def _get(self, db, profile_id):
+        row = db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles WHERE id=?",
+                         (profile_id,)).fetchone()
+        return dict(zip(self._fields, row)) if row else None
 
-    def _credential(self, choice):
-        if choice == "session":
-            return self._api_key
-        if choice == "environment":
-            return os.environ.get("BP_MODEL_API_KEY") or None
+    def _credential(self, profile):
+        if profile["credential"] == "session":
+            return self._keys.get(profile["id"])
+        if profile["credential"] == "environment":
+            pin = os.environ.get("BP_MODEL_API_BASE")
+            key = os.environ.get("BP_MODEL_API_KEY")
+            try:
+                if pin and key and re.fullmatch(r"[\x21-\x7e]{1,1024}", key) and _endpoint(pin) == profile["endpoint"]:
+                    return key
+            except ValueError:
+                pass
         return None
 
     def status(self):
+        with self._lock, closing(self._db()) as db, db:
+            db.execute("BEGIN")
+            default_id = db.execute("SELECT profile_id FROM model_defaults WHERE id=1").fetchone()[0]
+            profiles = []
+            for row in db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles ORDER BY rowid"):
+                profile = dict(zip(self._fields, row))
+                profile["key_configured"] = bool(self._credential(profile))
+                profile["check"] = self._checks.get(profile["id"], {"status": "unchecked", "checked_at": None}).copy()
+                profiles.append(profile)
+            active = next((p for p in profiles if p["id"] == default_id), None)
+            return {"profile": active, "profiles": profiles, "default_id": default_id,
+                    "key_configured": bool(active and active["key_configured"]), "research_integration": "not_connected"}
+
+    def _test(self, profile, key, version):
+        result = []
+        def run():
+            try:
+                result.append(self._probe(profile, key))
+            except (OSError, HTTPException, ValueError):
+                pass
+            finally:
+                _PROBE_WORKERS.release()
+        if profile["credential"] != "none" and not key:
+            state = "missing_key"
+        elif not _PROBE_WORKERS.acquire(blocking=False):
+            state = "unreachable"
+        else:
+            worker = Thread(target=run, daemon=True)
+            worker.start()
+            worker.join(2.5)
+            state = result[0] if result and result[0] in _PROBE_STATES else "unreachable"
         with self._lock:
-            profile = self._profile()
-            return {"profile": profile, "key_configured": bool(profile and self._credential(profile["credential"])),
-                    "research_integration": "not_connected"}
+            if self._versions.get(profile["id"]) is version:
+                self._checks[profile["id"]] = {"status": state, "checked_at": datetime.now(timezone.utc).isoformat()}
 
     def configure(self, payload):
+        if not isinstance(payload, dict):
+            raise ModelSettingsError()
+        action = payload.get("action")
+        test = saved = None
         with self._lock, closing(self._db()) as db, db:
-            action = payload.get("action")
-            if action == "clear" and set(payload) == {"action"}:
-                db.execute("DELETE FROM model_profile WHERE id=1")
-                db.commit()
-                self._api_key = None
-            else:
-                if (action != "save" or set(payload) != {"action", "provider", "endpoint", "model", "credential", "api_key"}):
+            db.execute("BEGIN IMMEDIATE")
+            default_id = db.execute("SELECT profile_id FROM model_defaults WHERE id=1").fetchone()[0]
+            profile_id = payload.get("id")
+            if profile_id is not None and (not isinstance(profile_id, str) or
+                                           not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)):
+                raise ModelSettingsError()
+            if action == "save":
+                required = {"action", "provider", "endpoint", "model", "credential", "api_key"}
+                if not required <= set(payload) <= required | {"id", "label"}:
+                    raise ModelSettingsError()
+                legacy = set(payload) == required
+                if "id" not in payload:
+                    profile_id = default_id
+                old = self._get(db, profile_id)
+                if profile_id and not old:
+                    raise ModelSettingsError()
+                if not old and db.execute("SELECT COUNT(*) FROM model_profiles").fetchone()[0] >= 32:
                     raise ModelSettingsError()
                 provider, endpoint, model, credential, api_key = (
                     payload[k] for k in ("provider", "endpoint", "model", "credential", "api_key")
                 )
-                if (provider not in ("openai_compatible", "ollama") or not _label(model, 160)
-                        or credential not in ("session", "environment", "none")
-                        or not isinstance(api_key, str) or (api_key and not re.fullmatch(r"[\x21-\x7e]{1,1024}", api_key))):
+                label = payload.get("label")
+                if label in (None, ""):
+                    label = model
+                elif not _label(label, 80):
+                    raise ModelSettingsError()
+                if (provider not in ("openai_compatible", "ollama") or not _label(model, 160) or model in {".", ".."}
+                        or not _label(label, 160) or credential not in ("session", "environment", "none")
+                        or not isinstance(api_key, str) or (api_key and
+                        (credential != "session" or not re.fullmatch(r"[\x21-\x7e]{1,1024}", api_key)))):
                     raise ModelSettingsError()
                 try:
                     endpoint = _endpoint(endpoint)
                 except ValueError:
                     raise ModelSettingsError() from None
-                old = self._profile()
+                saved = profile_id or uuid4().hex
                 same = old and (provider, endpoint, model) == (old["provider"], old["endpoint"], old["model"])
-                if credential != "session" and api_key:
-                    raise ModelSettingsError()
-                new_key = (api_key or (self._api_key if same else None)) if credential == "session" else None
-                db.execute("INSERT OR REPLACE INTO model_profile(id,provider,endpoint,model,credential) VALUES(1,?,?,?,?)",
-                           (provider, endpoint, model, credential))
+                key = (api_key or (self._keys.get(saved) if same else None)) if credential == "session" else None
+                db.execute("INSERT INTO model_profiles VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                           "label=excluded.label,provider=excluded.provider,endpoint=excluded.endpoint,"
+                           "model=excluded.model,credential=excluded.credential", (saved, label, provider, endpoint, model, credential))
+                if not default_id:
+                    db.execute("UPDATE model_defaults SET profile_id=? WHERE id=1", (saved,))
                 db.commit()
-                self._api_key = new_key
-        return self.status()
+                self._keys.pop(saved, None)
+                if key:
+                    self._keys[saved] = key
+                self._checks.pop(saved, None)
+                self._versions[saved] = object()
+                if not legacy:
+                    profile = self._get(db, saved)
+                    test = (profile, self._credential(profile), self._versions[saved])
+            elif action in ("select", "clear", "delete", "test"):
+                if action == "clear" and set(payload) == {"action"}:
+                    profile_id = default_id
+                    if not profile_id:
+                        return self.status()
+                elif set(payload) != {"action", "id"} or not profile_id:
+                    raise ModelSettingsError()
+                profile = self._get(db, profile_id)
+                if not profile:
+                    raise ModelSettingsError()
+                if action == "select":
+                    db.execute("UPDATE model_defaults SET profile_id=? WHERE id=1", (profile_id,))
+                elif action == "test":
+                    self._versions[profile_id] = object()
+                    test = (profile, self._credential(profile), self._versions[profile_id])
+                else:
+                    db.execute("DELETE FROM model_profiles WHERE id=?", (profile_id,))
+                    if default_id == profile_id:
+                        db.execute("UPDATE model_defaults SET profile_id=(SELECT id FROM model_profiles ORDER BY rowid LIMIT 1) WHERE id=1")
+                    db.commit()
+                    for cache in (self._keys, self._checks, self._versions):
+                        cache.pop(profile_id, None)
+            else:
+                raise ModelSettingsError()
+        if test:
+            self._test(*test)
+        status = self.status()
+        if saved:
+            status["last_saved_id"] = saved
+        return status
+
 
     def record_reported_usage(self, *, call_id, provider, model, input_tokens=None,
                               output_tokens=None, total_tokens=None, completed_at=None):

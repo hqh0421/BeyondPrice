@@ -17,65 +17,134 @@
   const select=(name, choices)=>'<select name="'+name+'">'+choices.map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join('')+'</select>';
   function mount(root){
     root.dataset.modelMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
+    const text=(a,b)=>esc(t(a,b));
+    const issue={
+      unchecked:t('未验证','Not checked'),available:t('模型 ID 已验证','Model ID verified'),
+      model_not_found:t('服务响应，但未确认这个模型 ID','Service responded; model ID not confirmed'),
+      auth_failed:t('认证失败，检查密钥或授权','Authentication failed; check key or permissions'),
+      unsupported:t('接口未提供可识别的模型目录','No compatible model metadata interface'),
+      unreachable:t('服务不可达','Could not reach the service'),
+      blocked:t('此地址或凭据来源不允许自动检测','Endpoint or credential cannot be probed'),
+      missing_key:t('当前没有可用密钥','No usable key configured'),
+      rate_limited:t('服务限流，稍后重试','Rate limited; retry later'),
+    };
+    const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
+    const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+t('模型配置','Model configuration')+'</h2><p>'+t('为后续投研配置模型。保存不会连接提供商，目前未用于投研。','Prepare a model for future research. Saving does not contact your provider or connect the research workspace.')+'</p></div></div>'+
-      '<form data-model-form autocomplete="off" class="bp-model-form"><div class="bp-pref-fields">'+
-      '<label>'+t('接口类型','API type')+select('provider',Object.entries(names))+'</label>'+
-      '<label>'+t('模型 ID','Model ID')+'<input name="model" required maxlength="160" autocomplete="off" spellcheck="false"></label>'+
-      '<label class="bp-model-url">'+t('API 基础地址','API base URL')+'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"></label>'+
-      '<label>'+t('凭据来源','Credential source')+select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['environment',t('部署侧环境变量','Deployment environment')]])+'</label>'+
-      '<label data-model-key-row hidden>API Key<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false"></label>'+
-      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+t('保存模型配置','Save model settings')+'</button><button type="button" data-model-clear>'+t('清除配置','Clear profile')+'</button></div>'+
-      '<p role="status" data-model-status></p></form></section>';
-    const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]');
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('可配置多个模型。保存后检查服务是否可达、模型 ID 是否可识别，不生成内容，也不会把模型接到投研调用。','Manage several models. Saving checks reachability and model ID only; it does not generate content or connect the research workspace.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
+      '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
+      label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
+      label('provider',text('接口类型','API type'),select('provider',Object.entries(names)))+
+      label('model',text('模型 ID','Model ID'),'<input name="model" required maxlength="160" autocomplete="off" spellcheck="false"'+required('model')+'>')+
+      label('endpoint',text('API 基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
+      label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['environment',t('部署侧环境变量','Deployment environment')]]))+
+      label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
+      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存并检测','Save and check')+'</button><button type="button" data-model-test>'+text('重新检测','Check again')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
+      '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
+    const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
+    let ready=false,busy=false,profiles=[],defaultId=null,selected=null;
+    const active=()=>profiles.find(p=>p.id===selected);
+    const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(id);
     const setStatus=s=>{if(root.isConnected)status.textContent=s;};
-    let ready=false,busy=false,profile=null,keyConfigured=false;
+    function error(name,message=''){
+      const field=fields.namedItem(name), out=q('#model-error-'+name);
+      if(!field||!out)return;
+      out.textContent=message;out.hidden=!message;
+      if(message)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
+    }
     function keyState(){
       const session=fields.credential.value==='session';
       q('[data-model-key-row]').hidden=!session;
       fields.api_key.disabled=!session||busy||!ready;
-      if(!session)fields.api_key.value='';
+      if(!session){fields.api_key.value='';error('api_key');}
       q('[data-model-key-state]').textContent=fields.credential.value==='environment'?
-        t('从部署环境读取 BP_MODEL_API_KEY。密钥不会展示。','Reads BP_MODEL_API_KEY from the deployment environment. The key is never displayed.') :
-        session?t('密钥不写入磁盘或浏览器。更换接口地址、类型或模型后，请重新录入。','The key is never written to disk or browser storage. Re-enter it if you change the endpoint, API type, or model.') :
-        t('适用于无需密钥的本机模型。','Use for a local model that does not require a key.');
-      if(profile?.credential===fields.credential.value&&fields.credential.value!=='none')
-        q('[data-model-key-state]').append(' '+(keyConfigured?t('当前已配置。','Currently configured.'):t('当前没有密钥。','No key is currently available.')));
+        t('部署侧密钥只用于已指定的可信地址，不会显示。','Deployment key is used only for its pinned trusted endpoint and is never shown.') :
+        session?t('密钥不写入磁盘或浏览器。更换地址或模型后需重新录入。','The key is not stored on disk or in the browser. Re-enter it when changing the endpoint or model.') :
+        t('适用于无需密钥的服务。','Use with a service that does not require a key.');
+      if(active()?.credential===fields.credential.value&&fields.credential.value!=='none')
+        q('[data-model-key-state]').append(' '+(active().key_configured?t('当前已配置。','Currently configured.'):t('当前没有密钥。','No key is currently available.')));
     }
     function controls(){
+      const a=active();
       for(const f of form.querySelectorAll('input,select,button'))f.disabled=!ready||busy;
-      q('[data-model-clear]').disabled=!profile||!ready||busy;
+      q('[data-model-add]').disabled=!ready||busy;
+      q('[data-model-test]').disabled=!ready||busy||!a;
+      q('[data-model-clear]').disabled=!ready||busy||!a;
+      q('[data-model-default]').disabled=!ready||busy||!a||a.id===defaultId;
+      list.querySelectorAll('button').forEach(x=>x.disabled=busy);
       keyState();
     }
-    function paint(d){
-      profile=d.profile;keyConfigured=d.key_configured===true;
-      fields.provider.value=profile?.provider??'openai_compatible';
-      fields.endpoint.value=profile?.endpoint??'';
-      fields.model.value=profile?.model??'';
-      fields.credential.value=profile?.credential??'none';
-      fields.api_key.value='';ready=true;
+    const checkedLabel=p=>issue[p?.check?.status]||issue.unchecked;
+    function cards(){
+      list.replaceChildren();
+      if(!profiles.length){
+        const p=document.createElement('p');p.className='sub';p.textContent=ready?t('还没有已保存的模型。','No saved models yet.'):t('正在检查本机配置…','Loading local profiles…');list.append(p);return;
+      }
+      for(const p of profiles){
+        const b=document.createElement('button');b.type='button';b.className='bp-model-choice';b.dataset.modelId=p.id;b.setAttribute('aria-pressed',String(p.id===selected));
+        const name=document.createElement('strong');name.textContent=p.label||p.model;
+        const detail=document.createElement('small');detail.textContent=(p.id===defaultId?t('默认 · ','Default · '):'')+checkedLabel(p)+(p.check?.checked_at?' · '+window.BPDisplay.time(p.check.checked_at):'');
+        b.append(name,detail);list.append(b);
+      }
+    }
+    function open(id){
+      selected=id;const p=active();
+      q('[data-model-editor-title]').textContent=p?t('编辑模型','Edit model'):t('添加模型','Add model');
+      fields.label.value=p?.label??'';fields.provider.value=p?.provider??'openai_compatible';fields.endpoint.value=p?.endpoint??'';fields.model.value=p?.model??'';
+      fields.credential.value=p?.credential??'none';fields.api_key.value='';
+      for(const k of ['label','model','endpoint','api_key'])error(k);
+      cards();controls();
+    }
+    function load(r,payload){
+      if(!Array.isArray(r.profiles)||!r.profiles.every(p=>validId(p?.id)&&typeof p.model==='string'))throw Error();
+      profiles=r.profiles;defaultId=r.default_id;ready=true;
+      const choice=payload?.action==='save'?(r.last_saved_id||payload.id||selected||defaultId):payload?.action==='delete'?(profiles.find(p=>p.id===defaultId)?.id||profiles[0]?.id||null):payload?selected:defaultId||profiles[0]?.id||null;
+      open(choice);
     }
     async function settings(payload){
       if(busy)return;
       busy=true;controls();
-      try{const out=await req('settings',payload);if(!root.isConnected)return;
-        paint(out);
-        setStatus(!payload?'':payload.action==='clear'?t('配置已清除。历史用量已保留。','Profile cleared. Usage history was kept.'):t('配置已保存，尚未连接模型。','Settings saved. No model connection was made.'));
+      if(payload?.action==='save'||payload?.action==='test')setStatus(t('正在检查服务与模型 ID…','Checking service and model ID…'));
+      try{
+        const out=await req('settings',payload);if(!root.isConnected)return;
+        load(out,payload);
+        const check=active()?.check;
+        setStatus(!payload?'':payload.action==='save'?t('配置已保存。','Settings saved. ')+checkedLabel(active())+(check?.status==='available'?t('；未验证生成。','; generation not tested.'):''):
+          payload.action==='test'?checkedLabel(active())+(check?.status==='available'?t('；未验证生成。','; generation not tested.'):''):
+          payload.action==='select'?t('已设为默认。','Default model updated.'):t('已移除。历史用量保留。','Model removed. Usage history was kept.'));
       }catch(e){
-        setStatus(e.message==='422'?t('配置无效。远程地址需使用 HTTPS；本机地址可以使用 HTTP。','Invalid settings. Use HTTPS for remote endpoints or HTTP for loopback only.'):t('未能确认操作，请刷新页面后重试。','Could not confirm the operation. Reload and retry.'));
+        setStatus(e.message==='422'?t('配置未保存。请检查地址、模型 ID，或确认没有超过模型配置数量限制。','Not saved. Check endpoint, model ID, or your profile limit.'):t('未能确认操作，请稍后再试。','Could not confirm the operation. Try again.'));
       }finally{busy=false;controls();}
     }
+    function validate(){
+      const model=fields.model.value.trim(), endpoint=fields.endpoint.value.trim(), problems={};
+      if(!model)problems.model=t('请输入服务商提供的模型 ID。','Enter the exact model ID from your provider.');
+      try{
+        const u=new URL(endpoint);
+        const local=['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+        if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||local&&u.protocol==='http:'))throw Error();
+      }catch{problems.endpoint=endpoint?t('请输入 HTTPS 地址；本机接口可用 HTTP。不要带密钥、参数或锚点。','Use HTTPS, or HTTP for a loopback endpoint. Omit credentials, query and fragment.') : t('请输入接口基础地址。','Enter the API base URL.');}
+      for(const k of ['model','endpoint'])error(k,problems[k]);
+      const first=Object.keys(problems)[0];
+      if(first){fields.namedItem(first).focus();return null;}
+      return {model,endpoint};
+    }
+    ['model','endpoint','api_key'].forEach(k=>fields.namedItem(k).addEventListener('input',()=>error(k)));
     fields.credential.addEventListener('change',keyState);
+    list.addEventListener('click',e=>{const b=e.target.closest('[data-model-id]');if(!busy&&b){open(b.dataset.modelId);list.querySelector('[aria-pressed=true]')?.focus();setStatus('');}});
+    q('[data-model-add]').addEventListener('click',()=>{if(!busy){open(null);setStatus('');fields.label.focus();}});
     form.addEventListener('submit',ev=>{
-      ev.preventDefault();
-      if(!ready||busy)return;
+      ev.preventDefault();if(!ready||busy)return;
+      const v=validate();if(!v)return;
       const api_key=fields.credential.value==='session'?fields.api_key.value:'';
       fields.api_key.value='';
-      void settings({action:'save',provider:fields.provider.value,endpoint:fields.endpoint.value.trim(),
-        model:fields.model.value.trim(),credential:fields.credential.value,api_key});
+      void settings({action:'save',id:selected,label:fields.label.value.trim(),provider:fields.provider.value,...v,credential:fields.credential.value,api_key});
     });
-    q('[data-model-clear]').addEventListener('click',()=>{if(profile&&ready&&!busy&&window.confirm(t('清除本机模型配置？用量记录会保留。','Clear the local model profile? Usage history is kept.')))void settings({action:'clear'});});
-    controls();void settings();
+    q('[data-model-test]').addEventListener('click',()=>{if(active()&&!busy)void settings({action:'test',id:selected});});
+    q('[data-model-default]').addEventListener('click',()=>{if(active()&&!busy)void settings({action:'select',id:selected});});
+    q('[data-model-clear]').addEventListener('click',()=>{if(active()&&!busy&&window.confirm(t('移除此模型？用量记录会保留。','Remove this model? Usage history is kept.')))void settings({action:'delete',id:selected});});
+    open(null);void settings();
   }
   function mountUsage(root){
     root.dataset.usageMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
