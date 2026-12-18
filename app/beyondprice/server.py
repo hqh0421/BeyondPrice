@@ -243,6 +243,30 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if tail == ["live", "settings"]:
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "设置接口不接受查询参数。")
+                if method == "GET":
+                    return 200, live.settings()
+                if method == "POST":
+                    origin = self.headers.get("Origin", "")
+                    host = self.headers.get("Host", "")
+                    if not origin or origin.lower() != f"http://{host.lower()}":
+                        raise Problem(403, "CROSS_ORIGIN", "请在本机工作台的设置页操作。")
+                    if len(self.headers.get_all("Content-Length", [])) != 1:
+                        raise Problem(400, "INVALID_BODY", "需要一个有效的请求长度。")
+                    timeout = self.connection.gettimeout()
+                    try:
+                        self.connection.settimeout(5)
+                        body = self._read_json(strict=True, max_bytes=4096)
+                        return 200, live.configure(body)
+                    except TimeoutError:
+                        raise Problem(408, "INVALID_BODY", "本机设置请求超时。") from None
+                    except LiveError:
+                        raise Problem(422, "LIVE_SETTINGS_INVALID", "配置格式或权限类型无效。不会显示凭据。") from None
+                    finally:
+                        self.connection.settimeout(timeout)
+                raise Problem(405, "METHOD_NOT_ALLOWED", "不支持此设置操作。")
             if tail == ["live", "status"] and method == "GET":
                 return 200, live.status()
             if tail == ["live", "query"] and method == "POST":
@@ -280,6 +304,7 @@ def make_handler(
                         "LIVE_PROVIDER_REJECTED": (403, "官方接口拒绝该请求；不会尝试绕过限制。"),
                         "LIVE_PROVIDER_LIMITED": (429, "查询太频繁，请稍后重试。"),
                         "LIVE_INVALID_ACTION": (422, "没有这个只读查询。"),
+                        "LIVE_SETTINGS_CHANGED": (409, "取数期间配置发生变更，已弃用旧回执。请重试。"),
                     }
                     status, message = descriptions.get(exc.code, (502, "官方接口暂未返回可识别的数据；不会以样例代替。"))
                     raise Problem(status, exc.code, message, status in (429, 502)) from None

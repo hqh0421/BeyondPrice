@@ -172,9 +172,13 @@ function overview(){
 function render(push=false){
  const prev=$('#chat-scroll')?.scrollTop||0,was=document.activeElement?.id==='ask',start=was?$('#ask').selectionStart:0,end=was?$('#ask').selectionEnd:0;
  const id=idOf(),a=now(),j=id&&s.jobs?.thread===id?s.jobs:null;
+ s.official=official.draw();
  header();manager.changed();
+ const isOfficial=s.official;
+ document.body.classList.toggle('bp-official-mode',official.active());
+ if(isOfficial)return;
  if(s.page!=='chat'){
-  $('#body').innerHTML=pview.page();pview.bind();
+  $('#body').innerHTML=pview.page();pview.bind();official.sampleControls();
   if($('#instrument'))$('#instrument').onchange=e=>{setMarket(e.target.value);$('#instrument')?.focus();};
   return;
  }
@@ -182,6 +186,7 @@ function render(push=false){
  const chat=`<section class="chat"><div class="chat-top">${titleRow(a)}</div><div id="chat-scroll" class="chat-flow" aria-label="当前会话">${thread()}${live}</div>${composer()}</section>`;
  const conversation=`<div class="grid-b">${s.tier==='desk'?'':`<div class="utility">${contextBar()}<div>${btn('new','新对话',undefined,'plain','plus')}</div></div>`}${chat}</div>`;
  $('#body').innerHTML=s.tier==='desk'?`<div class="workbench-view ${wb.panelVisible()?'':'objects-folded'}">${wb.panel()}${conversation}</div>`:conversation;
+ official.sampleControls();
  if($('#instrument'))$('#instrument').onchange=e=>{setMarket(e.target.value);$('#instrument')?.focus();};
  const flow=$('#chat-scroll');flow.scrollTop=push?flow.scrollHeight:prev;
  const input=$('#ask');if(!input)return;input.oninput=()=>{s.draft=input.value;const b=$('[data-action=send]');if(b)b.disabled=!!s.jobs||!s.draft.trim();wb.onInput(input);};
@@ -297,6 +302,10 @@ function stop(){
  toast('已停止。没有生成研究结论。');focusInput();
 }
 function task(k,v){
+ if(k==='railasset'||k==='asset'||k==='sprofile'||k==='market')official.reset();
+ if(official.active()&&['previewdata','previewreport','cite','reviewthread'].includes(k)){
+  toast('官方数据与演示报告分开；如要看样例请切回样例数据。');return;
+ }
  if(k==='sessionrestorehere'){
   const t=active();if(t?.archived&&t.id===v){t.archived=false;persistNow();render();focusInput();toast('会话已恢复');}return;
  }
@@ -339,6 +348,7 @@ function task(k,v){
  }
 }
 const pview=window.MakeResearchPreview({$,E,now,assets,icon,btn,chart,timeSeries,contextBar,s,store,persistNow,render,toast,workbenchPage:()=>wb.portfolio(),closeModal:()=>{if(dialog.open){s.focus=null;dialog.close();}},prefill:appendDraft});
+const official=window.MakeInlineMarket({body:$('#body'),page:()=>s.page,asset:()=>s.asset,rerender:()=>render(),closePreview:()=>pview.closePreview()});
 const wb=window.MakeWorkBench({$,E,now,assets,icon,btn,s,store,active,render,toast,dialogUI,stop,getReplay:()=>pview.getReplay(),enter:(id,thread,answer)=>{
  if(thread&&!store.threads.some(x=>x.id===thread&&x.asset===id)){toast('原会话已删除或不可用，复盘记录仍在。');return;}
  const page=s.page;s.page='chat';if(!setMarket(id)){s.page=page;return;}

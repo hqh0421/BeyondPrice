@@ -31,9 +31,9 @@ def exercise(port, recreate, read_operational):
             require(bool(re.fullmatch(r"[a-f0-9]{32}", trace_id)), "missing local request correlation")
             if path.startswith("/api/"):
                 obj = json.loads(raw)
-                if status < 300:
+                if status < 300 and not path.startswith("/api/v1/live/"):
                     require(obj.get("synthetic") is True, f"{path}: missing synthetic marker")
-                else:
+                elif status >= 300:
                     require(obj.get("request_id") == trace_id, "error/header request IDs differ")
                 return obj
             return raw
@@ -46,7 +46,7 @@ def exercise(port, recreate, read_operational):
     workbench = ROOT / "frontend" / "workbench"
     require(request("/") == (workbench / "index.html").read_bytes(), "stale desktop workspace")
     require(request("/workbench/") == request("/"), "workspace alias differs")
-    for file in ("workbench.js", "sidebar.js", "session.js", "preview.js", "local-data-entry.js", "research-local.js", "pro-tools.js", "live-source.js"):
+    for file in ("workbench.js", "sidebar.js", "session.js", "preview.js", "local-data-entry.js", "research-local.js", "pro-tools.js", "inline-settings.js", "inline-settings.css", "inline-market.js", "inline-market.css", "connections.js"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     require(not any(request("/api/v1/live/status").values()), "default image should not connect live")
     request("/api/v1/health", headers={"Host": "other.invalid"}, status=403)

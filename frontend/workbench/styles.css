@@ -467,3 +467,4 @@ input:focus-visible,#sidebar-note:focus-visible{outline:2px solid var(--main);ou
 .live-table table{border-collapse:collapse;width:100%;text-align:left}
 .live-table th,.live-table td{padding:5px 8px;border-bottom:1px solid var(--line)}
 .live-market-trigger{border:1px solid var(--line);padding:5px 9px;font-size:12px}
+.bp-official-mode .rail-watch{display:none}

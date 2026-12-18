@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-from threading import Lock
+from threading import Lock, RLock
 from time import monotonic
 
 from .data.hithink_live import HiThinkClient, HiThinkError
@@ -218,48 +218,108 @@ class LiveSources:
                      if os.getenv("BP_LIVE_MARKET_RETENTION_APPROVED") == "1" else None)
         self._account_lock, self._account_next = Lock(), 0
         self._last_good = _LastGood()
+        self._config_lock, self._config_revision = RLock(), 0
+        self._managed = {"hithink": self.hithink, "okx_public": self.okx, "okx_read": self.account}
+        self._session_override = set()
 
     def status(self):
-        return {"hithink_market": self.hithink is not None, "hithink_broker": False,
-                "okx_public": self.okx is not None, "okx_read_account": self.account is not None,
-                "market_capture": self.tape is not None}
+        with self._config_lock:
+            return {"hithink_market": self.hithink is not None, "hithink_broker": False,
+                    "okx_public": self.okx is not None, "okx_read_account": self.account is not None,
+                    "market_capture": self.tape is not None}
+
+    def settings(self):
+        with self._config_lock:
+            return {**self.status(), "volatile": True,
+                    "origins": {name: ("session" if name in self._session_override else
+                                       "managed" if value is not None else "none")
+                                for name, value in self._managed.items()}}
+
+    def configure(self, body):
+        fields = {
+            "set_hithink": {"key"},
+            "set_okx_read": {"region", "api_key", "api_secret", "passphrase", "simulated"},
+            "set_okx_public": {"enabled"},
+            "reset_hithink": set(), "reset_okx_read": set(), "reset_okx_public": set(),
+        }
+        action = body.get("action")
+        if not isinstance(action, str) or action not in fields or set(body) != {"action"} | fields[action]:
+            raise LiveError("LIVE_SETTINGS_INVALID")
+        parts = {"hithink": "hithink", "okx_read": "account", "okx_public": "okx"}
+        operation, name = action.split("_", 1)
+        try:
+            if operation == "reset":
+                new = self._managed[name]
+            elif name == "hithink":
+                new = HiThinkClient(body["key"])
+            elif name == "okx_read":
+                new = OKXReadAccount(**{key: body[key] for key in fields[action]})
+            elif type(body["enabled"]) is bool:
+                new = OKXPublicMarket() if body["enabled"] else None
+            else:
+                raise LiveError("LIVE_SETTINGS_INVALID")
+        except (HiThinkError, OKXAccountError, ValueError, TypeError):
+            raise LiveError("LIVE_SETTINGS_INVALID") from None
+        with self._config_lock:
+            setattr(self, parts[name], new)
+            if operation == "reset":
+                self._session_override.discard(name)
+            else:
+                self._session_override.add(name)
+            self._config_revision += 1
+            self._last_good = _LastGood()
+            return self.settings()
+
+    def _check_revision(self, revision):
+        if self._config_revision != revision:
+            raise LiveError("LIVE_SETTINGS_CHANGED")
 
     def query(self, action, symbol=None):
+        with self._config_lock:
+            revision = self._config_revision
+            hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
         if action == "okx_balance":
-            if not self.account:
+            if not account:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
             with self._account_lock:
                 if monotonic() < self._account_next:
                     raise LiveError("LIVE_PROVIDER_LIMITED")
                 self._account_next = monotonic()+5
-            return self.account.balances()
+            balances = account.balances()
+            with self._config_lock:
+                self._check_revision(revision)
+                return balances
         if action not in _FALLBACK_AGES:
             raise LiveError("LIVE_INVALID_ACTION")
         key = _market_scope(action, symbol)
         try:
             if action == "btc_spot":
-                if not self.okx:
+                if not okx:
                     raise LiveError("OKX_PUBLIC_NOT_ENABLED")
-                record = self.okx.spot_1h()
+                record = okx.spot_1h()
             else:
-                if not self.hithink:
+                if not hithink:
                     raise LiveError("HITHINK_NOT_CONFIGURED")
-                record = self.hithink.quote(symbol) if action == "a_quote" else self.hithink.daily(symbol)
+                record = hithink.quote(symbol) if action == "a_quote" else hithink.daily(symbol)
         except (HiThinkError, OKXPublicError, LiveError) as exc:
-            if exc.code in _TRANSIENT[action]:
-                previous = self._last_good.fallback(key, exc.code)
-                if previous is not None:
-                    return previous
-            else:
-                self._last_good.forget(key)
+            with self._config_lock:
+                self._check_revision(revision)
+                if exc.code in _TRANSIENT[action]:
+                    previous = fallback.fallback(key, exc.code)
+                    if previous is not None:
+                        return previous
+                else:
+                    fallback.forget(key)
             raise
-        if not isinstance(record, dict) or not _same_scope(key, record):
-            self._last_good.forget(key)
-            raise LiveError("LIVE_PROVIDER_INVALID" if action == "btc_spot" else "HITHINK_BAD_RESPONSE")
-        self._last_good.remember(key, record)
-        if self.tape:
-            try:
-                return {**record, "capture_id": self.tape.capture(action, record)}
-            except (ValueError, KeyError, sqlite3.Error):
-                return {**record, "capture_unavailable": True}
-        return record
+        with self._config_lock:
+            self._check_revision(revision)
+            if not isinstance(record, dict) or not _same_scope(key, record):
+                fallback.forget(key)
+                raise LiveError("LIVE_PROVIDER_INVALID" if action == "btc_spot" else "HITHINK_BAD_RESPONSE")
+            fallback.remember(key, record)
+            if self.tape:
+                try:
+                    return {**record, "capture_id": self.tape.capture(action, record)}
+                except (ValueError, KeyError, sqlite3.Error):
+                    return {**record, "capture_unavailable": True}
+            return record

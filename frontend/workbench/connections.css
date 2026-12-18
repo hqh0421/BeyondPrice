@@ -58,3 +58,4 @@
 @media(max-width:1040px){.conn-layout{grid-template-columns:minmax(160px,205px) minmax(0,1fr)}}
 @media(max-width:780px){.conn-layout{grid-template-columns:1fr}.conn-main{min-height:0;padding:14px!important}}
 @media(max-width:450px){.conn-tabs{gap:11px}.conn-main .data-grid th,.conn-main .data-grid td{padding:9px 7px}}
+.conn-live-table{max-width:100%;overflow-x:auto}

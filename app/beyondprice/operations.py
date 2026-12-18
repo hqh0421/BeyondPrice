@@ -25,6 +25,7 @@ ERROR_CODES = frozenset({
     "UNKNOWN_INSTRUMENT", "UNKNOWN_SNAPSHOT", "UNKNOWN_EVIDENCE", "CLIENT_DISCONNECTED",
     "LOCAL_DATA_INVALID", "LOCAL_DATA_UNAVAILABLE", "LOCAL_DATA_PREVIEW_STALE", "LOCAL_DATA_CONFLICT", "LOCAL_DATA_LIMIT",
     "LIVE_INVALID_ACTION", "LIVE_PROVIDER_LIMITED", "LIVE_PROVIDER_REJECTED", "LIVE_PROVIDER_UNAVAILABLE",
+    "LIVE_SETTINGS_INVALID", "LIVE_SETTINGS_CHANGED",
     "LIVE_PROVIDER_INVALID", "LIVE_PROVIDER_NO_CLOSED_BARS", "OKX_PUBLIC_NOT_ENABLED",
     "OKX_READ_NOT_CONFIGURED", "OKX_ACCOUNT_READ_PERMISSION_REQUIRED", "OKX_ACCOUNT_DENIED",
     "OKX_ACCOUNT_RATE_LIMIT", "OKX_ACCOUNT_UPSTREAM_UNAVAILABLE", "OKX_ACCOUNT_INVALID_RESPONSE",
@@ -35,7 +36,7 @@ ERROR_CODES = frozenset({
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
     "health", "ready", "instruments", "research-history", "research-workspace", "research-runs",
-    "local-data/preview", "local-data/packages", "live/status", "live/query",
+    "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings",
 ))
 TEMPLATED = {
     ('local-data', 3, '*'): 'local-data/packages/{receipt}',

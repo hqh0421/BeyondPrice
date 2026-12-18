@@ -36,7 +36,7 @@ window.MakeSidebar=function(ctx){
  <div class="rail-list">${candidates.length?candidates.map(x=>`<button data-action="railasset" data-v="${x.id}" aria-pressed="${a.id===x.id}"><span><b>${x.name}</b><small>${x.code}${x.empty?' · 缺资料':''}</small></span><span><b>${x.price}</b><small class="${x.empty?'sub':x.change.startsWith('+')?'rising':'falling'}">${x.empty?'未提供':x.change}</small></span></button>`).join(''):'<p class="sub">这个市场还没有自选。</p>'}</div></section>
  <div class="rail-foot">${menu('preferences','数据与设置','note')}<p>只读合成样本 · 不联网</p></div>`;
  $('#brandbar').innerHTML=`<div class="trail"><button data-action="railfold" class="square rail-toggle" aria-label="${railShown?'收起侧栏':'展开侧栏'}" aria-expanded="${railShown}" aria-controls="rail">${icon('rail',17)}</button><span>价格之外</span>${icon('chev',13)}<strong>${s.page==='chat'&&desk?'AI 投研':labels[s.page]||'研究员'}</strong></div>
- <div class="bar-right"><button type="button" data-action="live-source" class="live-market-trigger" aria-haspopup="dialog">真实数据与账户</button><span class="pill live-clue"><i></i>工作台样例 · 独立于真实数据</span></div>`;
+ <div class="bar-right"><span class="pill live-clue"><i></i>${s.official?'官方行情 · 只读':'样例数据 · 不外联'}</span></div>`;
  }
  function profile(){
  const a=now(),p=store.valuation?.[a.id]||{eps:2.8,mult:16},enabled=a.id==='BP01';
@@ -76,7 +76,7 @@ window.MakeSidebar=function(ctx){
  </section>`;
  }
  function prefs(){
- return proTitle('资料与体验偏好', '数据与设置','资料为合成样本。专业只显示更多研究工具，不是付费等级；本页偏好、笔记和样本会话保存在当前浏览器。')+`<section class="pro-card">
+ return proTitle('资料与体验偏好', '数据与设置','资料为合成样本。专业只显示更多研究工具，不是付费等级；本页偏好、笔记和样本会话保存在当前浏览器。')+`<section data-live-settings></section><section class="pro-card">
  <div class="pro-row pref-row"><div><h2>默认市场</h2><p class="sub">下次打开时的初始对象</p></div>${controls('启动默认市场','sprefmarket',[['stock','A 股 · 砚川'],['crypto','加密货币 · 比特币']],store.prefs.market==='crypto'?'crypto':'stock')}</div>
  <div class="pro-row pref-row"><div><h2>默认行情窗口</h2><p class="sub">切换专业行情后预选时间</p></div>${controls('启动价格窗口','sprefrange',[[0,'7 天'],[1,'30 天'],[2,'90 天']],store.prefs.range??2)}</div>
  <div class="pro-row pref-row"><div><h2>公开许可</h2><p class="sub">项目代码采用 Apache-2.0。行情及第三方内容的授权不随代码开放。</p></div><span class="pill">详见仓库根 LICENSE</span></div>
