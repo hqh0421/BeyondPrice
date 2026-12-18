@@ -12,7 +12,8 @@
  function mount(node){
   node.dataset.hithinkMounted='true';
   const card=el('div',undefined,'conn-stage'), actions=el('div',undefined,'conn-actions'), report=el('div',undefined,'conn-results');
-  const heading=el('h3',t('同花顺投资账本','HiThink Investment Ledger'));
+  const portfolio=node.hasAttribute('data-ledger-overview');
+  const heading=el('h3',portfolio?t('已同步的股票账本','Synced stock ledger'):t('同花顺投资账本','HiThink Investment Ledger'));
   const info=el('p',t('只读取同花顺已经同步的账本账户与持仓，含手工记录；不是券商实时余额，不修改账本，不下单。','Read synced ledger accounts and holdings, including manual records. Not a live broker balance; no writes or orders.'));
   const message=el('p',undefined,'conn-status');message.setAttribute('role','status');
   const load=el('button',t('读取账本账户','Read ledger accounts'));load.type='button';load.disabled=true;
@@ -20,7 +21,7 @@
   const selector=el('select');selector.setAttribute('aria-label',t('选择投资账本','Choose a ledger account'));
   const wrap=el('label');wrap.hidden=true;wrap.append(selector);
   actions.append(load,wrap,confirm);
-  const authPanel=el('div',undefined,'conn-results');authPanel.hidden=true;
+  const authPanel=el('div',undefined,'conn-ledger-auth');authPanel.hidden=true;
   const authControls=el('div',undefined,'conn-actions');
   const authorize=el('button',t('连接同花顺','Connect HiThink'));authorize.type='button';authorize.className='primary';
   const refresh=el('button',t('检查连接状态','Check connection'));refresh.type='button';
@@ -59,11 +60,13 @@
    return url.href;
   }
   function clearAuthLink(){external.hidden=true;external.removeAttribute('href');}
+  function clearAccounts(){rows=[];selector.replaceChildren();wrap.hidden=confirm.hidden=true;report.replaceChildren();}
   function setStatus(d){
    const previous=authMode;
    authAvailable=d.oauth_available===true;
    authMode=['not_connected','pending','connected','expired','error'].includes(d.authorization)?d.authorization:'not_connected';
-   configured=authMode==='connected'||(d.configured===true&&(!authAvailable||authMode==='not_connected'));
+   const renewable=authMode==='expired'&&d.can_refresh===true;
+   configured=authMode==='connected'||renewable||(d.configured===true&&(!authAvailable||authMode==='not_connected'));
    authPanel.hidden=!authAvailable;
    authorize.textContent=['connected','expired'].includes(authMode)?t('重新授权','Authorize again'):t('连接同花顺','Connect HiThink');
    const states={
@@ -73,10 +76,10 @@
     expired:t('账本授权已过期，请重新授权。','Ledger authorization expired. Authorize again.'),
     error:t('未完成账本授权，请重新发起连接。','Ledger authorization did not complete. Try connecting again.'),
    };
-   authStatus.textContent=states[authMode];
+   authStatus.textContent=renewable?t('访问令牌已过期；点击读取账本账户时尝试续期。','The access token expired. Reading accounts will attempt to renew it.'):states[authMode];
    if(authMode!=='pending'){clearTimeout(timer);deadline=0;clearAuthLink();}
    else if(previous!=='pending'||!deadline){deadline=Date.now()+185000;}
-   if(!configured&&previous==='connected'){rows=[];selector.replaceChildren();wrap.hidden=confirm.hidden=true;report.replaceChildren();}
+   if(!configured||previous!==authMode&&previous!=='not_connected')clearAccounts();
    if(!authAvailable&&!configured)message.textContent=errors.LEDGER_NOT_CONFIGURED;
    else if(message.textContent===errors.LEDGER_NOT_CONFIGURED)message.textContent='';
    controls();
@@ -98,7 +101,7 @@
    // Reserve a tab during the click gesture; never navigate until the URL is verified.
    let popup=null;
    try{popup=window.open('about:blank','_blank');if(popup)popup.opener=null;}catch{}
-   clearAuthLink();authBusy=true;controls();
+   clearAuthLink();clearAccounts();authBusy=true;controls();
    authStatus.textContent=t('正在发起同花顺授权…','Starting HiThink authorization…');
    try{
     const d=await ask('authorize',{});const url=safeURL(d.url);

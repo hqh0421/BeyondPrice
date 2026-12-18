@@ -29,6 +29,7 @@ from .data.global_context import GlobalContext
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
+from .ai_research import AiResearch, ResearchProblem
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 
 
@@ -58,6 +59,7 @@ class Problem(Exception):
 
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
+        "ai-research.js",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
         "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )
@@ -81,6 +83,7 @@ def make_handler(
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
+    ai_research = AiResearch(repo.path.parent, live, models)
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
@@ -294,9 +297,35 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["workspace"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail == ["ai-research"] and desktop_only:
+                try:
+                    if method == "GET":
+                        if qs.keys() != {"symbol"} or len(qs["symbol"]) != 1:
+                            raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+                        return 200, ai_research.history(qs["symbol"][0])
+                    if method != "POST" or qs:
+                        raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+                    host = self.headers.get("Host", "")
+                    if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                        raise Problem(403, "CROSS_ORIGIN", "请从本机研究界面发起分析。")
+                    if len(self.headers.get_all("Content-Length", [])) != 1:
+                        raise Problem(400, "INVALID_BODY", "需要一个有效请求长度。")
+                    timeout = self.connection.gettimeout()
+                    try:
+                        self.connection.settimeout(5)
+                        request = self._read_json(strict=True, max_bytes=4096)
+                    finally:
+                        self.connection.settimeout(timeout)
+                    result = ai_research.run(request)
+                    self._correlate({"run_id": result["item"]["id"]})
+                    return 200, result
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
+                except ResearchProblem as exc:
+                    raise Problem(exc.status, exc.code, "未生成投研报告。") from None
             if tail == ["workspace"] and desktop_only:
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "Workspace does not accept query parameters.")

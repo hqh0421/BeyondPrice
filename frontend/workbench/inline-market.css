@@ -21,6 +21,13 @@
 .real-desktop .rail-tier .toggle button{flex:1}
 .real-note{display:grid;gap:8px;max-width:620px;margin:12px 0}
 .real-note textarea{padding:9px 12px;border:1px solid var(--line);border-radius:8px;resize:vertical}
+.bp-ai-research{margin-bottom:16px}
+.bp-ai-research .real-note select{padding:9px 12px;border:1px solid var(--line);border-radius:8px;max-width:100%;font:inherit}
+.bp-ai-research .real-note div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bp-ai-research .real-note p{margin:0}
+.bp-research-report,.bp-research-evidence,.bp-research-sessions{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.bp-research-report summary,.bp-research-evidence summary,.bp-research-sessions summary{cursor:pointer}
+.bp-research-answer p,.bp-research-evidence p{margin:7px 0}
 .real-desktop .not-ready .outline{margin-top:12px}
 .real-desktop .conn-actions{margin-block:12px}
 

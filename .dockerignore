@@ -39,6 +39,8 @@
 !frontend/workbench/inline-market.css
 !app/beyondprice/data/disclosure_versions.py
 !app/beyondprice/model_settings.py
+!app/beyondprice/ai_research.py
+!frontend/workbench/ai-research.js
 !app/beyondprice/data/hithink_ledger.py
 !app/beyondprice/data/hithink_ledger_oauth.py
 !frontend/workbench/display-preferences.js

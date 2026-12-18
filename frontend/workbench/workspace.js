@@ -131,7 +131,7 @@ async function restore(changes){
 window.BPWorkspace=Object.freeze({get:s=>copy(state[s].value),save,status,pump,exportData,prepareRestore,restore});
 await init();
 pump();
-for(const file of ['display-preferences.js','connections.js','hithink-ledger.js','market-chart.js','market-board.js','inline-market.js','app.js','inline-settings.js','model-settings.js']){
+for(const file of ['display-preferences.js','connections.js','hithink-ledger.js','market-chart.js','market-board.js','ai-research.js','inline-market.js','app.js','inline-settings.js','model-settings.js']){
  await import('/workbench/'+file);
 }
 window.addEventListener('online',()=>pump(true));

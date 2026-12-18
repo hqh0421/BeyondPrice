@@ -15,6 +15,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const validName=n=>typeof n==='string'&&n.length<=48&&/[\u3400-\u9fff]/u.test(n);
  let watchFilter='all', adding=false, addMarket='stock', watchQuery='',  notice='', undo=null;
  const currentKey=()=>kind==='crypto'?'BTC-USDT':symbol;
+ const research=window.MakeAIResearch?.();
  const isCryptoKey=k=>k==='BTC-USDT';
  const displayName=k=>isCryptoKey(k)?window.BPDisplay.copy('比特币'):names.get(k)||window.BPDisplay.copy('简称待确认');
 
@@ -538,10 +539,15 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    if(suspended){suspended=false;restoreReport=false;load();}
    return true;
   }
-  body.innerHTML='<div class="official-workspace'+(p==='profile'?' bp-profile':'')+'">'+(p==='profile'?profileHead():'<header class="pro-title"><div class="eyebrow">'+pages[p]+window.BPDisplay.copy(' · 官方数据</div><h1 id="official-title" tabindex="-1">')+esc(name())+'</h1><p class="sub">'+(p==='profile'?window.BPDisplay.copy('查看同一标的的报价与历史行情，按需读取财报和公告。'):p==='chat'?window.BPDisplay.copy('先选标的，再核对行情、财报和公告。开放问答与研报尚未接入。'):window.BPDisplay.copy('只显示官方来源的同一标的行情。'))+'</p></header>')+
+  body.innerHTML='<div class="official-workspace'+(p==='profile'?' bp-profile':'')+'">'+(p==='profile'?profileHead():'<header class="pro-title"><div class="eyebrow">'+pages[p]+window.BPDisplay.copy(' · 官方数据</div><h1 id="official-title" tabindex="-1">')+esc(name())+'</h1><p class="sub">'+(p==='profile'?window.BPDisplay.copy('查看同一标的的报价与历史行情，按需读取财报和公告。'):p==='chat'?t('先选标的，再用公开市场依据做研究。','Choose an instrument to research with public market evidence.'):window.BPDisplay.copy('只显示官方来源的同一标的行情。'))+'</p></header>')+
    window.BPDisplay.copy('<div class="official-controls"><div class="toggle" aria-label="市场"><button type="button" data-official="stock" aria-pressed="')+(kind==='stock')+window.BPDisplay.copy('">A 股</button><button type="button" data-official="crypto" aria-pressed="')+(kind==='crypto')+window.BPDisplay.copy('">加密货币</button></div>')+
    (kind==='stock'?window.BPDisplay.copy('<form id="official-stock-form"><label for="official-symbol">股票名称或代码</label><input id="official-symbol" aria-describedby="official-stock-help" aria-controls="official-stock-results" autocomplete="off" maxlength="24" placeholder="如 平安、6013" value="')+esc(input)+window.BPDisplay.copy('"><button type="submit" class="outline">搜索</button><span id="official-stock-help" class="sub">支持部分代码和简称</span></form>'):'')+
    ((kind==='crypto'||stock.test(symbol))?window.BPDisplay.copy('<button type="button" class="outline" data-official="refresh">刷新行情</button>'):'')+'</div>'+(kind==='stock'?'<div id="official-stock-results"></div>':'')+'<div id="official-output" class="official-output"></div>' +(p==='profile'?profileEvidence():baoTools()+corporateTools()+filingTools()+derivativeTools())+'</div>';
+  if(p==='chat') {
+   const researchHost=document.createElement('div');
+   body.querySelector('#official-output')?.before(researchHost);
+   research?.mount(researchHost,currentKey(),name());
+  }
   paint();
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
   return true;

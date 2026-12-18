@@ -12,7 +12,7 @@ import re
 import socket
 import sqlite3
 from time import monotonic
-from threading import RLock, Thread, BoundedSemaphore
+from threading import RLock, Thread, Timer, BoundedSemaphore
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -58,30 +58,41 @@ class _PinnedHTTPS(HTTPSConnection):
 
 
 _PROBE_WORKERS = BoundedSemaphore(4)
+_RESEARCH_WORKERS = BoundedSemaphore(2)
+_RESEARCH_TIMEOUT = 15
+_MAX_RESEARCH_RESPONSE = 131072
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
 _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
                            "unreachable", "blocked", "missing_key", "rate_limited"})
 
 
-def _probe(profile, key):
-    deadline = monotonic() + 2
+def _pinned_target(profile):
+    """Return an exact destination; never resolve a hostname again during connect."""
     parsed = urlsplit(_endpoint(profile["endpoint"]))
     host, port = parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
     local = profile["provider"] == "ollama" and host in {"localhost", "127.0.0.1", "::1"} and port == 11434
     if not local:
         if parsed.scheme != "https":
-            return "blocked"
+            return None
         addresses = [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
         if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved or
-                                (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or
+                                (ip.version == 6 and (ip.scope_id or ip.ipv4_mapped or ip.sixtofour or ip.teredo or
                                                       any(ip in prefix for prefix in _NAT64_PREFIXES)))
                                 for ip in addresses):
-            return "blocked"
+            return None
     else:
         addresses = [ipaddress.ip_address("::1" if host == "::1" else "127.0.0.1")]
+    return parsed, host, port, str(addresses[0])
+
+
+def _probe(profile, key):
+    deadline = monotonic() + 2
+    target = _pinned_target(profile)
+    if target is None:
+        return "blocked"
+    parsed, host, port, address = target
     if monotonic() >= deadline:
         return "unreachable"
-    address = str(addresses[0])
     conn = (_PinnedHTTPS(host, port, address) if parsed.scheme == "https"
             else HTTPConnection(address, port, timeout=2))
     ollama = profile["provider"] == "ollama"
@@ -117,16 +128,123 @@ def _probe(profile, key):
                                   for item in data["models"]) else "model_not_found"
 
 
+def _research_payload(profile, messages):
+    if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 8:
+        raise ModelSettingsError()
+    for index, message in enumerate(messages):
+        if (not isinstance(message, dict) or set(message) != {"role", "content"}
+                or message["role"] not in (("system", "user") if index == 0 else ("user", "assistant"))
+                or not isinstance(message["content"], str) or not message["content"].strip()):
+            raise ModelSettingsError()
+    if messages[-1]["role"] != "user":
+        raise ModelSettingsError()
+    payload = {"model": profile["model"], "messages": messages, "stream": False}
+    if profile["provider"] == "ollama":
+        payload["options"] = {"num_predict": 768}
+    else:
+        payload["max_tokens"] = 768
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(body) > 24576:
+        raise ModelSettingsError()
+    return body
+
+
+def _provider_reply(data, ollama):
+    if not isinstance(data, dict):
+        raise ModelSettingsError()
+    if ollama:
+        if data.get("done") is not True or data.get("done_reason") not in (None, "stop"):
+            raise ModelSettingsError()
+        msg = data.get("message")
+        input_count, output_count, total_count = data.get("prompt_eval_count"), data.get("eval_count"), None
+    else:
+        choices = data.get("choices")
+        if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
+                or choices[0].get("finish_reason") != "stop"):
+            raise ModelSettingsError()
+        msg = choices[0].get("message")
+        usage = data.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+        input_count, output_count, total_count = (usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                                                  usage.get("total_tokens"))
+    if not isinstance(msg, dict) or msg.get("role") != "assistant" or msg.get("tool_calls") or msg.get("function_call"):
+        raise ModelSettingsError()
+    answer = msg.get("content")
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 12000:
+        raise ModelSettingsError()
+    answer.encode("utf-8")
+    counts = tuple(count if type(count) is int and 0 <= count <= 1_000_000_000 else None
+                   for count in (input_count, output_count, total_count))
+    return answer.strip(), counts
+
+
+def _generate_once(profile, key, body, deadline):
+    target = _pinned_target(profile)
+    remaining = deadline - monotonic()
+    if target is None or remaining <= 0:
+        raise ModelSettingsError()
+    parsed, host, port, address = target
+    conn = (_PinnedHTTPS(host, port, address) if parsed.scheme == "https"
+            else HTTPConnection(address, port))
+    conn.timeout = remaining
+    ollama = profile["provider"] == "ollama"
+    route = "/api/chat" if ollama else "/chat/completions"
+    headers = {"Accept": "application/json", "Content-Type": "application/json", "Accept-Encoding": "identity"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    with closing(conn):
+        conn.connect()
+        sock = conn.sock
+        remaining = deadline - monotonic()
+        if remaining <= 0 or sock is None:
+            raise ModelSettingsError()
+
+        def abort_transport():
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        # A read inactivity timeout alone permits slow, unbounded header/body trickles.
+        cutoff = Timer(remaining, abort_transport)
+        cutoff.daemon = True
+        cutoff.start()
+        try:
+            conn.request("POST", parsed.path.rstrip("/") + route, body=body, headers=headers)
+            with closing(conn.getresponse()) as resp:
+                if resp.status != 200 or resp.getheader("Content-Encoding", "identity").lower() != "identity":
+                    raise ModelSettingsError()
+                chunks = []
+                size = 0
+                while True:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise ModelSettingsError()
+                    chunk = resp.read1(min(8192, _MAX_RESEARCH_RESPONSE + 1 - size))
+                    if not chunk:
+                        if resp.length not in (None, 0):
+                            raise ModelSettingsError()
+                        break
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size > _MAX_RESEARCH_RESPONSE:
+                        raise ModelSettingsError()
+                return _provider_reply(json.loads(b"".join(chunks)), ollama)
+        finally:
+            cutoff.cancel()
+
+
 class ModelSettings:
     _fields = ("id", "label", "provider", "endpoint", "model", "credential")
 
-    def __init__(self, workspace: Path, *, probe=None):
+    def __init__(self, workspace: Path, *, probe=None, generate=None):
         self.path = workspace.with_name("model-settings.sqlite3")
         self._lock = RLock()
         self._keys = {}
         self._checks = {}
         self._versions = {}
         self._probe = probe or _probe
+        self._generate = generate or _generate_once
         self._vault = CredentialVault(workspace.parent)
         with closing(self._db()) as db, db:
             db.executescript("""
@@ -213,7 +331,7 @@ class ModelSettings:
                 profiles.append(profile)
             active = next((p for p in profiles if p["id"] == default_id), None)
             return {"profile": active, "profiles": profiles, "default_id": default_id,
-                    "key_configured": bool(active and active["key_configured"]), "research_integration": "not_connected", "vault_state": self._vault.state}
+                    "key_configured": bool(active and active["key_configured"]), "research_integration": "explicit_read_only", "vault_state": self._vault.state}
 
     def _test(self, profile, key, version):
         result = []
@@ -347,6 +465,55 @@ class ModelSettings:
             status["last_saved_id"] = saved
         return status
 
+
+    def generate_research(self, profile_id, messages, call_id):
+        """Generate once using the explicitly selected profile, with no fallback."""
+        if (not isinstance(profile_id, str) or not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)
+                or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
+            raise ModelSettingsError()
+        try:
+            with self._lock, closing(self._db()) as db:
+                db.execute("BEGIN")
+                profile = self._get(db, profile_id)
+                if profile is None or profile["provider"] not in ("openai_compatible", "ollama"):
+                    raise ModelSettingsError()
+                key = self._credential(profile, db)
+                if profile["credential"] != "none" and not key:
+                    raise ModelSettingsError()
+            body = _research_payload(profile, messages)
+        except (OSError, ValueError, sqlite3.Error):
+            raise ModelSettingsError() from None
+        if not _RESEARCH_WORKERS.acquire(blocking=False):
+            raise ModelSettingsError()
+        result = []
+        deadline = monotonic() + _RESEARCH_TIMEOUT
+
+        def run():
+            try:
+                result.append(self._generate(profile, key, body, deadline))
+            except Exception:
+                pass
+            finally:
+                _RESEARCH_WORKERS.release()
+
+        worker = Thread(target=run, daemon=True, name="beyondprice-model-research")
+        try:
+            worker.start()
+        except RuntimeError:
+            _RESEARCH_WORKERS.release()
+            raise ModelSettingsError() from None
+        worker.join(max(0, deadline - monotonic()))
+        if not result or worker.is_alive() or monotonic() >= deadline:
+            raise ModelSettingsError()
+        answer, (input_count, output_count, total_count) = result[0]
+        if any(count is not None for count in (input_count, output_count, total_count)):
+            try:
+                self.record_reported_usage(call_id=call_id, provider=profile["provider"], model=profile["model"],
+                                           input_tokens=input_count, output_tokens=output_count,
+                                           total_tokens=total_count)
+            except (sqlite3.Error, OSError, ValueError):
+                raise ModelSettingsError() from None
+        return {"answer": answer, "model": profile["model"]}
 
     def record_reported_usage(self, *, call_id, provider, model, input_tokens=None,
                               output_tokens=None, total_tokens=None, completed_at=None):

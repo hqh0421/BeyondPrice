@@ -62,7 +62,7 @@ window.MakeResearchConnections=function({body}){
  }
  function paintOverview(out,focus){
   let html='<div class="conn-meta"><h2>OKX · '+t('交易账户余额','Trading Account Balances')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="okx">'+t('管理账户','Manage accounts')+'</button></div></div>';
-  html+='<p class="conn-subtext">'+t('只列 BTC / USDT，按账户和币种分开展示。不包含资金账户、其他币种或券商资产；不折算总资产。','BTC / USDT only, separated by account and currency. Excludes funding accounts, other assets and broker balances. No converted total.')+'</p>';
+  html+='<p class="conn-subtext">'+t('只列 BTC / USDT，按账户和币种分开展示。不包含资金账户或其他币种。','BTC / USDT only, separated by account and currency. Excludes funding accounts and other currencies.')+'</p>';
   if(!ready)html+='<div class="conn-stage"><p>'+t('正在确认本机账户连接。','Checking local account connections.')+'</p>'+(busy?'':'<div class="conn-actions">'+button('reload',t('重新读取账户','Reload accounts'))+'</div>')+'</div>';
   else if(!list.length)html+='<div class="conn-stage"><p>'+t('尚未配置 OKX 账户。','No OKX accounts configured.')+'</p></div>';
   else html+='<div class="conn-portfolio-grid">'+list.map(a=>{
@@ -127,7 +127,9 @@ window.MakeResearchConnections=function({body}){
  function drawPortfolio(){
   editing='';notice='';balance=null;ready=false;
   busy?.abort();busy=null;
-  body.innerHTML='<section class="connections-page"><header class="pro-title"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('查看此标签页已读取的余额，按账户刷新。不会自动查询交易所。','See balances already read in this tab and refresh by account. No automatic exchange queries.')+'</p></header><section class="conn-main" data-account-live data-portfolio-live></section></section>';
+  body.innerHTML='<section class="connections-page"><header class="pro-title"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 余额独立展示，不折算或合计。仅在你点击读取时向对应平台查询。','A-share ledger holdings and OKX balances are shown separately, without conversion or aggregation. A provider is queried only when you choose to read.')+'</p></header>'+
+   '<div class="conn-portfolio-grid"><section class="conn-main" data-portfolio-ledger aria-labelledby="portfolio-ledger-title"><div class="conn-meta"><h2 id="portfolio-ledger-title">'+t('A 股 · 同花顺投资账本','A-shares · HiThink Investment Ledger')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="hithink">'+t('管理账本连接','Manage ledger connection')+'</button></div></div><section data-hithink-ledger data-ledger-overview></section></section>'+
+   '<section class="conn-main" data-account-live data-portfolio-live></section></div></section>';
   void call('accounts');
  }
  function draw(){

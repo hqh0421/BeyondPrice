@@ -17,6 +17,8 @@ EVENTS = {
     "worker": frozenset({"claimed", "reclaimed", "finished", "interrupted", "iteration_failed"}),
 }
 ERROR_CODES = frozenset({
+    "AI_RESEARCH_INVALID", "AI_RESEARCH_NO_EVIDENCE", "AI_RESEARCH_BUSY",
+    "AI_RESEARCH_STORAGE_FULL", "AI_RESEARCH_MODEL_UNAVAILABLE", "AI_RESEARCH_INVALID_RESULT",
     "INVALID_TARGET", "METHOD_NOT_ALLOWED", "UNEXPECTED_QUERY", "INVALID_CURSOR", "NOT_FOUND",
     "INSTRUMENT_BUSY", "HISTORY_CONFLICT", "HISTORY_ACTIVE", "CONFLICT", "INVALID_REQUEST",
     "LOCAL_ERROR", "NON_LOCAL_HOST", "CROSS_ORIGIN", "CROSS_SITE", "INVALID_BODY", "BODY_TOO_LARGE",
@@ -37,6 +39,7 @@ ERROR_CODES = frozenset({
 })
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
+    "ai-research",
     "health", "ready", "global-context", "index-quotes", "index-daily", "ledger/status", "ledger/authorize", "ledger/read", "models/settings", "models/usage", "workspace", "instruments", "research-history", "research-workspace", "research-runs",
     "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "live/accounts", "filing-version", "ticker-search", "ticker-labels",
 ))

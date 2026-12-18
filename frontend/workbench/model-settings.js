@@ -31,7 +31,7 @@
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('可配置多个模型。保存后检查服务是否可达、模型 ID 是否可识别，不生成内容，也不会把模型接到投研调用。','Manage several models. Saving checks reachability and model ID only; it does not generate content or connect the research workspace.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('可配置多个模型。保存只检查连通性与模型 ID；实际生成由你在 AI 投研中选择模型后主动发起。','Manage several models. Saving checks reachability and model ID only. Generation starts when you select a profile and submit in AI Research.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
       '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
       '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
       label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
@@ -111,6 +111,7 @@
       try{
         const out=await req('settings',payload);if(!root.isConnected)return;
         load(out,payload);
+        if(payload&&payload.action!=='test')document.dispatchEvent(new Event('bp:model-profiles-changed'));
         const check=active()?.check;
         setStatus(!payload?'':payload.action==='save'?t('配置已保存。','Settings saved. ')+checkedLabel(active())+(check?.status==='available'?t('；未验证生成。','; generation not tested.'):''):
           payload.action==='test'?checkedLabel(active())+(check?.status==='available'?t('；未验证生成。','; generation not tested.'):''):
