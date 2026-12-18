@@ -134,7 +134,6 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   stockSearchRequest=null;stockSearchResult=result;paintStockSearch();
  }
  function openStock(symbolCode){
-  if(page()==='chat'&&body.querySelector('.bp-chat-instrument-picker'))body.querySelector('.bp-chat-instrument-picker').open=false;
   stopStockSearch();select(symbolCode);rerender();load();body.querySelector(page()==='chat'?'#bp-research-question':page()==='market'?'#market-instrument':'#official-title')?.focus();
  }
  let filingRequest=null,filingResult=null,filingDate='';
@@ -558,16 +557,8 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   if(!pages[p]){if(!suspended){stopStockSearch();restoreReport=report;stop();stopCorporate(true);suspended=true;}return false;}
   if(p==='chat'){
    if(suspended){suspended=false;restoreReport=false;}
-   const prevOpen=body.querySelector('.bp-chat-instrument-picker')?.open||!!stockSearchRequest||!!stockSearchResult;
    body.innerHTML='<div class="bp-chat-workspace"></div>';
-   const host=body.firstElementChild, picker=document.createElement('details');
-   const key=currentKey(), chosen=kind==='crypto'||stock.test(symbol);
-   picker.className='bp-chat-instrument-picker';
-   picker.open=prevOpen;
-   picker.innerHTML='<summary>'+esc(chosen?(kind==='crypto'?'BTC/USDT':displayName(key)+' · '+key):t('＋ 选择标的','+ Select instrument'))+'</summary><div class="bp-chat-instrument-pop"><div class="toggle" aria-label="'+t('市场','Market')+'"><button type="button" data-official="stock" aria-pressed="'+(kind==='stock')+'">'+t('A 股','A shares')+'</button><button type="button" data-official="crypto" aria-pressed="'+(kind==='crypto')+'">'+t('BTC 现货','BTC spot')+'</button></div>'+(kind==='stock'?'<form id="official-stock-form"><label class="bp-chat-sr" for="official-symbol">'+t('股票名称或代码','Stock name or code')+'</label><input id="official-symbol" aria-controls="official-stock-results" autocomplete="off" maxlength="24" placeholder="'+t('搜索名称或代码','Search by name or code')+'" value="'+esc(input)+'"><button type="submit" class="outline">'+t('搜索','Search')+'</button></form><div id="official-stock-results"></div>':'<p class="sub">'+t('已选择 OKX BTC/USDT 现货。','OKX BTC/USDT spot selected.')+'</p>')+'</div>';
-   picker.addEventListener('keydown',e=>{if(e.key==='Escape'&&picker.open){e.preventDefault();picker.open=false;picker.querySelector('summary').focus();}});
-   research?.mount(host,key,chosen?(kind==='crypto'?'BTC/USDT':name()):'',picker);
-   paintStockSearch();
+   research?.mount(body.firstElementChild,currentKey());
    return true;
   }
   if(p==='market'){
@@ -622,7 +613,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    case 'add-btc':addKey('BTC-USDT');break;
    case 'remove-watch':if(watch.has(b.dataset.symbol))removeKey(b.dataset.symbol);break;
    case 'undo-watch':undoRemove();break;
-   case 'stock':case 'crypto':if(kind!==b.dataset.official){stopStockSearch();resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();if(page()==='chat'&&kind==='crypto'&&body.querySelector('.bp-chat-instrument-picker'))body.querySelector('.bp-chat-instrument-picker').open=false;rerender();load();(page()==='chat'?(kind==='crypto'?body.querySelector('#bp-research-question'):body.querySelector('#official-symbol')):body.querySelector('[data-official="'+kind+'"]'))?.focus();}break;
+   case 'stock':case 'crypto':if(kind!==b.dataset.official){stopStockSearch();resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();rerender();load();body.querySelector('[data-official="'+kind+'"]')?.focus();}break;
    case 'save-watch':{const k=currentKey();if(watch.has(k))removeKey(k);else addKey(k);break;}
    case 'rail-watch':case 'open-watch':{
     const key=b.dataset.symbol;if(!watch.has(key))return;
@@ -643,7 +634,6 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const {symbol:key,id}=event.detail||{};
   if(page()!=='chat'||typeof key!=='string'||!(stock.test(key)||isCryptoKey(key))||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return;
   if(currentKey()!==key){
-   const picker=body.querySelector('.bp-chat-instrument-picker');if(picker)picker.open=false;
    select(key);rerender();
   }
  });

@@ -257,7 +257,7 @@ window.MakeAIResearch=function(){
   form.id='bp-chat-question-form';
   const qLabel=el('label',t('研究问题','Research question'),'bp-chat-sr'),question=el('textarea');
   qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=2;
-  question.placeholder=t('例如：最新报价多少？数据是什么时候的？','For example: What is the latest reported price, and how recent is that quote?');
+  question.placeholder=t('例如：比较中国平安和工商银行的盈利与现金流','For example: Compare the earnings and cash flow of Ping An and ICBC.');
   const pLabel=el('label',t('使用模型','Model profile'),'bp-chat-sr'),picker=el('select');
   pLabel.htmlFor=picker.id='bp-research-model';
   const modelChoice=el('span',null,'bp-chat-model-choice');
@@ -269,9 +269,9 @@ window.MakeAIResearch=function(){
   modelNotice.setAttribute('role','status');
   const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
   const status=el('p',null,'sub');status.setAttribute('role','status');
-  const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar'),instrumentSlot=el('div',null,'bp-chat-target');
+  const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar');
   const subjectChoice=el('div',null,'bp-chat-subject-choice');
-  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,subjectChoice,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
+  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,subjectChoice,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
@@ -279,7 +279,7 @@ window.MakeAIResearch=function(){
   s.voice=window.MakeResearchVoice?.({question});
   if(s.voice?.node)sendActions.append(s.voice.node);
   sendActions.append(send);
-  bar.append(instrumentSlot,modelSlot,sendActions);
+  bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
   foot.append(el('p',t('发送问题与标的公开证据，不发送附件或账户信息。','Send the question and public instrument evidence, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status,subjectChoice);
   form.append(qLabel,question);
@@ -325,10 +325,8 @@ window.MakeAIResearch=function(){
      intentOptions(s,result.candidates,value);return;
     }
     if(result.status==='unresolved'){
-     status.textContent=t('未识别到研究标的。请选择标的，或在问题里写明名称或代码。','No instrument matched. Select one, or include its name or ticker in the question.');
-     const pick=button(t('手动选择标的','Select instrument'),'bp-chat-utility');
-     pick.addEventListener('click',()=>{const menu=instrumentSlot.querySelector('details');if(menu){menu.open=true;menu.querySelector('input,button,summary')?.focus();}});
-     subjectChoice.append(pick);return;
+     status.textContent=t('没识别到标的。请在问题里补上名称或代码再发送。','No instrument matched. Add a name or ticker to your question and send again.');
+     question.focus({preventScroll:true});return;
     }
     if(result.status!=='resolved'&&result.status!=='education')throw fail('INVALID_RESPONSE');
     const symbol=result.status==='education'?'EDUCATION':result.symbol;
@@ -363,7 +361,7 @@ window.MakeAIResearch=function(){
   profileCache=null;
   for(const s of states.values())s.refreshProfiles=true;
  });
- return {mount(host,symbol,name,instrument){
+ return {mount(host,symbol){
   if(!host){current?.voice?.stop();current=null;return;}
   symbol=ticker.test(symbol??'')?symbol:'';
   let s=states.get(symbol);
@@ -377,9 +375,8 @@ window.MakeAIResearch=function(){
    s.question.value=unscoped.question.value;unscoped.question.value='';
    unscoped.tools?.moveDraftTo?.(s.tools);
   }
-  if(instrument){if(name)instrument.title=name;s.instrumentSlot.replaceChildren(instrument);}
   if(current&&current!==s)current.voice?.stop();
-  s.name=name;host.append(s.section);current=s;controls(s);
+  host.append(s.section);current=s;controls(s);
   if(historySelection?.symbol===s.symbol){s.selectedReport=historySelection.row;history(s);}
  }};
 };
