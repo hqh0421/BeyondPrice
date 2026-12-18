@@ -67,9 +67,11 @@ window.MakeAIResearch=function(){
  function history(s){
   s.history.replaceChildren();
   const records=s.items.filter(row=>row.id!==s.latest?.id).slice(0,15).reverse();
-  if(!records.length&&!s.latest&&!s.pendingQuestion){
+  const emptyState=!records.length&&!s.latest&&!s.pendingQuestion;
+  s.section.classList.toggle('bp-chat-welcome',emptyState);
+  if(emptyState){
    const empty=el('div',null,'bp-chat-empty');
-   empty.append(el('small',t('价格之外 · 公开证据投研','BeyondPrice · Public-evidence research')),el('h1',t('今天想研究什么？','What would you like to research?')),el('p',t('先写下问题，再选择标的和模型。', 'Start with a question, then select an instrument and model.')));
+   empty.append(el('small',t('投研工作台','Research desk'),'bp-chat-kicker'),el('h1',t('今天想研究什么？','What would you like to research?')),el('p',t('从一个问题出发，用公开数据核对你的判断。', 'Start with a question. Test your view against public evidence.')));
    s.history.append(empty);
   }
   if(s.errorHistory)s.history.append(el('p',t('暂时无法读取本机历史。','Local history is temporarily unavailable.'),'sub'));
@@ -97,30 +99,34 @@ window.MakeAIResearch=function(){
   finally{s.historyPending=false;history(s);}
  }
  function controls(s){
-  s.picker.disabled=s.busy||!s.picker.value;
-  s.setup.hidden=!!s.picker.value;
+  const available=!!s.picker.value, loading=s.profileState==='loading', failed=s.profileState==='failed';
+  s.picker.disabled=s.busy||!available;
+  s.modelChoice.hidden=!available;
+  s.setup.hidden=available||loading||failed;
+  s.reload.hidden=!failed;
+  s.consentLabel.hidden=!s.symbol||!available;
   s.send.disabled=s.busy||!s.symbol||!s.picker.value||!s.consent.checked;
   s.consent.disabled=s.busy||!s.symbol||!s.picker.value;
   s.reload.disabled=s.busy;
  }
  async function profiles(s,force=false){
-  s.reload.disabled=true;
+  s.profileState='loading';controls(s);s.reload.disabled=true;
   try{
    const m=await meta(force);
    const prior=s.picker.value;
    const available=m.profiles.filter(ready);
    const choices=available.map(p=>{const n=el('option',[p.label,p.model].filter((v,i,a)=>typeof v==='string'&&v&&a.indexOf(v)===i).join(' · '));n.value=p.id;return n;});
    s.picker.replaceChildren(...choices);
+   s.profileState='loaded';
    if(choices.length){
     s.picker.value=available.some(p=>p.id===prior)?prior:available.some(p=>p.id===m.defaultId)?m.defaultId:available[0].id;
     s.modelNotice.textContent='';
    }else{
-    const n=el('option',t('没有可用的模型配置','No usable model profile'));n.value='';s.picker.append(n);
-    s.modelNotice.textContent=t('请先在「数据与设置 → 模型配置」保存模型。已保存的历史不受影响。','Save a profile in Data & settings → Model settings. Saved reports are unaffected.');
+    s.modelNotice.textContent='';
    }
    if(s.picker.value!==prior)s.consent.checked=false;
   }catch{
-   s.picker.replaceChildren();s.consent.checked=false;
+   s.profileState='failed';s.picker.replaceChildren();s.consent.checked=false;
    s.modelNotice.textContent=t('暂时无法读取模型配置。','Model profiles are temporarily unavailable.');
   }finally{controls(s);}
  }
@@ -130,27 +136,32 @@ window.MakeAIResearch=function(){
   const composer=el('div',null,'bp-chat-composer'),form=el('form');
   form.id='bp-chat-question-form';
   const qLabel=el('label',t('研究问题','Research question'),'bp-chat-sr'),question=el('textarea');
-  qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=3;
-  question.placeholder=t('例如：现有数据能说明什么，哪些信息还需要核对？','For example: What can the available evidence tell us, and what is still missing?');
+  qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=2;
+  question.placeholder=t('例如：这个标的最新报价是多少？报价是什么时候的？','For example: What is the latest reported price, and how recent is that quote?');
   const pLabel=el('label',t('使用模型','Model profile'),'bp-chat-sr'),picker=el('select');
   pLabel.htmlFor=picker.id='bp-research-model';
-  const reload=button(t('刷新','Refresh'),'bp-chat-utility');
-  reload.title=t('刷新模型与历史','Refresh models and history');
-  const setup=button(t('配置模型','Configure a model'),'bp-chat-utility');setup.hidden=true;
+  const modelChoice=el('span',null,'bp-chat-model-choice');
+  modelChoice.append(pLabel,picker);
+  const reload=button(t('重试加载模型','Retry model list'),'bp-chat-utility');
+  const setup=button(t('配置模型','Set up model'),'bp-chat-setup');setup.hidden=true;
   setup.addEventListener('click',()=>{document.querySelector('#rail [data-page="preferences"]')?.click();document.querySelector('[data-settings-tab="models"]')?.click();});
   const modelNotice=el('p',t('正在读取模型配置…','Loading model profiles…'),'sub');
   modelNotice.setAttribute('role','status');
-  const consentLabel=el('label'),consent=el('input');consent.type='checkbox';
-  consentLabel.append(consent,document.createTextNode(t(' 将我的问题与该标的公开依据发送给所选模型。不会发送账户、持仓、笔记或历史会话。',' Send my question and this instrument’s public evidence to the selected model. Accounts, holdings, notes and earlier sessions are not sent.')));
+  const consentLabel=el('label',null,'bp-chat-consent'),consent=el('input');consent.type='checkbox';
+  consentLabel.append(consent,el('span',t('同意将本次问题与标的公开资料发送给所选模型','Allow this question and public instrument data to be sent to the selected model')));
+  const privacy=el('details',null,'bp-chat-privacy');
+  privacy.append(el('summary',t('发送范围','What gets sent')),el('p',t('只发送本次问题和所选标的的公开依据。不会发送账户、持仓、笔记或历史会话。请勿在问题中输入密钥或私人信息。','Only this question and the selected instrument’s public evidence are sent. Accounts, holdings, notes and prior conversations stay private. Do not type secrets or personal details.')));
   const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);
   const status=el('p',null,'sub');status.setAttribute('role','status');
   const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar'),instrumentSlot=el('div',null,'bp-chat-target');
-  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelNotice,consent,send,status,items:[],loaded:false,busy:false};
-  bar.append(instrumentSlot,pLabel,picker,setup,reload,send);
+  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelChoice,modelNotice,consent,consentLabel,send,status,profileState:'loading',items:[],loaded:false,busy:false};
+  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
+  bar.append(instrumentSlot,modelSlot,send);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(modelNotice,consentLabel,el('p',t('请勿输入密钥、账号或其他私人资料。','Do not enter credentials or other private information.'),'sub'),status);
+  const permissions=el('div',null,'bp-chat-permissions');permissions.append(consentLabel,privacy);
+  foot.append(modelNotice,permissions,status);
   form.append(qLabel,question);
-  composer.append(form,bar,foot);
+  const entry=el('div',null,'bp-chat-entry');entry.append(form,bar);composer.append(entry,foot);
   section.append(area,composer);
   consent.addEventListener('change',()=>controls(s));
   picker.addEventListener('change',()=>{consent.checked=false;controls(s);});
