@@ -25,6 +25,8 @@ from .operations import OperationalLogs, WARN, route_template
 from .data.disclosure_versions import filing_version
 from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
+from .data.hithink_ledger import LedgerAccounts, LedgerError
+from .model_settings import ModelSettings, ModelSettingsError
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +56,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "inline-settings.css", "inline-settings.js", "inline-market.css", "inline-market.js", "app.js",
+        "display-preferences.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "inline-market.js", "app.js",
     )
 )
 
@@ -75,6 +77,8 @@ def make_handler(
     static_root = static_root.resolve()
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
+    models = ModelSettings(repo.path)
+    ledger = LedgerAccounts()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
@@ -254,9 +258,57 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail in (["ledger", "status"], ["ledger", "read"]):
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "账本接口不接受查询参数。")
+                if tail[-1] == "status" and method == "GET":
+                    return 200, ledger.status()
+                if tail[-1] != "read" or method != "POST":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "不支持账本操作。")
+                origin, host = self.headers.get("Origin", ""), self.headers.get("Host", "")
+                if not origin or origin.lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请在本机账户连接页操作。")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "需要一个有效的请求长度。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(5)
+                    body = self._read_json(strict=True, max_bytes=512)
+                    return 200, ledger.read(body)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "本机账本请求超时。") from None
+                except LedgerError as exc:
+                    statuses = {"LEDGER_INVALID": 422, "LEDGER_NOT_CONFIGURED": 503,
+                                "LEDGER_AUTH_REQUIRED": 503, "LEDGER_SELECTION_EXPIRED": 409,
+                                "LEDGER_LIMITED": 429, "LEDGER_UNAVAILABLE": 502,
+                                "LEDGER_BAD_RESPONSE": 502}
+                    raise Problem(statuses.get(exc.code, 502), exc.code, "无法完成同花顺账本读取。") from None
+                finally:
+                    self.connection.settimeout(timeout)
+            if tail in (["models", "settings"], ["models", "usage"]):
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "模型设置与用量不接受查询参数。")
+                if method == "GET":
+                    return 200, models.status() if tail[-1] == "settings" else models.usage()
+                if method != "POST" or tail[-1] != "settings":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "不支持此模型操作。")
+                host = self.headers.get("Host", "")
+                if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请在本机设置页操作。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(5)
+                    settings = self._read_json(strict=True, max_bytes=4096)
+                    return 200, models.configure(settings)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "本机设置请求超时。") from None
+                except ModelSettingsError:
+                    raise Problem(422, "MODEL_SETTINGS_INVALID", "模型配置格式无效。") from None
+                finally:
+                    self.connection.settimeout(timeout)
             if tail in (["ticker-search"], ["ticker-labels"]):
                 if method != "POST":
                     raise Problem(405, "METHOD_NOT_ALLOWED", "标的搜索使用本机搜索表单。")
@@ -356,7 +408,13 @@ def make_handler(
                         "HITHINK_RATE_LIMIT": (429, "同花顺限制了请求，请稍后再查。"),
                         "OKX_PUBLIC_NOT_ENABLED": (503, "本机未启用 OKX 公开行情。"),
                         "OKX_READ_NOT_CONFIGURED": (503, "未配置专用 OKX 只读凭据，没有访问真实账户。"),
-                        "OKX_ACCOUNT_READ_PERMISSION_REQUIRED": (403, "这不是专用只读 Key，未读取余额。"),
+                        "OKX_ACCOUNT_READ_PERMISSION_REQUIRED": (403, "OKX 未返回 Read 权限，未读取余额。"),
+                        "OKX_ACCOUNT_ENVIRONMENT": (403, "站点或环境不匹配"),
+                        "OKX_ACCOUNT_IP": (403, "IP 未获此 Key 授权。检查 OKX 的绑定设置和本机实际出网 IP。"),
+                        "OKX_ACCOUNT_PASSPHRASE": (403, "OKX 拒绝了 Passphrase。请核对创建 API Key 时设置的 Passphrase。"),
+                        "OKX_ACCOUNT_KEY": (403, "OKX 不识别此 API Key，或密钥已失效。请核对站点和密钥状态。"),
+                        "OKX_ACCOUNT_SIGNATURE": (403, "OKX 拒绝了签名。请核对 API Key 与 Secret Key 是否配对。"),
+                        "OKX_ACCOUNT_CLOCK": (422, "OKX 拒绝了请求时间。请同步本机时间再试。"),
                         "OKX_ACCOUNT_DENIED": (403, "OKX 未批准此账号域名或权限；不会切换域名重试。"),
                         "OKX_ACCOUNT_RATE_LIMIT": (429, "OKX 限制了查询，请稍后再试。"),
                         "LIVE_PROVIDER_REJECTED": (403, "官方接口拒绝该请求；不会尝试绕过限制。"),

@@ -36,3 +36,9 @@
 !frontend/workbench/inline-market.js
 !frontend/workbench/inline-market.css
 !app/beyondprice/data/disclosure_versions.py
+!app/beyondprice/model_settings.py
+!app/beyondprice/data/hithink_ledger.py
+!frontend/workbench/display-preferences.js
+!frontend/workbench/model-settings.js
+!frontend/workbench/model-settings.css
+!frontend/workbench/hithink-ledger.js

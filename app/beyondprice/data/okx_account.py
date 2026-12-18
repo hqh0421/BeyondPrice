@@ -29,6 +29,19 @@ _ASCII_CREDENTIAL = re.compile(r"^[\x21-\x7e]{1,256}$")
 _DECIMAL = re.compile(r"^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$")
 _TIME = re.compile(r"^[0-9]{13}$")
 _CURRENCIES = frozenset({"BTC", "USDT"})
+_PERMISSIONS = ("read_only", "trade", "withdraw")
+_PROVIDER_ERRORS = MappingProxyType({
+    "50011": "OKX_ACCOUNT_RATE_LIMIT",
+    "50101": "OKX_ACCOUNT_ENVIRONMENT",
+    "50102": "OKX_ACCOUNT_CLOCK",
+    "50105": "OKX_ACCOUNT_PASSPHRASE",
+    "50108": "OKX_ACCOUNT_ENVIRONMENT",
+    "50109": "OKX_ACCOUNT_ENVIRONMENT",
+    "50110": "OKX_ACCOUNT_IP",
+    "50111": "OKX_ACCOUNT_KEY",
+    "50112": "OKX_ACCOUNT_CLOCK",
+    "50113": "OKX_ACCOUNT_SIGNATURE",
+})
 
 
 class OKXAccountError(Exception):
@@ -122,12 +135,11 @@ class OKXReadAccount:
             response = conn.getresponse()
             if response.status == 429:
                 raise OKXAccountError("OKX_ACCOUNT_RATE_LIMIT")
-            if response.status in (401, 403):
-                raise OKXAccountError("OKX_ACCOUNT_DENIED")
-            if response.status != 200:
+            denied_http = response.status in (400, 401, 403)
+            if response.status != 200 and not denied_http:
                 raise OKXAccountError("OKX_ACCOUNT_UPSTREAM_UNAVAILABLE")
             if response.headers.get_content_type() != "application/json":
-                raise OKXAccountError("OKX_ACCOUNT_INVALID_RESPONSE")
+                raise OKXAccountError("OKX_ACCOUNT_DENIED" if denied_http else "OKX_ACCOUNT_INVALID_RESPONSE")
             size = response.getheader("Content-Length")
             if size is not None and (len(size) > 7 or not size.isascii() or not size.isdigit()
                                      or int(size) > _MAX_BODY):
@@ -154,10 +166,11 @@ class OKXReadAccount:
         if not isinstance(doc, dict):
             raise OKXAccountError("OKX_ACCOUNT_INVALID_RESPONSE")
         code = doc.get("code")
-        if code == "50011":
-            raise OKXAccountError("OKX_ACCOUNT_RATE_LIMIT")
-        if code != "0":
-            raise OKXAccountError("OKX_ACCOUNT_DENIED")
+        if denied_http or code != "0":
+            # Allowlisted diagnostics only: never expose upstream messages, headers or body.
+            raise OKXAccountError(_PROVIDER_ERRORS.get(code, "OKX_ACCOUNT_DENIED")
+                                  if isinstance(code, str) else "OKX_ACCOUNT_DENIED" if denied_http
+                                  else "OKX_ACCOUNT_INVALID_RESPONSE")
         data = doc.get("data")
         if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
             raise OKXAccountError("OKX_ACCOUNT_INVALID_RESPONSE")
@@ -173,8 +186,12 @@ class OKXReadAccount:
                 raise OKXAccountError("OKX_ACCOUNT_RATE_LIMIT")
             self._next = now + _COOLDOWN
             # Recheck the scope every time; do not trust a config label or cache.
-            permission = self._get(_CONFIG).get("perm")
-            if permission != "read_only":
+            raw_permissions = self._get(_CONFIG).get("perm")
+            permissions = raw_permissions.split(",") if isinstance(raw_permissions, str) else []
+            if (not 1 <= len(permissions) <= len(_PERMISSIONS)
+                    or len(set(permissions)) != len(permissions)
+                    or not set(permissions).issubset(_PERMISSIONS)
+                    or "read_only" not in permissions):
                 raise OKXAccountError("OKX_ACCOUNT_READ_PERMISSION_REQUIRED")
             account = self._get(_BALANCE)
             details = account.get("details")
@@ -199,6 +216,7 @@ class OKXReadAccount:
                 "simulated": self._simulated,
                 "retrieved_at": _utc_iso(),
                 "currencies": sorted(_CURRENCIES),
+                "key_permissions": [p for p in _PERMISSIONS if p in permissions],
                 "balances": [rows[currency] for currency in sorted(rows)],
             }
         finally:

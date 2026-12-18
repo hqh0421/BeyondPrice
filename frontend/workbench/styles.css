@@ -468,3 +468,5 @@ input:focus-visible,#sidebar-note:focus-visible{outline:2px solid var(--main);ou
 .live-table th,.live-table td{padding:5px 8px;border-bottom:1px solid var(--line)}
 .live-market-trigger{border:1px solid var(--line);padding:5px 9px;font-size:12px}
 .bp-official-mode .rail-watch{display:none}
+
+#rail .rail-nav,#rail .rail-watch{flex:0 1 auto;min-height:0;overflow:auto;scrollbar-width:thin}#rail .rail-watch{max-height:34dvh}#rail .rail-foot{flex:none}.rail-list .rail-watch-more{justify-content:flex-start;font-weight:650}

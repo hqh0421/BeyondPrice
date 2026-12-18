@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s);
 const body=$('#body');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const paths={chat:['AI 投研','msg'],profile:['标的档案','layers'],watch:['观察清单','check'],journal:['研究日志','note'],market:['行情','up'],lab:['证据对照','layers'],backtest:['回测','clock'],strategy:['策略','file'],portfolio:['资产总览','layers'],connections:['账户连接','external'],preferences:['数据与设置','note']};
+const paths={chat:[window.BPDisplay.copy('AI 投研'),'msg'],profile:[window.BPDisplay.copy('标的档案'),'layers'],watch:[window.BPDisplay.copy('观察清单'),'check'],journal:[window.BPDisplay.copy('研究日志'),'note'],market:[window.BPDisplay.copy('行情'),'up'],lab:[window.BPDisplay.copy('证据对照'),'layers'],backtest:[window.BPDisplay.copy('回测'),'clock'],strategy:[window.BPDisplay.copy('策略'),'file'],portfolio:[window.BPDisplay.copy('资产总览'),'layers'],connections:[window.BPDisplay.copy('账户连接'),'external'],preferences:[window.BPDisplay.copy('数据与设置'),'note']};
 const glyph={msg:'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',layers:'m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5',check:'m5 12 4 4 10-10',note:'M6 3h12v18H6Zm3 5h6m-6 4h6m-6 4h4',up:'m3 18 6-7 4 3 7-9m-5 0h5v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',file:'M6 3h8l4 4v14H6Zm8 0v5h4m-9 4h6m-6 4h6',external:'M13 5h6v6m0-6-9 9m1-7H5v12h12v-6',rail:'M3 4h18v16H3zM9 4v16',close:'m6 6 12 12M6 18 18 6',plus:'M12 5v14M5 12h14'};
 const icon=(n,w=17)=>'<svg viewBox="0 0 24 24" width="'+w+'" height="'+w+'" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="'+glyph[n]+'"/></svg>';
 const prefsKey='beyondprice.real-workbench.preferences.v1', notesKey='beyondprice.real-workbench.notes.v1';
@@ -12,34 +12,34 @@ const prefs=read(prefsKey,{})||{}, restored=read(notesKey,[]);
 const notes=Array.isArray(restored)?restored.filter(x=>typeof x?.text==='string'&&typeof x?.time==='string').slice(0,100):[];
 const shared=['chat','profile','watch','journal','market'];
 const pro=['lab','backtest','strategy','portfolio'];
-let page='chat', tier=prefs.tier==='desk'?'desk':'learn', fold=false, mobile=false;
+let page=location.hash==='#display-preferences'?'preferences':'chat', tier=prefs.tier==='desk'?'desk':'learn', fold=false, mobile=false;
 const mq=matchMedia('(max-width: 730px)');
 const menu=k=>'<button type="button" class="rail-item" data-page="'+k+'" title="'+paths[k][0]+'" '+(page===k?'aria-current="page"':'')+'>'+icon(paths[k][1])+'<span>'+paths[k][0]+'</span></button>';
-const heading=(k,line)=>'<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">'+paths[k][0]+'</h1><p class="sub">'+line+'</p></header>';
+const heading=(k,line)=>window.BPDisplay.copy('<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">')+paths[k][0]+'</h1><p class="sub">'+line+'</p></header>';
 function rail(){
  document.body.classList.toggle('rail-fold',fold);document.body.classList.toggle('rail-mobile-open',mobile);
  const isShown=mq.matches?mobile:!fold;
- $('#rail').innerHTML='<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">'+icon('close')+'</button></div><div class="rail-tier"><div class="toggle" aria-label="布局切换"><button type="button" data-tier="learn" aria-pressed="'+(tier==='learn')+'">入门</button><button type="button" data-tier="desk" aria-pressed="'+(tier==='desk')+'">专业</button></div></div><nav class="rail-nav" aria-label="工作台"><div class="rail-caption">工作区</div>'+shared.map(menu).join('')+(tier==='desk'?'<div class="rail-caption">专业工具</div>'+pro.map(menu).join(''):'')+'<div class="rail-caption">连接</div>'+menu('connections')+'</nav><section class="rail-watch" aria-label="我的自选"><div class="rail-watch-head"><b>我的自选</b><button type="button" data-page="watch" class="square" aria-label="管理自选">'+icon('plus')+'</button></div><div class="rail-list" data-real-watch></div></section><div class="rail-foot">'+menu('preferences')+'<p>官方行情 · 只读</p></div>';
- $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?'收起侧栏':'展开侧栏')+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+'</button><span>价格之外</span><strong>'+paths[page][0]+'</strong></div><div class="bar-right"><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>';
+ $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><div class="rail-tier"><div class="toggle" aria-label="布局切换"><button type="button" data-tier="learn" aria-pressed="')+(tier==='learn')+window.BPDisplay.copy('">入门</button><button type="button" data-tier="desk" aria-pressed="')+(tier==='desk')+window.BPDisplay.copy('">专业</button></div></div><nav class="rail-nav" aria-label="工作台"><div class="rail-caption">工作区</div>')+shared.map(menu).join('')+(tier==='desk'?window.BPDisplay.copy('<div class="rail-caption">专业工具</div>')+pro.map(menu).join(''):'')+window.BPDisplay.copy('<div class="rail-caption">连接</div>')+menu('connections')+window.BPDisplay.copy('</nav><section class="rail-watch" aria-label="我的自选"><div class="rail-watch-head"><b>我的自选</b><button type="button" data-page="watch" class="square" aria-label="管理自选">')+icon('plus')+'</button></div><div class="rail-list" data-real-watch></div></section><div class="rail-foot">'+menu('preferences')+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
+ $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right"><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
  live.rail();
 }
 const info={
- lab:['暂未接入真实公告及财报原文。','核对证据需要原始文件、披露时间和可定位的出处。'],
- backtest:['暂无可用的回测运行数据。','真实行情图不等于回测；完整历史覆盖、交易规则和成本未验证之前，不生成收益或绩效。'],
- strategy:['暂无已发布的研究策略。','策略执行未启用。这个工作台不会下单、撤单或划转。'],
- portfolio:['暂无可汇总的资产数据。','当前仅支持在「账户连接」中主动读取 OKX BTC/USDT 余额；券商持仓尚未接入。']
+ lab:[window.BPDisplay.copy('暂未接入真实公告及财报原文。'),window.BPDisplay.copy('核对证据需要原始文件、披露时间和可定位的出处。')],
+ backtest:[window.BPDisplay.copy('暂无可用的回测运行数据。'),window.BPDisplay.copy('真实行情图不等于回测；完整历史覆盖、交易规则和成本未验证之前，不生成收益或绩效。')],
+ strategy:[window.BPDisplay.copy('暂无已发布的研究策略。'),window.BPDisplay.copy('策略执行未启用。这个工作台不会下单、撤单或划转。')],
+ portfolio:[window.BPDisplay.copy('暂无可汇总的资产数据。'),window.BPDisplay.copy('当前仅支持在「账户连接」中主动读取 OKX BTC/USDT 余额；券商持仓尚未接入。')]
 };
 function journal(msg=''){
- return heading('journal','记录自己的观察和待核对事项。笔记只保存在当前浏览器。')+'<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">'+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?notes.map(n=>'<article><small>'+esc(n.time)+'</small><p>'+esc(n.text)+'</p></article>').join(''):'<p class="sub">还没有研究笔记。</p>')+'</div></section>';
+ return heading('journal',window.BPDisplay.copy('记录自己的观察和待核对事项。笔记只保存在当前浏览器。'))+window.BPDisplay.copy('<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">')+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?notes.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):window.BPDisplay.copy('<p class="sub">还没有研究笔记。</p>'))+'</div></section>';
 }
 function render(){
  rail();
  if(live.draw())return;
  if(page==='connections'){connections.draw();return;}
- if(page==='preferences'){body.innerHTML=heading(page,'配置行情来源和只读账户。')+'<section data-live-settings></section>';return;}
+ if(page==='preferences'){body.innerHTML=heading(page,window.BPDisplay.copy('管理界面显示和行情来源。'))+'<div class="bp-live-pref"><section class="bp-pref-panel" data-display-settings></section></div><section data-live-settings></section><section data-model-settings></section>';return;}
  if(page==='journal'){body.innerHTML=journal();return;}
  const [status,detail]=info[page];
- body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+(page==='portfolio'?'<button type="button" class="outline" data-page="connections">去账户连接</button>':'')+'</section>';
+ body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+(page==='portfolio'?window.BPDisplay.copy('<button type="button" class="outline" data-page="connections">去账户连接</button>'):'')+'</section>';
 }
 function go(k){if(!Object.hasOwn(paths,k)||pro.includes(k)&&tier!=='desk')return;page=k;mobile=false;render();body.focus({preventScroll:true});}
 const connections=window.MakeResearchConnections({body});
@@ -61,9 +61,9 @@ body.addEventListener('submit',e=>{
  if(e.target.id!=='real-note')return;
  e.preventDefault();
  const value=$('#real-note-text').value.trim();if(!value)return;
- const n={text:value,time:new Date().toLocaleString('zh-CN')};
- if(!write(notesKey,[n,...notes].slice(0,100))){e.target.querySelector('[role=status]').textContent='无法保存到当前浏览器，笔记未清空。';return;}
- notes.unshift(n);notes.length=Math.min(100,notes.length);body.innerHTML=journal('已保存');$('#real-note-text').focus();
+ const n={text:value,time:new Date().toISOString()};
+ if(!write(notesKey,[n,...notes].slice(0,100))){e.target.querySelector('[role=status]').textContent=window.BPDisplay.copy('无法保存到当前浏览器，笔记未清空。');return;}
+ notes.unshift(n);notes.length=Math.min(100,notes.length);body.innerHTML=journal(window.BPDisplay.copy('已保存'));$('#real-note-text').focus();
 });
 mq.addEventListener('change',()=>{mobile=false;rail();});
 render();

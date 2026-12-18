@@ -1,0 +1,10 @@
+# Optional, independently authorized HiThink Investment Ledger OAuth token.
+services:
+  workspace:
+    environment:
+      BP_TZZB_TOKEN_FILE: /run/secrets/bp_tzzb_token
+    secrets:
+      - bp_tzzb_token
+secrets:
+  bp_tzzb_token:
+    file: "${BP_TZZB_HOST_TOKEN_FILE:?Set a dedicated BeyondPrice OAuth token JSON file outside Git}"
