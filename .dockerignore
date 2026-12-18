@@ -23,7 +23,9 @@
 !app/beyondprice/live.py
 !app/beyondprice/data/source_normalize.py
 !app/beyondprice/data/okx_public.py
+!app/beyondprice/data/okx_derivatives.py
 !app/beyondprice/data/hithink_live.py
+!app/beyondprice/data/hithink_events.py
 !app/beyondprice/data/hithink_statements.py
 !app/beyondprice/data/baostock_daily.py
 !app/beyondprice/data/ashare_failover.py

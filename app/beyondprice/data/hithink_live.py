@@ -8,17 +8,22 @@ import re
 from time import monotonic
 from urllib.parse import urlencode
 
-from .hithink_statements import STATEMENT_PATHS, normalize_statement
+from .hithink_events import EVENT_PATHS, EVENT_ROW_KEYS, event_params, normalize_event
+from .hithink_statements import STATEMENT_PATHS, normalize_statement, statement_request
 from .source_normalize import CST, UTC, EPOCH, ContractError, _ms, _values, _amount
 
 HOST = "fuyao.aicubes.cn"
 QUOTE = "/api/a-share/prices/snapshot"
 DAILY = "/api/a-share/prices/historical"
 NOTICE = "/api/news/notice/list"
-COMPANY_ACTIONS = frozenset((*STATEMENT_PATHS, "a_notices"))
+COMPANY_ACTIONS = frozenset((*STATEMENT_PATHS, *EVENT_PATHS, "a_notices"))
 SOURCE = "HiThink Financial-API"
 MAX_BYTES = 256 * 1024
 TIMEOUT = 5
+
+
+def _response_limit(path):
+    return 1024 * 1024 if path == EVENT_PATHS["a_dragon_tiger"] else MAX_BYTES
 
 
 class HiThinkError(RuntimeError):
@@ -32,7 +37,7 @@ def _fail(code):
 
 
 def _wire(path, params, key):
-    if path not in (QUOTE, DAILY, NOTICE, *STATEMENT_PATHS.values()):
+    if path not in (QUOTE, DAILY, NOTICE, *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
         _fail("HITHINK_INVALID_SCOPE")
     conn = http.client.HTTPSConnection(HOST, timeout=TIMEOUT)
     expires = monotonic() + TIMEOUT
@@ -42,10 +47,11 @@ def _wire(path, params, key):
         response = conn.getresponse()
         if response.status != 200:
             return response.status, response.getheader("Retry-After"), b""
+        limit = _response_limit(path)
         size = response.getheader("Content-Length")
-        if size is not None and (not re.fullmatch(r"[0-9]{1,9}", size) or int(size)>MAX_BYTES):
+        if size is not None and (not re.fullmatch(r"[0-9]{1,9}", size) or int(size)>limit):
             _fail("HITHINK_BAD_RESPONSE")
-        chunks, left = [], MAX_BYTES + 1
+        chunks, left = [], limit + 1
         while left and (remaining := expires - monotonic()) > 0:
             if conn.sock is not None:
                 conn.sock.settimeout(remaining)
@@ -124,7 +130,7 @@ class HiThinkClient:
                 _fail("HITHINK_UNAVAILABLE")
             if status != 200:
                 _fail("HITHINK_UPSTREAM_REJECTED")
-            if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
+            if type(raw) is not bytes or not 0 < len(raw) <= _response_limit(path):
                 _fail("HITHINK_BAD_RESPONSE")
             try:
                 envelope = json.loads(raw.decode("utf-8"), parse_float=Decimal,
@@ -141,10 +147,12 @@ class HiThinkClient:
             if envelope["code"] != 0:
                 _fail("HITHINK_UPSTREAM_REJECTED")
             data = envelope.get("data")
-            row_key = "items" if path == NOTICE else "item"
+            row_key = EVENT_ROW_KEYS.get(path, "items" if path == NOTICE else "item")
             if not isinstance(data,dict) or not isinstance(data.get(row_key),list):
                 _fail("HITHINK_BAD_RESPONSE")
             received = self._clock().astimezone(UTC)
+            if path in EVENT_ROW_KEYS:
+                return data, None, received
             stamp = data.get("timestamp")
             if stamp is None:
                 batch = None
@@ -189,6 +197,12 @@ class HiThinkClient:
 
     def company(self, action, symbol):
         s = _symbol(symbol)
+        if action in EVENT_PATHS:
+            data, _, received = self._fetch(EVENT_PATHS[action], event_params(action, s))
+            try:
+                return normalize_event(action, s, data, received)
+            except (ContractError, ValueError, TypeError, ArithmeticError):
+                raise HiThinkError("HITHINK_BAD_RESPONSE") from None
         if action == "a_notices":
             rows, _, received = self._fetch(NOTICE, {
                 "thscode": s, "ctime": "0", "limit": 12, "classify": "all",
@@ -227,8 +241,9 @@ class HiThinkClient:
         path = STATEMENT_PATHS.get(action)
         if path is None:
             _fail("HITHINK_INVALID_SCOPE")
+        period, limit = statement_request(action)
         rows, provider_period_end, received = self._fetch(path, {
-            "thscode": s, "period": "annual", "limit": 5,
+            "thscode": s, "period": period, "limit": limit,
         })
         try:
             return normalize_statement(action, s, rows, provider_period_end, received)

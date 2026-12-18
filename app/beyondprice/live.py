@@ -15,6 +15,7 @@ from .data.ashare_failover import AShareStandby
 from .data.baostock_daily import BaoStockDailyError, read_daily
 from .data.exchange_calendar import coverage as exchange_coverage
 from .data.hithink_live import COMPANY_ACTIONS, HiThinkClient, HiThinkError
+from .data.okx_derivatives import OkxDerivativesClient
 from .data.okx_public import OKXPublicMarket, OKXPublicError
 from .data.okx_account import OKXReadAccount, OKXAccountError
 
@@ -230,6 +231,7 @@ class LiveSources:
         self.account = _account_key(os.getenv("BP_OKX_READ_KEY_FILE"), allow_demo=allow_demo)
         self.tape = (MarketTape(parent / "market.sqlite3")
                      if os.getenv("BP_LIVE_MARKET_RETENTION_APPROVED") == "1" else None)
+        self._okx_derivatives = OkxDerivativesClient()
         self._account_lock, self._account_next = Lock(), 0
         self._last_good = _LastGood()
         self._config_lock, self._config_revision = RLock(), 0
@@ -307,6 +309,15 @@ class LiveSources:
             with self._config_lock:
                 self._check_revision(revision)
                 return balances
+        if action == "btc_derivatives":
+            if not okx:
+                raise LiveError("OKX_PUBLIC_NOT_ENABLED")
+            if symbol is not None:
+                raise LiveError("LIVE_INVALID_ACTION")
+            report = self._okx_derivatives.snapshot()
+            with self._config_lock:
+                self._check_revision(revision)
+                return report  # Independent observation, never a spot fallback or market tape.
         if action == "a_baostock_daily":
             return _with_exchange_coverage(read_daily(self._baostock_path, symbol))
         if action in COMPANY_ACTIONS:

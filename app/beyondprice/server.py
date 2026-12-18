@@ -290,13 +290,15 @@ def make_handler(
                 if (not isinstance(action, str) or set(body) !=
                         ({"action", "symbol"} if action in ({"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS) else {"action"})):
                     raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
-                public_market = action in ({"a_quote", "a_daily", "btc_spot", "a_baostock_daily"} | COMPANY_ACTIONS)
+                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:
                     result = live.query(action, body.get("symbol"))
                     if public_market:
-                        quality = ("last_good" if result.get("stale") is True else
+                        quality = ("failure" if result.get("status") == "unavailable" else
+                                   "partial" if result.get("status") == "partial" else
+                                   "last_good" if result.get("stale") is True else
                                    "no_quote" if result.get("quote_state") == "no_quote" else
                                    "old" if result.get("freshness") == "stale" else
                                    "standby" if result.get("fallback_source") == "provider_failover" else

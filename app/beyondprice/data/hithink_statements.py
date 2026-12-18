@@ -1,4 +1,4 @@
-"""Narrow adapter for official HiThink A-share consolidated annual statements.
+"""Narrow adapter for official HiThink A-share consolidated statements.
 
 Contract: https://fuyao.aicubes.cn/docs/api-reference/financials/
 The upstream envelope timestamp is the latest period end, not the fetch time.
@@ -11,13 +11,30 @@ from types import MappingProxyType
 
 from .source_normalize import CST, UTC, ContractError, _instant, _ms
 
-STATEMENT_PATHS = MappingProxyType({
+_ANNUAL_PATHS = {
     "a_income": "/api/a-share/financials/income-statements",
     "a_balance": "/api/a-share/financials/balance-sheets",
     "a_cash": "/api/a-share/financials/cash-flow-statements",
+}
+_QUARTERLY_TO_ANNUAL = {action + "_quarterly": action for action in _ANNUAL_PATHS}
+STATEMENT_PATHS = MappingProxyType({
+    **_ANNUAL_PATHS,
+    **{action: _ANNUAL_PATHS[base] for action, base in _QUARTERLY_TO_ANNUAL.items()},
 })
+_QUARTER_END = {"Q1": (3, 31), "Q2": (6, 30), "Q3": (9, 30), "Q4": (12, 31), "FY": (12, 31)}
 
 STATEMENT_LIMIT = 5
+QUARTERLY_STATEMENT_LIMIT = 12
+
+
+def statement_request(action):
+    """Pair each allowlisted action with a fixed period and maximum row count."""
+    if not isinstance(action, str) or action not in STATEMENT_PATHS:
+        raise ContractError("INVALID_STATEMENT_ACTION")
+    if action in _QUARTERLY_TO_ANNUAL:
+        return "quarterly", QUARTERLY_STATEMENT_LIMIT
+    return "annual", STATEMENT_LIMIT
+
 _SPECS = {
     "a_income": ("income", (
         "operating_income", "operating_costs", "operating_expenses", "sales_fee",
@@ -76,29 +93,31 @@ def normalize_statement(action, symbol, rows, batch, received):
     "batch" is accepted for the shared HiThink transport signature, not used as
     an ingestion/disclosure time.
     """
-    if not isinstance(action, str) or action not in _SPECS:
-        raise ContractError("INVALID_STATEMENT_ACTION")
+    period, limit = statement_request(action)
     if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
         raise ContractError("INVALID_STATEMENT_SCOPE")
-    if type(rows) is not list or len(rows) > STATEMENT_LIMIT:
+    if type(rows) is not list or len(rows) > limit:
         raise ContractError("INVALID_STATEMENT_ROWS")
     if not isinstance(received, datetime):
         raise ContractError("INVALID_STATEMENT_DATE")
     fetched = _instant(received, UTC)
     today = fetched.astimezone(CST).date()
-    statement_kind, fields = _SPECS[action]
+    quarterly = period == "quarterly"
+    statement_kind, fields = _SPECS[_QUARTERLY_TO_ANNUAL.get(action, action)]
     by_period = {}
     for row in rows:
         if type(row) is not dict:
             raise ContractError("INVALID_STATEMENT_ROWS")
+        fiscal_period = row.get("fiscal_period")
         if (row.get("thscode") != symbol or row.get("ticker", symbol[:6]) != symbol[:6]
-                or row.get("currency") != "CNY" or row.get("period") != "annual"
-                or row.get("fiscal_period") not in ("FY", "Q4")):
+                or row.get("currency") != "CNY" or row.get("period") != period
+                or type(fiscal_period) is not str or fiscal_period not in _QUARTER_END
+                or (not quarterly and fiscal_period not in ("FY", "Q4"))):
             raise ContractError("INVALID_STATEMENT_SCOPE")
         ended = _calendar_date(row.get("period_end_ms"))
         year = row.get("fiscal_year")
         if (type(year) is not int or year != ended.year
-                or (ended.month, ended.day) != (12, 31) or ended > today):
+                or (ended.month, ended.day) != _QUARTER_END[fiscal_period] or ended > today):
             raise ContractError("INVALID_STATEMENT_DATE")
         disclosure_value = row.get("report_date_ms")
         disclosure = None if disclosure_value is None else _calendar_date(disclosure_value)
@@ -110,6 +129,13 @@ def normalize_statement(action, symbol, rows, batch, received):
             "fiscal_year": year,
             **{name: _signed_decimal(row.get(name)) for name in fields},
         }
+        if quarterly:
+            # A quarter-end key is not a standalone quarter measurement.
+            # The vendor does not specify standalone vs YTD for Q1..Q4 flows.
+            projected.update(fiscal_period=fiscal_period, value_basis=(
+                "period_end_snapshot" if statement_kind == "balance" else
+                "fiscal_year" if fiscal_period == "FY" else "provider_unconfirmed"
+            ))
         if ended in by_period and by_period[ended] != projected:
             raise ContractError("CONFLICTING_STATEMENT_PERIOD")
         by_period[ended] = projected
@@ -124,11 +150,12 @@ def normalize_statement(action, symbol, rows, batch, received):
         "currency": "CNY",
         "amount_unit": "CNY",
         "kind": statement_kind,
-        "period": "annual",
+        "period": period,
         "scope": "consolidated",
         "received_at": fetched.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         "provider_batch_at": None,
         "latest_period_end": items[0]["period_end"] if items else None,
         "historical_as_of_verified": False,
+        **({"comparability_verified": False} if quarterly else {}),
         "items": items,
     }

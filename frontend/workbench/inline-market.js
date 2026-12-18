@@ -1,8 +1,11 @@
 'use strict';
 window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const pages={chat:'AI 投研',profile:'标的档案',market:'市场',watch:'观察清单'};
- const corporate={a_income:'利润表',a_balance:'资产负债表',a_cash:'现金流量表',a_notices:'公告'};
- const corpKinds={a_income:'income',a_balance:'balance',a_cash:'cash',a_notices:'notices'};
+ const annual={a_income:'利润表',a_balance:'资产负债表',a_cash:'现金流量表',a_notices:'公告'};
+ const quarterly={a_income_quarterly:'季度利润表',a_balance_quarterly:'季度资产负债表',a_cash_quarterly:'季度现金流量表'};
+ const events={a_dragon_tiger:'龙虎榜',a_stock_news:'个股新闻'};
+ const corporate={...annual,...quarterly,...events};
+ const corpKinds={a_income:'income',a_balance:'balance',a_cash:'cash',a_notices:'notices',a_income_quarterly:'income',a_balance_quarterly:'balance',a_cash_quarterly:'cash'};
  const labels={operating_income:'营业收入',operating_costs:'营业成本',operating_profit:'营业利润',net_profit:'净利润',parent_holder_net_profit:'归母净利润',basic_eps:'基本每股收益（元/股）',assets_total:'资产总计',cash:'货币资金',accounts_receivable:'应收账款',total_debt:'负债合计',holder_equity_total:'股东权益合计',act_cash_flow_net:'经营现金流量净额',invest_cash_flow_net:'投资现金流量净额',financing_cash_flow_net:'筹资现金流量净额',pay_fixed_assets_etc_cash:'购建长期资产支付现金',cash_equivalents_net_addition:'现金及等价物净增加额'};
  const stock=/^\d{6}\.(SH|SZ)$/;
  const esc=x=>String(x??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,7 +17,10 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }catch{}
  let nextStockStart=0,suspended=false,restoreReport=false;
  let kind='stock',symbol='',input='',request=null,round=0,results={},loading=false,report=false,validation='';
- let corporateRequest=null, corpRound=0, corpResults={}, corpStarted=false, baoRequest=null, baoResult=null;
+ let corporateRequest=null, corpRound=0, corpResults={}, corpStarted=false, corpMode='annual', baoRequest=null, baoResult=null;
+ const activeCorp=()=>corpMode==='quarterly'?quarterly:corpMode==='events'?events:annual;
+ let derivativesRequest=null, derivativesResult=null;
+ const derivativePage=()=>kind==='crypto'&&['market','chat','profile'].includes(page());
  const corpPage=()=>page()==='chat'||page()==='profile';
  const baoPage=()=>page()==='profile'||page()==='market';
  const baoEnabled=()=>kind==='stock'&&stock.test(symbol)&&baoPage();
@@ -22,14 +28,15 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const corpEnabled=()=>kind==='stock'&&stock.test(symbol)&&corpPage();
  function stopCorporate(clear=false){
   corpRound++;corporateRequest?.abort();corporateRequest=null;
-  if(clear){corpResults={};corpStarted=false;}
+  if(clear){corpResults={};corpStarted=false;corpMode='annual';}
  }
- const stop=()=>{round++;request?.abort();request=null;loading=false;results={};report=false;};
+ const stop=()=>{derivativesRequest?.abort();derivativesRequest=null;derivativesResult=null;round++;request?.abort();request=null;loading=false;results={};report=false;};
  const name=()=>kind==='crypto'?'OKX · BTC/USDT 现货':symbol||'A 股';
  const currency=()=>kind==='crypto'?'USDT':'CNY';
  const usable=x=>x!==''&&x!==null&&x!==undefined&&Number.isFinite(Number(x))&&Number(x)>0;
  function scope(action,v,target){
   if(v?.synthetic!==false)return false;
+  if(action==='btc_derivatives')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SWAP'&&v.instrument==='BTC-USDT-SWAP'&&v.open_interest&&v.funding;
   if(action==='btc_spot')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.interval==='1H'&&Array.isArray(v.bars);
   if(action==='a_baostock_daily')return v.source==='BaoStock'&&v.instrument_id===target&&v.market==='CN_A'&&
    v.venue===(target.endsWith('.SH')?'XSHG':'XSHE')&&v.currency==='CNY'&&v.kind==='daily'&&v.interval==='1d'&&v.adjust==='none'&&Array.isArray(v.items);
@@ -38,12 +45,14 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    v.freshness==='source_timestamp_validated'&&typeof v.symbol_time==='string'&&usable(v.last_price);
   const bao=standby&&action==='a_daily'&&v.source==='BaoStock';
   if((v.source!=='HiThink Financial-API'&&!galaxy&&!bao)||v.instrument_id!==target||v.market!=='CN_A'||v.venue!==(target.endsWith('.SH')?'XSHG':'XSHE'))return false;
-  if(Object.hasOwn(corporate,action))return Array.isArray(v.items)&&v.kind===corpKinds[action]&&(action==='a_notices'||v.currency==='CNY'&&v.period==='annual'&&v.scope==='consolidated'&&v.historical_as_of_verified===false);
+  if(action==='a_dragon_tiger')return v.kind==='dragon_tiger'&&v.board_type==='all'&&v.amount_unit==='CNY'&&Array.isArray(v.items);
+  if(action==='a_stock_news')return v.kind==='stock_news'&&Array.isArray(v.items);
+  if(Object.hasOwn(corporate,action))return Array.isArray(v.items)&&v.kind===corpKinds[action]&&(action==='a_notices'||v.currency==='CNY'&&v.period===(Object.hasOwn(quarterly,action)?'quarterly':'annual')&&v.scope==='consolidated'&&v.historical_as_of_verified===false);
   return v.currency==='CNY'&&(action==='a_quote'?v.kind==='quote'&&['reported','no_quote'].includes(v.quote_state):v.kind==='daily'&&v.interval==='1d'&&v.adjust==='none'&&Array.isArray(v.items));
  }
  async function one(action,target,signal){
   try{
-   if(action!=='btc_spot'){
+   if(!['btc_spot','btc_derivatives'].includes(action)){
     const delay=Math.max(0,nextStockStart-Date.now());
     if(delay)await new Promise(resolve=>{
      const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve();};
@@ -52,7 +61,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     if(signal.aborted)return {error:'请求已取消'};
     nextStockStart=Date.now()+1250;
    }
-   const response=await fetch('/api/v1/live/query',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(action==='btc_spot'?{action}:{action,symbol:target}),signal});
+   const response=await fetch('/api/v1/live/query',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(['btc_spot','btc_derivatives'].includes(action)?{action}:{action,symbol:target}),signal});
    if(!response.ok){
     const status=response.status;
     if(status===429)return {error:'请求受限，稍后再试',limited:true};
@@ -74,10 +83,10 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   if(token!==round||signal.aborted||!pages[page()])return;
   results=Object.fromEntries(pairs);loading=false;request=null;paint();
  }
- async function loadCorporate(){
+ async function loadCorporate(mode='annual'){
   if(!corpEnabled()||loading||corporateRequest||baoRequest)return;
-  stopCorporate(true);corpStarted=true;
-  const token=corpRound,target=symbol, actions=Object.keys(corporate);
+  stopCorporate(true);corpStarted=true;corpMode=mode;
+  const token=corpRound,target=symbol, actions=Object.keys(activeCorp());
   corporateRequest=new AbortController();
   const {signal}=corporateRequest;
   paintCorporate();paintBao();
@@ -129,10 +138,10 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   return integer.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction===undefined?'':'.'+fraction);
  }
  function statements(v){
-  const entries=v.items.filter(r=>r&&dateLabel(r.period_end)!=='未提供').slice(0,8);
+  const entries=v.items.filter(r=>r&&dateLabel(r.period_end)!=='未提供').slice(0,12);
   const fields=Object.keys(labels).filter(key=>entries.some(r=>Object.hasOwn(r,key)));
   if(!entries.length||!fields.length)return '<p class="sub">接口没有返回可展示的财务项目。</p>';
-  return '<div class="official-table corporate-table" tabindex="0" role="region" aria-label="'+esc(corporate[Object.keys(corpKinds).find(k=>corpKinds[k]===v.kind)]||'财报')+'，可横向滚动"><table><thead><tr><th scope="col">报告期末</th><th scope="col">披露日期</th>'+fields.map(f=>'<th scope="col">'+esc(labels[f])+'</th>').join('')+'</tr></thead><tbody>'+entries.map(r=>'<tr><th scope="row">'+esc(dateLabel(r.period_end))+'</th><td>'+esc(dateLabel(r.disclosed_date))+'</td>'+fields.map(f=>'<td>'+esc(money(r[f]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  return '<div class="official-table corporate-table" tabindex="0" role="region" aria-label="'+esc(activeCorp()[Object.keys(activeCorp()).find(k=>corpKinds[k]===v.kind)]||'财报')+'，可横向滚动"><table><thead><tr><th scope="col">报告期末</th><th scope="col">披露日期</th>'+fields.map(f=>'<th scope="col">'+esc(labels[f])+'</th>').join('')+'</tr></thead><tbody>'+entries.map(r=>'<tr><th scope="row">'+esc(dateLabel(r.period_end))+'</th><td>'+esc(dateLabel(r.disclosed_date))+'</td>'+fields.map(f=>'<td>'+esc(money(r[f]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  }
  function officialLink(s){
   if(typeof s!=='string'||s.length>400||!/^https:\/\/news\.10jqka\.com\.cn\/field\/sn\/\d{8}\/[0-9]{1,32}\.shtml$/.test(s))return null;
@@ -146,13 +155,27 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    return '<li><span><b>'+esc(r.title)+'</b><small>'+esc(date)+(r.notice_type?' · '+esc(r.notice_type):'')+'</small></span>'+(href?'<a class="outline" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">查看同花顺公告页</a>':'<small>暂无可核验链接</small>')+'</li>';
   }).join('')+'</ul>';
  }
+ function evidenceEvent(action,v){
+  if(action==='a_dragon_tiger'){
+   const listing=v.items.slice(0,12).map(r=>'<li><span><b>'+esc(typeof r?.range_days==='number'?r.range_days+' 日统计':'统计区间未提供')+'</b><small>买入 '+esc(money(r?.buy_value))+' · 卖出 '+esc(money(r?.sell_value))+' · 净额 '+esc(money(r?.net_value))+' 元</small>'+(typeof r?.listing_reason==='string'?'<small>上榜条件：'+esc(r.listing_reason)+'</small>':'')+'</span></li>').join('');
+   return '<p class="sub">同花顺最新可用榜单 '+esc(dateLabel(v.trade_date))+' · 仅披露满足上榜条件的交易；不代表完整资金流，也不推断盘中实时上榜。</p>'+
+    (listing?'<ul class="corporate-notices">'+listing+'</ul>':'<p class="sub">该标的未出现在本次返回榜单中，不表示没有机构交易。</p>');
+  }
+  const items=v.items.filter(r=>typeof r?.title==='string'&&r.title.trim()).slice(0,12);
+  if(!items.length)return '<p class="sub">本次未返回该标的新闻，不代表没有新披露。</p>';
+  return '<p class="sub">媒体报道线索，不等于公司正式披露，不据此断定股价变动原因。</p><ul class="corporate-notices">'+items.map(r=>{
+   const url=typeof r.url==='string'&&/^https:\/\/news\.10jqka\.com\.cn\/\d{8}\/c[0-9]{1,24}\.shtml$/.test(r.url)?r.url:null;
+   return '<li><span><b>'+esc(r.title)+'</b><small>'+esc(r.publisher||'发布方未提供')+' · '+esc(r.published_at||dateLabel(r.published_on))+'</small></span>'+
+    (url?'<a class="outline" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">查看来源</a>':'')+'</li>';
+  }).join('')+'</ul>'+(v.has_more?'<p class="sub">仅显示首批新闻。</p>':'');
+ }
  function corporateFacts(){
-  if(page()!=='chat'||corporateRequest)return '';
+  if(page()!=='chat'||corporateRequest||corpMode==='events')return '';
   const groups=[
    ['a_income',['operating_income','parent_holder_net_profit']],
    ['a_cash',['act_cash_flow_net']],
    ['a_balance',['assets_total','total_debt']]
-  ];
+  ].map(([action,fields])=>[corpMode==='quarterly'?action+'_quarterly':action,fields]);
   const periods=groups.flatMap(([k])=>(corpResults[k]?.data?.items??[]).map(r=>dateLabel(r?.period_end))).filter(x=>x!=='未提供');
   const anchor=periods.sort().at(-1);
   if(!anchor)return '';
@@ -165,28 +188,30 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    });
   });
   if(!facts.length)return '';
-  return '<section class="corporate-group corporate-facts"><h3>本期财务事实</h3><p class="sub">报告期末 '+esc(anchor)+' · 同花顺年度合并报表 · 人民币元。仅摘录同一报告期已返回的字段，各表披露日可不同。</p><dl>'+
+  return '<section class="corporate-group corporate-facts"><h3>本期财务事实</h3><p class="sub">报告期末 '+esc(anchor)+' · 同花顺'+(corpMode==='quarterly'?'季度':'年度')+'合并报表 · 人民币元。仅摘录同一报告期的字段，各表披露日可不同。</p><dl>'+
     facts.map(f=>'<div><dt>'+esc(labels[f.key])+'</dt><dd><strong>'+esc(f.value)+'</strong><small>披露日期 '+esc(f.disclosed)+'</small></dd></div>').join('')+'</dl></section>';
  }
  function paintCorporate(){
   const section=body.querySelector('#corporate-output');
   if(!section)return;
-  const btn=body.querySelector('[data-official="corporate"]');
-  if(btn){btn.setAttribute('aria-disabled',String(loading||!!corporateRequest||!!baoRequest));btn.textContent=corporateRequest?'正在读取…':corpStarted?'重新读取财报与公告':'读取财报与公告';}
+  for(const [key,mode,title] of [['corporate','annual','年度财报与公告'],['corporate-quarter','quarterly','季度财报'],['corporate-events','events','交易异动与资讯']]){
+   const btn=body.querySelector('[data-official="'+key+'"]');
+   if(btn){btn.disabled=loading||!!corporateRequest||!!baoRequest;btn.setAttribute('aria-pressed',String(corpStarted&&corpMode===mode));btn.textContent=corporateRequest&&corpMode===mode?'正在读取…':title;}
+  }
   section.setAttribute('aria-busy',String(!!corporateRequest));
   if(!corpStarted){section.innerHTML='';return;}
-  const entries=Object.entries(corporate);
+  const entries=Object.entries(activeCorp());
   section.innerHTML='<p class="sub" role="status">'+(corporateRequest?'逐项读取 · '+Object.keys(corpResults).length+' / '+entries.length:'本轮读取结束')+'</p>'+corporateFacts()+
    entries.map(([k,title])=>{
     const result=corpResults[k];
     if(!result)return '';
-    const v=result.data, notice=k==='a_notices';
-    return '<section class="corporate-group"><h3>'+esc(title)+'</h3>'+(v?label(v)+(notice?notices(v):'<p class="sub">年度合并报表 · 金额单位：人民币元（每股项另注） · — 表示缺失</p>'+statements(v)):'<p class="official-warn">'+esc(result.error)+'。</p>')+'</section>';
+    const v=result.data, notice=k==='a_notices', event=Object.hasOwn(events,k);
+    return '<section class="corporate-group"><h3>'+esc(title)+'</h3>'+(v?label(v)+(notice?notices(v):event?evidenceEvent(k,v):'<p class="sub">'+(v.period==='quarterly'?'季度合并报表 · 资产负债表为期末数；利润和现金流保留来源口径，单季/累计未逐项核验，不计算同比':'年度合并报表')+' · 金额单位：人民币元（每股项另注） · — 表示缺失</p>'+statements(v)):'<p class="official-warn">'+esc(result.error)+'。</p>')+'</section>';
    }).join('');
  }
  function corporateTools(){
   if(!corpEnabled())return '';
-  return '<section class="pro-card corporate-card" aria-labelledby="official-corporate-title"><header><div><h2 id="official-corporate-title">公司财报与公告</h2><p class="sub">按同一标的查询；财报期末、披露日期和取数时间分别显示。不能替代历史时点证据。</p></div><button type="button" class="outline" data-official="corporate" aria-controls="corporate-output">读取财报与公告</button></header><div id="corporate-output"></div></section>';
+  return '<section class="pro-card corporate-card" aria-labelledby="official-corporate-title"><header><div><h2 id="official-corporate-title">公司财报与事件</h2><p class="sub">按同一标的查询；财报期末、披露日期和取数时间分别显示。不能替代历史时点证据。</p></div><div class="official-controls" aria-label="财报范围"><button type="button" class="outline" data-official="corporate" aria-controls="corporate-output" aria-pressed="false">年度财报与公告</button><button type="button" class="outline" data-official="corporate-quarter" aria-controls="corporate-output" aria-pressed="false">季度财报</button><button type="button" class="outline" data-official="corporate-events" aria-controls="corporate-output" aria-pressed="false">交易异动与资讯</button></div></header><div id="corporate-output"></div></section>';
  }
  function rows(v){
   if(!v)return [];
@@ -254,6 +279,36 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   return '<section class="pro-card"><h2>'+headings+'</h2>'+label(v)+(btc?(v.gaps?.length?'<p class="official-warn">返回序列有缺口，不画跨缺口连线，也不据此给出连续涨跌。</p>':''):'<p class="sub">不含当天；没有历史时点可用性证明，不能直接用作回测证据。</p>')+
   (rs.length?graph(rs,btc,cal)+calendarLine(cal)+'<div class="official-table"><table><thead><tr><th scope="col">'+(btc?'收盘时间':'交易日')+'</th><th scope="col">开</th><th scope="col">高</th><th scope="col">低</th><th scope="col">收</th></tr></thead><tbody>'+rs.slice().reverse().map(r=>'<tr>'+[r.t,r.o,r.h,r.l,r.c].map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>官方接口没有返回可展示的收盘记录。</p>')+'</section>';
  }
+ function derivativeTools(){
+  if(!derivativePage())return '';
+  return '<section class="pro-card corporate-card" aria-labelledby="btc-swap-title"><header><div><h2 id="btc-swap-title">永续合约观察</h2><p class="sub">OKX BTC/USDT 永续 · 与现货分开。只读取公开指标，不读取账户。</p></div><button type="button" class="outline" data-official="btc-derivatives" aria-controls="btc-swap-output">读取持仓量与资金费率</button></header><div id="btc-swap-output"></div></section>';
+ }
+ function paintDerivatives(){
+  const node=body.querySelector('#btc-swap-output'), button=body.querySelector('[data-official="btc-derivatives"]');
+  if(!node||!button)return;
+  button.disabled=!!derivativesRequest;
+  node.setAttribute('aria-busy',String(!!derivativesRequest));
+  if(derivativesRequest){node.innerHTML='<p class="sub" role="status">正在读取 OKX 永续指标…</p>';return;}
+  if(!derivativesResult){node.innerHTML='';return;}
+  if(derivativesResult.error){node.innerHTML='<p class="official-warn">'+esc(derivativesResult.error)+'。</p>';return;}
+  const v=derivativesResult.data, o=v.open_interest,f=v.funding;
+  const status=s=>({ok:'已返回',partial:'部分字段缺失',stale:'时间偏旧',unavailable:'暂不可用'})[s]||'暂不可用';
+  const dec=v=>typeof v==='string'&&/^[+-]?[0-9]{1,24}(?:[.][0-9]{1,20})?$/.test(v)?v:'—';
+  const statusLine=(item,title)=>'<h3>'+title+'</h3><p class="sub">'+esc(status(item.status))+(item.source_at?' · 源时间 '+esc(item.source_at):'')+'</p>';
+  const rate=v=>dec(v)==='—'?'—':esc(v)+'（比率）';
+  node.innerHTML='<div class="corporate-group">'+statusLine(o,'未平仓量')+
+   (['ok','partial'].includes(o.status)?'<p>'+esc(dec(o.contracts))+' 张 · '+esc(dec(o.btc))+' BTC · '+esc(dec(o.usd))+' USD</p>':'')+
+   '</div><div class="corporate-group">'+statusLine(f,'资金费率')+
+   (['ok','partial'].includes(f.status)?'<p>预计结算费率：'+rate(f.forecast_rate)+' · '+esc(f.settlement_at??'时间未提供')+'</p><p>上次已结算费率：'+rate(f.last_settled_rate)+'</p>':'')+
+   '<p class="sub">持仓量不是净多头；预计费率不等于实际结算。缺失项不记为零。</p></div>';
+ }
+ async function loadDerivatives(){
+  if(!derivativePage()||derivativesRequest)return;
+  const ctl=new AbortController();derivativesRequest=ctl;paintDerivatives();
+  const response=await one('btc_derivatives','',ctl.signal);
+  if(!derivativePage()||ctl.signal.aborted||derivativesRequest!==ctl)return;
+  derivativesRequest=null;derivativesResult=response;paintDerivatives();
+ }
  function paint(){
   const out=body.querySelector('#official-output');if(!out)return;
   const btc=kind==='crypto',q=results.a_quote?.data,v=results[btc?'btc_spot':'a_daily']?.data,rs=rows(v),valid=btc||stock.test(symbol);
@@ -265,7 +320,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    (q?'<section class="pro-card"><h2>官方报价</h2>'+label(q)+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':'<p>该代码暂无有效报价，不推断停牌或休市。</p>')+(q.source==='Galaxy AmazingData'?'<p class="sub">盘中快照，不是逐笔流式行情。</p>':'<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>')+'</section>':'')+
    (page()==='chat'&&valid?'<section class="pro-card"><h2>行情研究摘要</h2><p class="sub">只根据当前官方报价和已收 K 线生成固定格式摘要。不包含财报研判、模型投资建议或历史会话保存。</p><button type="button" class="outline" data-official="report" '+(loading?'disabled':'')+'>生成行情摘要</button>'+summary+'</section>':'')+
    series(v,rs,btc);
-  paintCorporate();paintBao();
+  paintCorporate();paintBao();paintDerivatives();
  }
  function watchTools(){
   const current=kind==='crypto'?'BTC-USDT':symbol;
@@ -287,7 +342,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   body.innerHTML='<div class="official-workspace"><header class="pro-title"><div class="eyebrow">'+pages[p]+' · 官方数据</div><h1 id="official-title" tabindex="-1">'+esc(name())+'</h1><p class="sub">'+(p==='profile'?'查看同一标的的报价与历史行情，按需读取财报和公告。':p==='chat'?'先选标的，再核对行情、财报和公告。开放问答与研报尚未接入。':'只显示官方来源的同一标的行情。')+'</p></header>'+
    '<div class="official-controls"><div class="toggle" aria-label="市场"><button type="button" data-official="stock" aria-pressed="'+(kind==='stock')+'">A 股</button><button type="button" data-official="crypto" aria-pressed="'+(kind==='crypto')+'">加密货币</button></div>'+
    (kind==='stock'?'<form id="official-stock-form"><label for="official-symbol">交易所代码</label><input id="official-symbol" aria-describedby="official-stock-help" autocomplete="off" maxlength="9" placeholder="如 600000.SH" value="'+esc(input)+'"><button type="submit" class="outline">打开标的</button><span id="official-stock-help" class="sub">代码含交易所后缀</span></form>':'')+
-   ((kind==='crypto'||stock.test(symbol))?'<button type="button" class="outline" data-official="refresh">刷新行情</button>':'')+'</div>'+(p==='watch'?watchTools():'')+'<div id="official-output" class="official-output"></div>'+baoTools()+corporateTools()+'</div>';
+   ((kind==='crypto'||stock.test(symbol))?'<button type="button" class="outline" data-official="refresh">刷新行情</button>':'')+'</div>'+(p==='watch'?watchTools():'')+'<div id="official-output" class="official-output"></div>'+baoTools()+corporateTools()+derivativeTools()+'</div>';
   paint();
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
   return true;
@@ -320,7 +375,10 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    }
    case 'refresh':if(!corporateRequest&&!baoRequest){validation='';load();}break;
    case 'corporate':loadCorporate();break;
+   case 'corporate-quarter':loadCorporate('quarterly');break;
+   case 'corporate-events':loadCorporate('events');break;
    case 'baostock':loadBao();break;
+   case 'btc-derivatives':loadDerivatives();break;
    case 'report':report=true;paint();body.querySelector('[data-official="report"]')?.focus();break;
   }
  });
