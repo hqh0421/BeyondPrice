@@ -198,7 +198,7 @@ def make_handler(
                 self._error(500, "LOCAL_ERROR", "本地服务暂时无法处理请求。", True)
             finally:
                 routine_read = self._op_route in {"/", "/static/*", "/api/v1/health", "/api/v1/ready",
-                                                 "/api/v1/ai-voice/stream/{id}/chunk"} or (
+                                                 "/api/v1/ai-voice/stream/{id}/chunk", "/api/v1/ai-research/turn"} or (
                     method == "GET" and self._op_route in {"/api/v1/jobs/{job_id}", "/api/v1/jobs/{job_id}/events"}
                 )
                 if operational and (self._op_status >= 400 or not routine_read):
@@ -310,7 +310,7 @@ def make_handler(
             tail = parts[2:]
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -407,6 +407,13 @@ def make_handler(
                 finally:
                     self.connection.settimeout(timeout)
                     voice_ingest.release()
+            if tail == ["ai-research", "turn"] and desktop_only:
+                try:
+                    if method != "GET" or qs.keys() != {"turn_id"} or len(qs["turn_id"]) != 1:
+                        raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+                    return 200, ai_research.turn_status(qs["turn_id"][0])
+                except ResearchProblem as exc:
+                    raise Problem(exc.status, exc.code, "未能读取投研请求状态。") from None
             if tail == ["ai-research", "history"] and desktop_only:
                 if method != "GET" or qs not in ({}, {"saved": ["1"]}):
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持读取本机历史。")
@@ -492,7 +499,12 @@ def make_handler(
                         request = self._read_json(strict=True, max_bytes=4096)
                     finally:
                         self.connection.settimeout(timeout)
+                    turn_id = request.get("turn_id")
+                    if isinstance(turn_id, str) and re.fullmatch(r"[0-9a-f]{32}", turn_id):
+                        self._correlate({"run_id": turn_id})
                     result = ai_research.run(request)
+                    if result.get("state") == "pending":
+                        return 202, result
                     self._correlate({"run_id": result["item"]["id"]})
                     return 200, result
                 except TimeoutError:

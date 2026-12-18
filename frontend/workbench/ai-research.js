@@ -4,6 +4,19 @@ window.MakeAIResearch=function(){
  const ticker=/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/;
  const unscopedSymbol=symbol=>symbol==='EDUCATION'||symbol==='GENERAL';
  const persistedId=/^[a-f0-9]{32}$/;
+ const pendingKey='beyondprice.research.pending-turn.v1';
+ function readPending(){
+  try{const id=localStorage.getItem(pendingKey);return persistedId.test(id??'')?id:null;}catch{return null;}
+ }
+ let pendingId=readPending();
+ function rememberTurn(id){
+  try{
+   if(id===null)localStorage.removeItem(pendingKey);
+   else localStorage.setItem(pendingKey,id);
+   pendingId=id;
+   return true;
+  }catch{return false;}
+ }
  let current=null, profileCache=null, profilePending=null, historyDrawer=null, historySelection=null;
  const states=new Map();
  const el=(tag,value,css)=>{const n=document.createElement(tag);if(value!=null)n.textContent=String(value);if(css)n.className=css;return n;};
@@ -56,6 +69,7 @@ window.MakeAIResearch=function(){
    UNSUPPORTED:t('模型服务返回了无法识别的格式，未作为报告保存。','The reply format was not supported, so it was not saved as a report.'),
   };
   if(typeof code==='string'&&code.startsWith('AI_RESEARCH_MODEL_')&&Object.hasOwn(modelIssues,modelState))return modelIssues[modelState];
+  if(code==='AI_RESEARCH_TURN_UNCERTAIN')return t('无法确认模型是否已处理这次请求，未再调用模型。','The model may already have processed this request. It was not replayed.');
   if(e?.name==='TimeoutError'||e?.name==='TypeError')return t('连接中断，暂不能确认模型是否收到请求。先查看历史和用量，避免重复发送。','The connection was interrupted. Check history and usage before resending; the model may already have received the request.');
   if(code&&/MODEL.*(?:NOT_CONFIGURED|INVALID|MISSING|UNAVAILABLE)|PROFILE/.test(code))return t('没有收到可用的模型回复。问题已保留，未自动重试。','No usable model reply was received. Your question was kept and was not retried.');
   if(code==='AI_RESEARCH_INVALID_RESULT')return t('模型返回了内容，但未通过本机报告校验。结果未保存，建议先核对用量。','The model returned content, but the report failed local validation. It was not saved; check usage before resending.');
@@ -239,10 +253,42 @@ window.MakeAIResearch=function(){
   s.modelChoice.hidden=!available;
   s.setup.hidden=available||loading||failed;
   s.reload.hidden=!failed;
-  s.send.disabled=s.busy||loading||!available||!s.question.value.trim();
+  s.send.disabled=s.busy||!!pendingId||loading||!available||!s.question.value.trim();
   s.send.textContent=s.busy?t('研究中…','Researching…'):t('发送','Send');
   s.reload.disabled=s.busy;
   s.voice?.setBusy(s.busy);
+  s.turnActions.hidden=!pendingId||s.busy;
+  s.turnActions.querySelectorAll('button').forEach(b=>b.disabled=!!s.recovering);
+ }
+ function showTurn(s,row){
+  if(!(ticker.test(row?.symbol??'')||unscopedSymbol(row?.symbol))||!normalized(row,row.symbol))throw fail('INVALID_RESPONSE');
+  s.failedTurn=null;s.freeReport=row;
+  s.status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Partial reply saved. No continuation was sent.'):t('已找到这次研究的结果。','This research result was recovered.');
+  history(s);
+ }
+ function clearTurn(id){
+  if(pendingId!==id||readPending()!==id)return;
+  rememberTurn(null);if(current)controls(current);
+ }
+ async function recoverTurn(s,id){
+  if(!id||s.recovering)return false;
+  s.recovering=true;controls(s);
+  try{
+   const result=await request(endpoint+'/turn?turn_id='+encodeURIComponent(id));
+   if(pendingId!==id||readPending()!==id)return false;
+   if(result?.state==='completed'){showTurn(s,result.item);clearTurn(id);return true;}
+   if(result?.state==='failed'){
+    const why=message(fail(result.code||'INVALID_RESPONSE'));
+    s.failedTurn={question:s.pendingQuestion||t('上一次发送','Previous request'),message:why};
+    s.status.textContent=t('已查到失败结果，没有重新调用模型。','Failure recovered; the model was not called again.');
+    if(result.code!=='AI_RESEARCH_TURN_UNCERTAIN')clearTurn(id);
+    history(s);return true;
+   }
+   s.status.textContent=t('上一次研究还未确认完成。可以查询结果，查询不会重新调用模型。','The previous request is not confirmed complete. Checking again does not call the model.');
+  }catch{
+   if(pendingId===id)s.status.textContent=t('还无法确认上次结果。先查询结果，不要重复发送。','The previous result is not confirmed yet. Check its result rather than resending.');
+  }finally{s.recovering=false;controls(s);}
+  return false;
  }
  async function profiles(s,force=false){
   s.profileState='loading';controls(s);s.reload.disabled=true;
@@ -282,7 +328,11 @@ window.MakeAIResearch=function(){
   const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
   const status=el('p',null,'sub');status.setAttribute('role','status');
   const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar');
-  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
+  const turnActions=el('div',null,'bp-chat-turn-actions');
+  const recoverButton=button(t('查询上次结果','Check last request'),'bp-chat-utility');
+  const dismissButton=button(t('不再等待','Stop waiting'),'bp-chat-utility');
+  turnActions.append(recoverButton,dismissButton);
+  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,turnActions,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
@@ -292,7 +342,7 @@ window.MakeAIResearch=function(){
   sendActions.append(send);
   bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(el('p',t('将问题和可用的公开资料发给所选模型，不发送附件或账户信息。','Sends your question and any available public evidence to the selected model, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status);
+  foot.append(el('p',t('将问题和可用的公开资料发给所选模型，不发送附件或账户信息。','Sends your question and any available public evidence to the selected model, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status,turnActions);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
   if(s.voice?.preview)entry.append(s.voice.preview);
@@ -312,17 +362,23 @@ window.MakeAIResearch=function(){
   }
 
   section.append(actions,area,composer);
+  recoverButton.addEventListener('click',()=>void recoverTurn(s,pendingId));
+  dismissButton.addEventListener('click',()=>{
+   if(s.busy||s.recovering||!pendingId)return;
+   if(!window.confirm(t('上一次请求可能已计费。不再等待不会取消模型请求，也不会重发。确定清除等待标记？','The previous request may have been billed. Stopping the wait does not cancel or resend it. Clear the pending indicator?')))return;
+   clearTurn(pendingId);s.status.textContent=t('已停止等待，没有发起新请求。','Stopped waiting. No new request was sent.');
+  });
   question.addEventListener('input',()=>{status.textContent='';controls(s);});
   picker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
-  const canSend=()=>current===s&&section.isConnected&&!s.busy&&s.profileState==='loaded'&&picker.value&&question.value.trim();
+  const canSend=()=>current===s&&section.isConnected&&!s.busy&&!pendingId&&!readPending()&&s.profileState==='loaded'&&picker.value&&question.value.trim();
   question.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();form.requestSubmit();}});
   form.addEventListener('submit',async e=>{
    e.preventDefault();
    if(!canSend())return;
    const profile=profileCache?.profiles.find(p=>p.id===picker.value);
    if(!profile||!ready(profile))return;
-   const value=question.value.trim();
+   const value=question.value.trim();let turnId=null;
    s.failedTurn=null;
    s.busy=true;question.readOnly=true;
    status.textContent=t('正在查找可用公开资料…','Checking for available public evidence…');controls(s);
@@ -335,35 +391,25 @@ window.MakeAIResearch=function(){
     if(result?.status==='resolved'){
      try{symbols=subjects(result,result.symbol);symbol=result.symbol;}catch{/* optional evidence match is not a send requirement */}
     }
+    turnId=globalThis.crypto?.randomUUID?.().replaceAll('-','');
+    if(!persistedId.test(turnId??'')||readPending()||!rememberTurn(turnId)){
+     status.textContent=t('无法安全记录本次请求，尚未发送。','Could not safely track this request. Nothing was sent.');return;
+    }
     s.pendingQuestion=value;
     status.textContent=symbol==='GENERAL'?t('开放研究 · 交给模型分析','Open research · analyzing with model'):
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):t('研究范围：'+symbols.join(' / '),'Scope: '+symbols.join(' / '));
     history(s);
-    let r;
-    try{r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id});}
-    catch(e){
-     if(unscopedSymbol(symbol)||e.code!=='AI_RESEARCH_NO_EVIDENCE'||current!==s||!section.isConnected)throw e;
-     symbol='GENERAL';symbols=[];
-     status.textContent=t('暂无可核验的标的数据，继续做开放研究。','No verified instrument data available. Continuing as open research.');
-     r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id});
-    }
-    if(!normalized(r?.item,symbol))throw fail('INVALID_RESPONSE');
-    s.pendingQuestion='';question.value='';
-    const row={...r.item,symbols:Array.isArray(r.item.symbols)?r.item.symbols:symbols};
-    if(unscopedSymbol(symbol))s.freeReport=row;
-    else if(symbol===s.symbol){
-     if(s.latest&&!s.items.some(x=>x.id===s.latest.id))s.items.unshift(s.latest);
-     s.latest=row;void loadHistory(s,true);
-    }else if(current===s&&section.isConnected){
-     historySelection={symbol,id:row.id,row};
-     document.dispatchEvent(new CustomEvent('bp:research-select-history',{detail:{symbol,id:row.id}}));
-    }else{
-     const other=states.get(symbol);
-     if(other){other.latest=row;void loadHistory(other,true);}
-    }
+    const r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId});
+    if(r?.state==='pending'){await recoverTurn(s,turnId);return;}
+    if(!normalized(r?.item,r?.item?.symbol))throw fail('INVALID_RESPONSE');
+    s.pendingQuestion='';question.value='';const row=r.item;
+    showTurn(s,row);clearTurn(turnId);
     status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Saved the partial reply without automatically continuing.'):t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
    }catch(err){
-    if(s.pendingQuestion){
+    if(turnId&&pendingId===turnId){
+     const done=await recoverTurn(s,turnId);
+     if(done&&s.freeReport&&!s.failedTurn&&question.value.trim()===value)question.value='';
+    }else if(s.pendingQuestion){
      s.failedTurn={question:s.pendingQuestion,message:message(err)};
      status.textContent=t('草稿已保留。','Draft kept.');
     }else status.textContent=message(err);
@@ -375,6 +421,10 @@ window.MakeAIResearch=function(){
  document.addEventListener('bp:model-profiles-changed',()=>{
   profileCache=null;
   for(const s of states.values())s.refreshProfiles=true;
+ });
+ window.addEventListener('storage',e=>{
+  if(e.key!==pendingKey)return;
+  pendingId=readPending();if(current)controls(current);
  });
  document.addEventListener('bp:research-open-saved-reviews',()=>{
   const trigger=current?.section.querySelector('.bp-chat-history-trigger');
@@ -396,6 +446,9 @@ window.MakeAIResearch=function(){
   }
   if(current&&current!==s)current.voice?.stop();
   host.append(s.section);current=s;controls(s);
+  if(pendingId&&!s.busy&&!s.recoveryChecked){
+   s.recoveryChecked=true;void recoverTurn(s,pendingId);
+  }
   if(historySelection?.symbol===s.symbol){s.selectedReport=historySelection.row;history(s);}
  }};
 };

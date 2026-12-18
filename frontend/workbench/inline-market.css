@@ -50,6 +50,7 @@
 .bp-research-failure{border-left:3px solid #94574c;background:#faf6f3;border-radius:7px;padding:11px 13px}
 .bp-research-failure p{margin-top:3px}
 .bp-research-incomplete{padding:7px 9px;border:1px solid #ded5ce;border-radius:6px;background:#faf6f3;color:#62534b;font-size:12px}
+.bp-chat-turn-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 /* Research composer: the welcome and entry belong together; history keeps its bottom composer. */
 .bp-chat-workspace{width:100%;min-width:0}
 .bp-ai-research{position:relative;padding-top:38px}

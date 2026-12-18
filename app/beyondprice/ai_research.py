@@ -1,11 +1,12 @@
 """Read-only, evidence-based and open-ended research conversations."""
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import sqlite3
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from uuid import uuid4
 
 from .live import HiThinkError, LiveError, OKXPublicError
@@ -122,6 +123,8 @@ class AiResearch:
         self.db = workspace / "ai-research.sqlite3"
         self.live, self.models = live, models
         self.inflight = BoundedSemaphore(2)
+        self._turn_lock = Lock()
+        self._active_turns = set()
 
     def _db(self):
         conn = sqlite3.connect(self.db, timeout=3)
@@ -133,6 +136,11 @@ class AiResearch:
             conn.execute("CREATE TABLE IF NOT EXISTS ai_report_symbols(report_id TEXT NOT NULL,symbol TEXT NOT NULL,"
                          " PRIMARY KEY(report_id,symbol))")
             conn.execute("CREATE INDEX IF NOT EXISTS ai_subject ON ai_report_symbols(symbol)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS ai_turns("
+                "id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,"
+                " error_status INTEGER, error_code TEXT, created_at TEXT NOT NULL)"
+            )
             return conn
         except Exception:
             conn.close()
@@ -183,9 +191,74 @@ class AiResearch:
                 saved = None
             return {"item": {**json.loads(row[0]), "review_saved_at": saved}}
 
+    def _read_turn(self, conn, turn_id, *, fingerprint=None):
+        row = conn.execute(
+            "SELECT t.fingerprint,t.state,t.error_status,t.error_code,r.record"
+            " FROM ai_turns t LEFT JOIN ai_reports r ON r.id=t.id WHERE t.id=?", (turn_id,),
+        ).fetchone()
+        if not row:
+            return None
+        digest, state, status, code, record = row
+        if fingerprint is not None and digest != fingerprint:
+            raise ResearchProblem(409, "AI_RESEARCH_TURN_CONFLICT")
+        if state == "completed" and record:
+            return {"state": state, "item": {**json.loads(record), "review_saved_at": None}}
+        if state == "pending" and turn_id in self._active_turns:
+            return {"state": state}
+        # A crash or lost persistence can leave a claimed turn unresolved. We cannot
+        # establish whether it was billed and must never submit it to a model again.
+        status, code = status or 409, code or "AI_RESEARCH_TURN_UNCERTAIN"
+        if fingerprint is not None:
+            raise ResearchProblem(status, code)
+        return {"state": "failed", "code": code}
+
+    def turn_status(self, turn_id):
+        if not isinstance(turn_id, str) or not _REPORT_ID.fullmatch(turn_id):
+            raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+        with self._turn_lock, closing(self._db()) as conn:
+            result = self._read_turn(conn, turn_id)
+        if result is None:
+            raise ResearchProblem(404, "AI_RESEARCH_TURN_NOT_FOUND")
+        return result
+
+    def _claim_turn(self, turn_id, fingerprint):
+        with self._turn_lock, closing(self._db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = self._read_turn(conn, turn_id, fingerprint=fingerprint)
+            if existing is not None:
+                return existing
+            if (conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000
+                    or conn.execute("SELECT count(*) FROM ai_turns").fetchone()[0] >= 20000):
+                raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+            if not self.inflight.acquire(blocking=False):
+                raise ResearchProblem(429, "AI_RESEARCH_BUSY")
+            try:
+                conn.execute(
+                    "INSERT INTO ai_turns VALUES (?,?, 'pending',NULL,NULL,?)",
+                    (turn_id, fingerprint, datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+                self._active_turns.add(turn_id)
+            except BaseException:
+                self.inflight.release()
+                raise
+            return None
+
+    def _fail_turn(self, turn_id, status, code):
+        # If the DB write itself fails, keep the durable claim and expose uncertainty
+        # rather than allowing another model submission.
+        try:
+            with closing(self._db()) as conn, conn:
+                conn.execute(
+                    "UPDATE ai_turns SET state='failed', error_status=?, error_code=?"
+                    " WHERE id=? AND state='pending'", (status, code, turn_id),
+                )
+        except sqlite3.Error:
+            pass
+
     def run(self, data):
         required = {"symbol", "profile_id", "question"}
-        if not isinstance(data, dict) or not (required <= data.keys() <= required | {"symbols"}):
+        if not isinstance(data, dict) or not (required <= data.keys() <= required | {"symbols", "turn_id"}):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         symbol, profile, question = _symbol(data["symbol"]), data["profile_id"], data["question"]
         subjects = data.get("symbols", [] if symbol in _UNSCOPED else [symbol])
@@ -196,26 +269,46 @@ class AiResearch:
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         if not isinstance(profile, str) or not _PROFILE.fullmatch(profile) or not _safe_text(question, 500):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
-        if not self.inflight.acquire(blocking=False):
+        turn_id = data.get("turn_id")
+        if "turn_id" in data and (not isinstance(turn_id, str) or not _REPORT_ID.fullmatch(turn_id)):
+            raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+        question = question.strip()
+        use_tools = symbol not in _UNSCOPED and "symbols" in data
+        if turn_id is not None:
+            fingerprint = sha256(json.dumps(
+                [symbol, subjects, profile, question, use_tools], ensure_ascii=False, separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+            existing = self._claim_turn(turn_id, fingerprint)
+            if existing is not None:
+                return existing
+        elif not self.inflight.acquire(blocking=False):
             raise ResearchProblem(429, "AI_RESEARCH_BUSY")
         try:
-            # Do not query market providers or spend tokens when local retention is unavailable.
-            with closing(self._db()) as conn:
-                if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
-                    raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+            if turn_id is None:
+                # Do not query providers or spend tokens when retention is unavailable.
+                with closing(self._db()) as conn:
+                    if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
+                        raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+            request_id = turn_id or uuid4().hex
             tool_trace = []
-            if symbol in _UNSCOPED:
-                evidence = []
-            elif "symbols" in data:
-                from .ai_public_tools import collect_public_tools
-                evidence, tool_trace = collect_public_tools(self.live, subjects, question.strip(), self.models,
-                                                             lambda: uuid4().hex)
-                if not evidence:
-                    raise ResearchProblem(503, "AI_RESEARCH_NO_EVIDENCE")
-            else:
-                evidence = _facts(self.live, symbol)
-                tool_trace = ["public_quote"]
-            request_id = uuid4().hex
+            try:
+                if symbol in _UNSCOPED:
+                    evidence = []
+                elif use_tools:
+                    from .ai_public_tools import collect_public_tools
+                    evidence, tool_trace = collect_public_tools(
+                        self.live, subjects, question, self.models, profile,
+                        lambda: f"{turn_id}:planner" if turn_id else uuid4().hex,
+                    )
+                    if not evidence:
+                        raise ResearchProblem(503, "AI_RESEARCH_NO_EVIDENCE")
+                else:
+                    evidence = _facts(self.live, symbol)
+                    tool_trace = ["public_quote"]
+            except ResearchProblem as exc:
+                if turn_id is None or exc.code != "AI_RESEARCH_NO_EVIDENCE":
+                    raise
+                symbol, subjects, evidence = "GENERAL", [], []
             prompt = json.dumps({"symbol": symbol, "symbols": subjects, "question": question.strip(), "evidence": evidence},
                                 ensure_ascii=False, separators=(",", ":"))
             try:
@@ -260,6 +353,23 @@ class AiResearch:
                     raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
                 conn.execute("INSERT INTO ai_reports VALUES (?,?,?)", (request_id, symbol, json.dumps(row, ensure_ascii=False)))
                 conn.executemany("INSERT INTO ai_report_symbols VALUES (?,?)", ((request_id, s) for s in subjects))
-            return {"item": {**row, "review_saved_at": None}}
+                if turn_id is not None:
+                    updated = conn.execute("UPDATE ai_turns SET state='completed' WHERE id=? AND state='pending'",
+                                           (turn_id,))
+                    if updated.rowcount != 1:
+                        raise ResearchProblem(409, "AI_RESEARCH_TURN_UNCERTAIN")
+            return {**({"state": "completed"} if turn_id else {}), "item": {**row, "review_saved_at": None}}
+        except ResearchProblem as exc:
+            if turn_id is not None:
+                self._fail_turn(turn_id, exc.status, exc.code)
+            raise
+        except Exception:
+            if turn_id is not None:
+                self._fail_turn(turn_id, 500, "AI_RESEARCH_TURN_UNCERTAIN")
+                raise ResearchProblem(500, "AI_RESEARCH_TURN_UNCERTAIN") from None
+            raise
         finally:
+            if turn_id is not None:
+                with self._turn_lock:
+                    self._active_turns.discard(turn_id)
             self.inflight.release()
