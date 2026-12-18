@@ -10,6 +10,7 @@ import re
 import sqlite3
 from threading import Lock, RLock
 from time import monotonic
+from uuid import uuid4
 
 from .data.ashare_failover import AShareStandby
 from .data.baostock_daily import BaoStockDailyError, read_daily
@@ -237,6 +238,7 @@ class LiveSources:
         self._config_lock, self._config_revision = RLock(), 0
         self._managed = {"hithink": self.hithink, "okx_public": self.okx, "okx_read": self.account}
         self._session_override = set()
+        self._okx_accounts = {}
 
     def status(self):
         with self._config_lock:
@@ -245,6 +247,50 @@ class LiveSources:
                     "market_capture": self.tape is not None,
                     "galaxy_quote_standby_configured": bool(self._galaxy_dir and Path(self._galaxy_dir).is_dir()),
                     "baostock_daily": bool(self._baostock_path and Path(self._baostock_path).is_file())}
+
+    def accounts(self):
+        with self._config_lock:
+            items = [{"id": key, "label": value[0], "region": value[1], "managed": False}
+                     for key, value in self._okx_accounts.items()]
+            if self.account is not None:
+                items.insert(0, {"id": "default", "label": "现有只读账户",
+                                 "region": None, "managed": True})
+            return {"accounts": items, "volatile": True}
+
+    def configure_account(self, body):
+        fields = {"add": {"label", "region", "api_key", "api_secret", "passphrase"},
+                  "replace": {"id", "label", "region", "api_key", "api_secret", "passphrase"},
+                  "remove": {"id"}, "rename": {"id", "label"}}
+        action = body.get("action")
+        if not isinstance(action, str) or action not in fields or set(body) != {"action"} | fields[action]:
+            raise LiveError("LIVE_SETTINGS_INVALID")
+        key = body.get("id")
+        label = body.get("label")
+        if action != "remove":
+            if not isinstance(label, str) or not (1 <= len(label.strip()) <= 40) or not label.isprintable():
+                raise LiveError("LIVE_SETTINGS_INVALID")
+            label = label.strip()
+        try:
+            client = (OKXReadAccount(**{k: body[k] for k in ("region", "api_key", "api_secret", "passphrase")})
+                      if action in ("add", "replace") else None)
+        except OKXAccountError:
+            raise LiveError("LIVE_SETTINGS_INVALID") from None
+        with self._config_lock:
+            if action == "add":
+                if len(self._okx_accounts) >= 10:
+                    raise LiveError("LIVE_SETTINGS_INVALID")
+                key = uuid4().hex
+            elif not isinstance(key, str) or key not in self._okx_accounts:
+                raise LiveError("LIVE_SETTINGS_INVALID")
+            if action == "remove":
+                del self._okx_accounts[key]
+            elif action == "rename":
+                _, region, old = self._okx_accounts[key]
+                self._okx_accounts[key] = (label, region, old)
+            else:
+                self._okx_accounts[key] = (label, body["region"], client)
+            self._config_revision += 1
+            return self.accounts()
 
     def settings(self):
         with self._config_lock:
@@ -310,10 +356,13 @@ class LiveSources:
             self._check_revision(revision)
         return result
 
-    def query(self, action, symbol=None):
+    def query(self, action, symbol=None, *, account_id=None):
         with self._config_lock:
             revision = self._config_revision
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
+            if action == "okx_balance" and account_id not in (None, "default"):
+                selected = self._okx_accounts.get(account_id) if isinstance(account_id, str) else None
+                account = selected[2] if selected else None
         if action == "okx_balance":
             if not account:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
@@ -324,7 +373,7 @@ class LiveSources:
             balances = account.balances()
             with self._config_lock:
                 self._check_revision(revision)
-                return balances
+                return {**balances, "account_id": account_id} if account_id is not None else balances
         if action == "btc_derivatives":
             if not okx:
                 raise LiveError("OKX_PUBLIC_NOT_ENABLED")

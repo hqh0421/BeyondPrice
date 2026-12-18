@@ -254,7 +254,7 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "status"], ["live", "query"],
+                ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if tail in (["ticker-search"], ["ticker-labels"]):
@@ -283,11 +283,12 @@ def make_handler(
                     return 200, filing_version(qs["symbol"][0], qs["as_of"][0])
                 except ValueError:
                     raise Problem(422, "INVALID_REQUEST", "标的或截止日期无效。") from None
-            if tail == ["live", "settings"]:
+            if tail in (["live", "settings"], ["live", "accounts"]):
+                accounts = tail[1] == "accounts"
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "设置接口不接受查询参数。")
                 if method == "GET":
-                    return 200, live.settings()
+                    return 200, (live.accounts() if accounts else live.settings())
                 if method == "POST":
                     origin = self.headers.get("Origin", "")
                     host = self.headers.get("Host", "")
@@ -299,7 +300,7 @@ def make_handler(
                     try:
                         self.connection.settimeout(5)
                         body = self._read_json(strict=True, max_bytes=4096)
-                        return 200, live.configure(body)
+                        return 200, (live.configure_account(body) if accounts else live.configure(body))
                     except TimeoutError:
                         raise Problem(408, "INVALID_BODY", "本机设置请求超时。") from None
                     except LiveError:
@@ -315,13 +316,21 @@ def make_handler(
                 body = self._read_json(strict=True)
                 action = body.get("action")
                 if (not isinstance(action, str) or set(body) !=
-                        ({"action", "symbol"} if action in ({"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS) else {"action"})):
+                        ({"action", "symbol"} if action in ({"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS) else {"action", "account_id"} if action == "okx_balance" and "account_id" in body
+                         else {"action"})):
                     raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
+                account_id = body.get("account_id")
+                if "account_id" in body:
+                    host = self.headers.get("Host", "")
+                    if self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                        raise Problem(403, "CROSS_ORIGIN", "请在本机账户连接页操作。")
+                    if not isinstance(account_id, str) or len(account_id) > 32 or not account_id:
+                        raise Problem(422, "LIVE_INVALID_ACTION", "账户标识无效。")
                 public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:
-                    result = live.query(action, body.get("symbol"))
+                    result = live.query(action, body.get("symbol"), account_id=account_id)
                     if public_market:
                         quality = ("failure" if result.get("status") == "unavailable" else
                                    "partial" if result.get("status") == "partial" else

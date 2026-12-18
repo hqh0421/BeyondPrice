@@ -3,8 +3,7 @@
   const endpoint = '/api/v1/live/settings';
   const providers = {
     hithink: ['同花顺', 'A 股行情与研究数据', 'A', 'hithink_market'],
-    okx_public: ['OKX 公共行情', '加密货币 · BTC/USDT 现货 K 线', 'K', 'okx_public'],
-    okx_read: ['OKX 只读账户', '账户授权 · BTC 与 USDT 余额', '◎', 'okx_read_account']
+    okx_public: ['OKX 公共行情', '加密货币 · BTC/USDT 现货 K 线', 'K', 'okx_public']
   };
   const origins = {session:'本次服务设置', managed:'部署端设置', none:'无启动配置'};
   let requested = null;
@@ -19,12 +18,11 @@
     const q=s=>root.querySelector(s);
     const row=(key)=>{
       const [name,desc,mark]=providers[key];
-      const fields=key==='hithink'?field('key','行情 API Key'):key==='okx_public'?'<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 BTC/USDT 公共行情</label>':
-        '<label>账户注册站点<select name="region"><option value="global">全球站</option><option value="us-au">美国 / 澳大利亚站</option><option value="eea">欧洲经济区站</option></select></label>'+field('api_key','API Key')+field('api_secret','Secret Key')+field('passphrase','Passphrase');
-      const help=key==='hithink'?'行情密钥不授予券商账户权限。':key==='okx_public'?'无需账户或密钥。关闭后不再通过这一来源取行情。':'仅使用 Read 权限。请勿提供交易或提现密钥；保存不会读取余额。';
+      const fields=key==='hithink'?field('key','行情 API Key'):'<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 BTC/USDT 公共行情</label>';
+      const help=key==='hithink'?'行情密钥不授予券商账户权限。':'无需账户或密钥。关闭后不再通过这一来源取行情。';
       return '<article class="bp-pref-source"><button type="button" class="bp-pref-row" data-pref-open="'+key+'" aria-expanded="false" aria-controls="pref-'+key+'"><span class="bp-pref-mark" aria-hidden="true">'+mark+'</span><span class="bp-pref-identity"><strong>'+name+'</strong><small>'+desc+'</small></span><span class="bp-pref-tag" data-pref-origin="'+key+'">状态待查</span><span class="bp-pref-chevron" aria-hidden="true">›</span></button><form hidden id="pref-'+key+'" data-pref-form="'+key+'" autocomplete="off"><p class="bp-pref-help">'+help+'</p><div class="bp-pref-fields">'+fields+'</div><div class="bp-pref-actions"><button type="submit">保存'+(key==='hithink'?'行情密钥':key==='okx_public'?'行情开关':'只读配置')+'</button><button type="button" data-pref-close>取消</button><button type="button" class="bp-pref-reset" data-pref-reset="'+key+'">恢复启动配置</button></div><p class="bp-pref-help" data-pref-scope="'+key+'"></p></form></article>';
     };
-    root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>行情来源</h2><p>选择来源，查看配置或更新密钥。</p></div><button type="button" data-pref-refresh>刷新状态</button></div>'+row('hithink')+row('okx_public')+'<details class="bp-pref-backup"><summary>备用来源与行情留存</summary><dl><div><dt>银河 · 盘中快照</dt><dd data-pref-galaxy>待查</dd></div><div><dt>BaoStock · 盘后日线</dt><dd data-pref-bao>待查</dd></div><div><dt>行情留存</dt><dd data-pref-capture>待查</dd></div></dl></details></section><section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>账户授权</h2><p>独立于行情。只有你主动读取时才查询余额。</p></div><button type="button" data-page="connections" data-account-target="okx">查看账户连接 ›</button></div>'+row('okx_read')+'</section><div class="bp-pref-footer"><p>密钥不会回显或存入浏览器。此处更改在刷新后保留，重启服务后恢复部署端设置。</p><p data-pref-status role="status" aria-live="polite"></p></div>';
+    root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>行情来源</h2><p>选择来源，查看配置或更新密钥。</p></div><button type="button" data-pref-refresh>刷新状态</button></div>'+row('hithink')+row('okx_public')+'<details class="bp-pref-backup"><summary>备用来源与行情留存</summary><dl><div><dt>银河 · 盘中快照</dt><dd data-pref-galaxy>待查</dd></div><div><dt>BaoStock · 盘后日线</dt><dd data-pref-bao>待查</dd></div><div><dt>行情留存</dt><dd data-pref-capture>待查</dd></div></dl></details></section><div class="bp-pref-footer"><p>密钥不会回显或存入浏览器。此处更改在刷新后保留，重启服务后恢复部署端设置。</p><p data-pref-status role="status" aria-live="polite"></p></div>';
     const status=q('[data-pref-status]');
     function announce(msg,bad=false){status.textContent=msg;status.dataset.error=String(bad);}
     function controls(){
@@ -90,7 +88,7 @@
       const passwords=[...f.querySelectorAll('input[type=password]')];
       const invalid=passwords.find(i=>!i.value.trim());if(invalid){invalid.focus();announce('请填写有效的密钥字段。',true);return;}
       const v=new FormData(f),k=f.dataset.prefForm;
-      const payload=k==='hithink'?{action:'set_hithink',key:v.get('key').trim()}:k==='okx_public'?{action:'set_okx_public',enabled:v.has('enabled')}:{action:'set_okx_read',region:v.get('region'),api_key:v.get('api_key').trim(),api_secret:v.get('api_secret'),passphrase:v.get('passphrase'),simulated:false};
+      const payload=k==='hithink'?{action:'set_hithink',key:v.get('key').trim()}:{action:'set_okx_public',enabled:v.has('enabled')};
       passwords.forEach(i=>i.value='');void update(payload);
     });
     show(requested,!!requested);requested=null;void update();

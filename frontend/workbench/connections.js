@@ -1,62 +1,79 @@
 'use strict';
 window.MakeResearchConnections=function({body}){
- const choices={okx:['OKX','加密货币 · 只读账户','◎'],hithink:['同花顺','A 股 · 数据服务','A']};
- const esc=v=>String(v??'未提供').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let chosen='okx',state=null,balance=null,statusMsg='',balanceMsg='',statusTask=null,readTask=null;
+ const regions={global:'全球站', 'us-au':'美国 / 澳大利亚站', eea:'欧洲经济区站'};
+ const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let list=[], selected='', editing='', notice='', balance=null, busy=null, provider='okx', ready=false;
  const slot=()=>body.querySelector('[data-account-live]');
- function cancel(){statusTask?.abort();readTask?.abort();statusTask=readTask=null;state=balance=null;statusMsg=balanceMsg='';}
- async function query(path,signal,payload){
-  const r=await fetch('/api/v1/live/'+path,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal,...(payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});
-  if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error(String(r.status));}return r.json();
- }
- const stateLabel=k=>!state?(statusMsg?'状态未知':'读取中'):k==='hithink'?'券商未接入':(state.okx_read_account?(balance?'本次已读取':'已配置，未验证'):'未配置');
- function paint(){
-  const out=slot();if(!out)return;const stock=chosen==='hithink',configured=!!state?.okx_read_account;
-  body.querySelectorAll('[data-conn-summary]').forEach(el=>el.textContent=stateLabel(el.dataset.connSummary));
-  const btn=(target,label)=>'<button type="button" class="outline" data-page="preferences" data-pref-target="'+target+'">'+label+'</button>';
-  const next=stock?'同花顺提供行情，不是 A 股资金账户':balance?'本次读取的账户余额':configured?'只读配置已就绪':'先配置 OKX 只读密钥';
-  const detail=stock?'可以用行情密钥查询 A 股行情和财报。券商资金、持仓、成交目前均未接入。':balance?'这是一次主动查询的结果，不会自动更新。':configured?'点击后才会核验密钥权限、查询 BTC 与 USDT。仅有配置并不代表已连通。':'行情无需账户。若要查看自己的余额，请使用只读 API Key、Secret Key 和 Passphrase。';
-  let html='<div class="conn-meta"><span class="conn-kicker">'+(stock?'A 股 / 数据服务':'加密货币 / 账户授权')+'</span><span class="conn-chip">'+stateLabel(chosen)+'</span></div><h2>'+choices[chosen][0]+'</h2><div class="conn-stage"><h3>'+(!state?'连接状态':next)+'</h3><p>'+(state?detail:esc(statusMsg||'正在读取本机配置，不会访问交易账户。'))+'</p><div class="conn-actions">';
-  if(!state){if(!statusTask)html+='<button type="button" class="outline" data-conn-refresh>重新读取状态</button>';}
-  else if(stock){html+=btn('hithink',state.hithink_market?'管理行情配置':'配置行情密钥');}
-  else{if(configured)html+='<button type="button" class="primary" data-conn-read '+(readTask?'disabled':'')+'>'+(readTask?'正在读取…':balance?'重新读取余额':'读取只读余额')+'</button>';html+=btn('okx_read',configured?'管理只读密钥':'配置只读密钥');}
-  html+='</div><p class="conn-status" role="status" aria-live="polite">'+esc(stock?'':balanceMsg)+'</p></div>';
-  if(!stock&&balance){
-   html+='<div class="conn-results"><div class="conn-result-head"><b>余额明细</b><small>读取于 '+esc(balance.retrieved_at)+'</small></div>';
-   html+=balance.balances.length?'<div class="conn-scroll"><table><thead><tr><th scope="col">币种</th><th scope="col">权益</th><th scope="col">可用</th><th scope="col">来源更新时间</th></tr></thead><tbody>'+balance.balances.map(r=>'<tr><th scope="row">'+esc(r.currency)+'</th><td>'+esc(r.equity)+'</td><td>'+esc(r.available)+'</td><td>'+esc(r.provider_updated_at)+'</td></tr>').join('')+'</tbody></table></div>':'<p>本次未返回 BTC 或 USDT 记录。不代表账户资产为零。</p>';html+='</div>';
+ const active=()=>list.find(a=>a.id===selected);
+ const button=(action,label,primary=false)=>'<button type="button" data-conn-action="'+action+'"'+(primary?' class="primary"':'')+(busy?' disabled':'')+'>'+label+'</button>';
+ function paint(focus){
+  const out=slot();if(!out)return;
+  body.querySelectorAll('[data-conn-provider]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.connProvider===provider)));
+  if(provider==='hithink'){
+   out.innerHTML='<h2>同花顺</h2><div class="conn-stage"><h3>A 股行情来源，不是券商账户</h3><p>此处不会读取或管理 A 股资金、持仓或订单；行情 API 配置仍属于数据来源。</p></div>';return;
   }
-  html+='<dl class="conn-boundary"><div><dt>'+(stock?'行情密钥':'查询范围')+'</dt><dd>'+(stock?(state?(state.hithink_market?'已配置，未验证':'未配置'):'状态待查'):'BTC、USDT 的权益与可用余额')+'</dd></div><div><dt>'+(stock?'券商账户':'授权边界')+'</dt><dd>'+(stock?'未接入，不展示账户资产':'只读；不下单、转账、提现')+'</dd></div></dl>';
-  out.innerHTML=html;
+  const account=active();
+  const rows=list.map(a=>'<button type="button" class="conn-account" data-conn-id="'+esc(a.id)+'" aria-pressed="'+(a.id===selected)+'"'+(busy?' disabled':'')+'><b>'+esc(a.label)+'</b><small>'+esc(regions[a.region]||(a.managed?'启动配置':'—'))+' · 只读</small></button>').join('');
+  let html='<div class="conn-meta"><h2>OKX 账户</h2><div class="conn-actions">'+(ready?button('add','＋ 添加账户',true):button('reload','重新读取'))+'</div></div><p class="conn-subtext">账户和公共行情分开。新增账户仅在本机服务运行期间保留，刷新页面不丢，重启服务后需要重新录入。</p>';
+  html+=rows?'<div class="conn-accounts" aria-label="已配置账户">'+rows+'</div>':(!editing?'<div class="conn-stage"><h3>'+(busy?'正在读取账户列表…':'没有可显示的账户')+'</h3><p>使用专用 Read 密钥添加账户，分别读取各账户余额。</p></div>':'');
+  if(editing==='add'||editing==='replace'||editing==='rename'){
+   const current=editing==='add'?null:account;
+   html+='<form class="conn-stage conn-editor" data-conn-editor autocomplete="off"><h3>'+({add:'添加只读账户',replace:'替换只读密钥',rename:'重命名账户'}[editing])+'</h3><label>账户名称<input name="label" maxlength="40" required value="'+esc(current?.label||'')+'"></label>';
+   if(editing!=='rename')html+='<label>注册站点<select name="region">'+Object.entries(regions).map(([key,value])=>'<option value="'+key+'"'+(key===current?.region?' selected':'')+'>'+value+'</option>').join('')+'</select></label>'+[['api_key','API Key'],['api_secret','Secret Key'],['passphrase','Passphrase']].map(([key,label])=>'<label>'+label+'<input type="password" autocomplete="new-password" name="'+key+'" maxlength="256" required spellcheck="false"></label>').join('')+'<p>仅填 Read 权限密钥。保存不会向 OKX 查询；读取余额时服务端会先核验权限。</p>';
+   html+='<div class="conn-actions"><button type="submit" class="primary"'+(busy?' disabled':'')+'>保存</button>'+button('cancel','取消')+'</div></form>';
+  }else if(account){
+   html+='<div class="conn-stage"><h3>'+esc(account.label)+'</h3><p>'+(editing==='remove'?'只移除本机连接，不影响交易所账户或密钥。':'点击后才会查询这个账户的 BTC / USDT 余额。')+'</p><div class="conn-actions">'+(editing==='remove'?button('confirm','确认移除',true)+button('cancel','取消'):button('read','读取只读余额',true)+(account.managed?'':button('rename','重命名')+button('replace','替换密钥')+button('remove','移除')) )+'</div></div>';
+  }
+  if(balance&&!editing)html+='<div class="conn-results"><div class="conn-result-head"><b>'+esc(account?.label)+' · 余额</b><small>读取于 '+esc(balance.retrieved_at)+'</small></div>'+(balance.balances.length?'<div class="conn-scroll"><table><thead><tr><th scope="col">币种</th><th scope="col">权益</th><th scope="col">可用</th></tr></thead><tbody>'+balance.balances.map(b=>'<tr><th scope="row">'+esc(b.currency)+'</th><td>'+esc(b.equity)+'</td><td>'+esc(b.available)+'</td></tr>').join('')+'</tbody></table></div>':'<p>未返回 BTC 或 USDT 记录，不代表账户资产为零。</p>')+'</div>';
+  html+='<p class="conn-status conn-subtext" role="status" aria-live="polite">'+esc(notice)+'</p>';
+  out.innerHTML=html;if(focus)out.querySelector(focus)?.focus({preventScroll:true});
  }
- async function load(){
-  statusTask?.abort();const c=statusTask=new AbortController();state=null;statusMsg='';paint();
-  try{const d=await query('status',c.signal);if(!d||typeof d.okx_read_account!=='boolean'||typeof d.hithink_market!=='boolean')throw Error();if(c===statusTask&&slot())state=d;}
-  catch{if(c===statusTask&&slot())statusMsg='未能读取本机配置。请确认服务正在运行，再试一次。';}
-  finally{if(c===statusTask){statusTask=null;paint();}}
- }
- async function read(){
-  if(readTask||chosen!=='okx'||state?.okx_read_account!==true)return;
-  const c=readTask=new AbortController();balance=null;balanceMsg='正在核验只读权限并读取余额…';paint();
-  const current=()=>c===readTask&&slot()&&chosen==='okx';
+ async function call(path,payload){
+  if(busy)return;
+  const job=busy=new AbortController(), id=selected;
+  const reading=path==='query'; if(reading)balance=null;
+  notice=reading?'正在校验只读权限并查询余额…':payload?'正在保存…':'';
+  paint();
   try{
-   const d=await query('query',c.signal,{action:'okx_balance'});
-   if(!d||d.source!=='OKX_ACCOUNT_READ_ONLY'||d.simulated!==false||typeof d.retrieved_at!=='string'||!Array.isArray(d.balances)||d.balances.length>2||!d.balances.every(r=>['BTC','USDT'].includes(r?.currency))||new Set(d.balances.map(r=>r.currency)).size!==d.balances.length)throw Error();
-   if(current()){balance=d;balanceMsg='已读取只读余额。';}
-  }catch(e){if(current())balanceMsg=e.message==='429'?'读取太频繁，请稍后再试。':'未取得可用的真实余额。请核对站点、只读权限或网络后重试。';}
-  finally{if(current()){readTask=null;paint();slot()?.querySelector('[data-conn-read]')?.focus({preventScroll:true});}}
+   const r=await fetch('/api/v1/live/'+path,{mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:job.signal,...(payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});
+   if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error(String(r.status));}
+   const data=await r.json();if(busy!==job||!slot())return;
+   if(reading){
+    if(data.account_id!==id||data.source!=='OKX_ACCOUNT_READ_ONLY'||data.simulated!==false||typeof data.retrieved_at!=='string'||!Array.isArray(data.balances)||data.balances.length>2||!data.balances.every(b=>['BTC','USDT'].includes(b?.currency))||new Set(data.balances.map(b=>b.currency)).size!==data.balances.length)throw Error();
+    balance=data;notice='已读取当前账户。';
+   }else{
+    if(!Array.isArray(data.accounts)||data.volatile!==true)throw Error();
+    const added=payload?.action==='add'&&data.accounts.find(x=>!list.some(y=>y.id===x.id));
+    list=data.accounts; selected=added?.id||(active()?selected:list[0]?.id||'');editing='';ready=true;
+    if(payload){balance=null;notice=payload.action==='remove'?'已移除本机连接。':'已保存。未向交易所验证连接。';}
+   }
+  }catch(e){if(job===busy)notice=e.message==='429'?'查询太频繁，稍后再试。':reading?'未能读取，核对站点、Read 权限和网络。':payload?'未确认保存。核对字段，密钥需要重新输入。':'未能读取本机账户列表。';}
+  finally{if(busy===job){busy=null;paint(reading?'[data-conn-action="read"]':editing?'[name="label"]':payload?'[data-conn-action="add"]':null);}}
  }
  function draw(){
-  body.innerHTML='<section class="connections-page"><header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">账户连接</h1><p class="sub">管理只读授权，按需查看账户数据。</p></header><div class="conn-layout"><aside class="conn-list" aria-label="连接服务"><h2>连接服务</h2>'+Object.entries(choices).map(([id,[name,role,mark]])=>'<button type="button" class="conn-choice" data-conn-provider="'+id+'" aria-pressed="'+(chosen===id)+'"><span class="conn-mark" aria-hidden="true">'+mark+'</span><span><b>'+name+'</b><small>'+role+'</small><small class="conn-summary" data-conn-summary="'+id+'">状态待查</small></span></button>').join('')+'</aside><section class="conn-main" data-account-live aria-label="服务详情"></section></div></section>';
-  paint();if(!state&&!statusTask)void load();
+  body.innerHTML='<section class="connections-page"><header class="pro-title"><h1 id="page-title">账户连接</h1><p class="sub">在此添加、切换和管理账户。</p></header><div class="conn-layout"><aside class="conn-list" aria-label="平台"><h2>平台</h2><button type="button" class="conn-choice" data-conn-provider="okx"><b>OKX</b></button><button type="button" class="conn-choice" data-conn-provider="hithink"><b>同花顺</b></button></aside><section class="conn-main" data-account-live aria-label="账户管理"></section></div></section>';
+  paint();if(!ready&&!busy)void call('accounts');
  }
- document.addEventListener('click',e=>{const dest=e.target.closest('[data-account-target]')?.dataset.accountTarget;if(Object.hasOwn(choices,dest))chosen=dest;},true);
+ document.addEventListener('click',e=>{const to=e.target.closest('[data-account-target]')?.dataset.accountTarget;if(['okx','hithink'].includes(to))provider=to;},true);
  body.addEventListener('click',e=>{
-  const b=e.target.closest('button');if(!b||!slot())return;
-  if(Object.hasOwn(choices,b.dataset.connProvider)&&chosen!==b.dataset.connProvider){readTask?.abort();readTask=null;balance=null;balanceMsg='';chosen=b.dataset.connProvider;draw();body.querySelector('[data-conn-provider="'+chosen+'"]').focus();}
-  else if(b.hasAttribute('data-conn-read'))void read();
-  else if(b.hasAttribute('data-conn-refresh'))void load();
+  const b=e.target.closest('button');if(!b||!slot()||busy)return;
+  if(b.dataset.connProvider){provider=b.dataset.connProvider;editing='';balance=null;notice='';paint();return;}
+  if(b.dataset.connId&&list.some(a=>a.id===b.dataset.connId)){selected=b.dataset.connId;editing='';balance=null;notice='';paint('[aria-pressed="true"].conn-account');return;}
+  const action=b.dataset.connAction;
+  if(action==='read'&&active())void call('query',{action:'okx_balance',account_id:selected});
+  else if(action==='confirm'&&active()&&!active().managed&&editing==='remove')void call('accounts',{action:'remove',id:selected});
+  else if(action==='reload')void call('accounts');
+  else if(action==='cancel'){editing='';paint('[data-conn-action="add"]');}
+  else if(action==='add'||(['replace','rename','remove'].includes(action)&&active()&&!active().managed)){editing=action;balance=null;notice='';paint(action==='remove'?'[data-conn-action="cancel"]':'[name="label"]');}
  });
- new MutationObserver(()=>{if(!slot()&&(statusTask||readTask||state||statusMsg))cancel();}).observe(body,{childList:true,subtree:true});
- document.addEventListener('bp:live-settings-changed',()=>{if(slot()){cancel();void load();}});
+ body.addEventListener('keydown',e=>{if(e.key==='Escape'&&slot()&&editing&&!busy){e.preventDefault();editing='';paint('[data-conn-action="add"]');}});
+ body.addEventListener('submit',e=>{
+  const f=e.target.closest('[data-conn-editor]');if(!f)return;e.preventDefault();
+  if(busy||!['add','replace','rename'].includes(editing))return;
+  const values=Object.fromEntries(new FormData(f));
+  f.querySelectorAll('[type=password]').forEach(x=>x.value='');
+  void call('accounts',{action:editing,...(editing==='add'?{}:{id:selected}),...values});
+ });
+ new MutationObserver(()=>{if(!slot()&&(ready||busy||editing)){busy?.abort();busy=null;ready=false;editing='';list=[];balance=null;notice='';}}).observe(body,{childList:true,subtree:true});
  return {draw};
 };
