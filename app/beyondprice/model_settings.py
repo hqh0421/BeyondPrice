@@ -13,7 +13,7 @@ import socket
 import sqlite3
 from time import monotonic
 from threading import RLock, Thread, Timer, BoundedSemaphore
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
 
@@ -68,6 +68,30 @@ _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsup
                            "endpoint_error", "timeout", "empty_response"})
 
 
+def _resolve_model_direct(host):
+    """Resolve an operator-selected hostname without inheriting proxy Fake-IP DNS."""
+    query = urlencode({"name": host, "type": "A"})
+    with closing(_PinnedHTTPS("dns.google", 443, "8.8.8.8")) as conn:
+        conn.request("GET", "/resolve?" + query, headers={"Accept": "application/dns-json", "Accept-Encoding": "identity"})
+        with closing(conn.getresponse()) as reply:
+            if reply.status != 200 or reply.getheader("Content-Encoding", "identity").lower() != "identity":
+                raise OSError("Model DNS unavailable")
+            raw = reply.read(16385)
+    if len(raw) > 16384:
+        raise OSError("Model DNS reply exceeds limit")
+    try:
+        data = json.loads(raw)
+        questions = data.get("Question")
+        if (data.get("Status") != 0 or data.get("TC") is True
+                or not isinstance(questions, list) or len(questions) != 1
+                or questions[0].get("name", "").rstrip(".").lower() != host
+                or questions[0].get("type") != 1 or not isinstance(data.get("Answer"), list)):
+            raise ValueError()
+        return sorted({ipaddress.IPv4Address(row["data"]) for row in data["Answer"] if row.get("type") == 1})
+    except (ValueError, AttributeError, KeyError, TypeError, RecursionError):
+        raise OSError("Invalid model DNS reply") from None
+
+
 def _pinned_target(profile):
     """Return an exact destination; never resolve a hostname again during connect."""
     parsed = urlsplit(_endpoint(profile["endpoint"]))
@@ -76,7 +100,12 @@ def _pinned_target(profile):
     if not local:
         if parsed.scheme != "https":
             return None
-        addresses = [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+        direct_hosts = {name.strip().lower() for name in os.getenv("BP_MODEL_DIRECT_DNS_HOSTS", "").split(",")}
+        exact_host = re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host) and "." in host
+        if exact_host and host in direct_hosts:
+            addresses = _resolve_model_direct(host)
+        else:
+            addresses = [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
         if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved or
                                 (ip.version == 6 and (ip.scope_id or ip.ipv4_mapped or ip.sixtofour or ip.teredo or
                                                       any(ip in prefix for prefix in _NAT64_PREFIXES)))

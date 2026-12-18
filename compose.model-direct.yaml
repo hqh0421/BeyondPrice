@@ -1,0 +1,5 @@
+# Optional: use direct DNS and TLS for selected model hostnames only.
+services:
+  workspace:
+    environment:
+      BP_MODEL_DIRECT_DNS_HOSTS: "${BP_MODEL_DIRECT_DNS_HOSTS:?Specify the exact model API hostname(s)}"
