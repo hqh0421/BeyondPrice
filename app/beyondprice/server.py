@@ -113,7 +113,7 @@ def make_handler(
                         raise Problem(400, "UNEXPECTED_QUERY", "本机研究列表不支持查询参数。")
                     if method == "POST" and path.startswith("/api/v1/research-history/") and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "历史编辑不支持查询参数。")
-                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") in {"/api/v1/research-history", "/api/v1/filing-version", "/api/v1/ticker-search"},
+                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") in {"/api/v1/research-history", "/api/v1/filing-version", "/api/v1/ticker-search", "/api/v1/ticker-labels"},
                                      max_num_fields=8, errors="strict")
                     status, data = self._route(method, path, query)
                     self._json(status, data)
@@ -254,19 +254,21 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["live", "settings"], ["live", "status"], ["live", "query"],
+                ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
-            if tail == ["ticker-search"]:
+            if tail in (["ticker-search"], ["ticker-labels"]):
                 if method != "POST":
                     raise Problem(405, "METHOD_NOT_ALLOWED", "标的搜索使用本机搜索表单。")
                 if qs or not self.headers.get("Origin"):
                     raise Problem(400, "INVALID_REQUEST", "请使用本机标的搜索表单。")
                 data = self._read_json(strict=True, max_bytes=512)
-                if set(data) != {"query"} or not isinstance(data["query"], str):
+                labels = tail == ["ticker-labels"]
+                key, kind = ("symbols", list) if labels else ("query", str)
+                if set(data) != {key} or not isinstance(data[key], kind):
                     raise Problem(422, "INVALID_REQUEST", "请输入股票代码或名称。")
                 try:
-                    return 200, live.search_stocks(data["query"])
+                    return 200, live.ticker_labels(data[key]) if labels else live.search_stocks(data[key])
                 except (LiveError, HiThinkError) as exc:
                     status = {"HITHINK_INVALID_SCOPE": 422, "HITHINK_NOT_CONFIGURED": 503,
                               "HITHINK_RATE_LIMIT": 429, "HITHINK_NOT_AUTHORIZED": 403,

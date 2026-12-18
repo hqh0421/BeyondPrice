@@ -295,11 +295,17 @@ class LiveSources:
             raise LiveError("LIVE_SETTINGS_CHANGED")
 
     def search_stocks(self, keyword):
+        return self._ticker_metadata(keyword, labels=False)
+
+    def ticker_labels(self, symbols):
+        return self._ticker_metadata(symbols, labels=True)
+
+    def _ticker_metadata(self, value, *, labels):
         with self._config_lock:
             revision, provider = self._config_revision, self.hithink
         if not provider:
             raise LiveError("HITHINK_NOT_CONFIGURED")
-        result = provider.search_stocks(keyword)
+        result = provider.ticker_labels(value) if labels else provider.search_stocks(value)
         with self._config_lock:
             self._check_revision(revision)
         return result

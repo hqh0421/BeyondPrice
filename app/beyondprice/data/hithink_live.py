@@ -197,20 +197,7 @@ class HiThinkClient:
         # ticker list in memory; never manufacture six-digit codes.
         numeric = re.fullmatch(r"[0-9]{1,6}(?:[.](?:S|SH|SZ)?)?", keyword.upper())
         if numeric:
-            with self._catalog_lock:
-                cached = self._catalog_cache
-                if not cached or self._mono() >= cached[0]:
-                    rows, batch, received = self._fetch(TICKER_CATALOG, {
-                        "asset_type": "a-share", "limit": TICKER_CATALOG_LIMIT, "offset": 0,
-                    })
-                    if len(rows) > TICKER_CATALOG_LIMIT:
-                        _fail("HITHINK_BAD_RESPONSE")
-                    cached = (self._mono() + TICKER_CATALOG_TTL, self._search_candidates(rows),
-                              batch, received, len(rows) == TICKER_CATALOG_LIMIT)
-                    if not cached[1]:
-                        _fail("HITHINK_BAD_RESPONSE")
-                    self._catalog_cache = cached
-            _, catalog, batch, received, capped = cached
+            _, catalog, batch, received, capped = self._stock_catalog()
             needle = keyword.upper()
             found = {code: name for code, name in catalog.items() if needle in code}
         else:
@@ -231,6 +218,39 @@ class HiThinkClient:
                 "possibly_more": capped or len(found) > 12,
                 "items": [{"symbol": code, "name": name} for code, name in
                           sorted(found.items(), key=rank)[:12]]}
+
+    def ticker_labels(self, symbols):
+        if (not isinstance(symbols, list) or not 1 <= len(symbols) <= 20
+                or not all(isinstance(code, str) and re.fullmatch(r"[0-9]{6}[.](SH|SZ)", code)
+                           for code in symbols)
+                or len(set(symbols)) != len(symbols)):
+            _fail("HITHINK_INVALID_SCOPE")
+        _, catalog, batch, received, _ = self._stock_catalog()
+        items = []
+        for code in symbols:
+            name = catalog.get(code)
+            if name and re.search(r"[\u3400-\u9fff]", name):
+                items.append({"symbol": code, "name": name})
+        return {"source": SOURCE, "market": "CN_A", "synthetic": False, "items": items,
+                "provider_batch_at": batch, "received_at": _iso(received)}
+
+    def _stock_catalog(self):
+        with self._catalog_lock:
+            cached = self._catalog_cache
+            if cached and self._mono() < cached[0]:
+                return cached
+            rows, batch, received = self._fetch(TICKER_CATALOG, {
+                "asset_type": "a-share", "limit": TICKER_CATALOG_LIMIT, "offset": 0,
+            })
+            if len(rows) > TICKER_CATALOG_LIMIT:
+                _fail("HITHINK_BAD_RESPONSE")
+            entries = self._search_candidates(rows)
+            if not entries:
+                _fail("HITHINK_BAD_RESPONSE")
+            cached = (self._mono() + TICKER_CATALOG_TTL, entries, batch, received,
+                      len(rows) == TICKER_CATALOG_LIMIT)
+            self._catalog_cache = cached
+            return cached
 
     @staticmethod
     def _search_candidates(rows):
