@@ -616,5 +616,13 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  });
  body.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawer()?.open){e.preventDefault();drawer()?.close();return;}if(page()==='watch'&&adding&&e.key==='Escape'){e.preventDefault();adding=false;watchQuery='';stopStockSearch();rerender();focusAction('begin-add');}});
  document.addEventListener('bp:live-settings-changed',()=>{stopCorporate(true);stopBao(true);stop();if(pages[page()]&&!suspended)load();});
+ document.addEventListener('bp:research-select-history',event=>{
+  const {symbol:key,id}=event.detail||{};
+  if(page()!=='chat'||typeof key!=='string'||!(stock.test(key)||isCryptoKey(key))||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return;
+  if(currentKey()!==key){
+   const picker=body.querySelector('.bp-chat-instrument-picker');if(picker)picker.open=false;
+   select(key);rerender();
+  }
+ });
  return {draw,rail};
 };

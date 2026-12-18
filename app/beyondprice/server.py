@@ -30,6 +30,7 @@ from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .ai_research import AiResearch, ResearchProblem
+from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 
 
@@ -59,7 +60,7 @@ class Problem(Exception):
 
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
-        "ai-research.js",
+        "ai-research.js", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
         "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )
@@ -84,6 +85,7 @@ def make_handler(
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
     ai_research = AiResearch(repo.path.parent, live, models)
+    ai_attachments = AiAttachments()
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
@@ -297,9 +299,34 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["workspace"], ["ai-research"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-attachments"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail == ["ai-research", "history"] and desktop_only:
+                if method != "GET" or qs:
+                    raise Problem(422, "AI_RESEARCH_INVALID", "只支持读取本机历史。")
+                return 200, ai_research.recent_conversations()
+            if tail == ["ai-attachments"] and desktop_only:
+                if method != "POST" or qs:
+                    raise Problem(422, "AI_ATTACHMENT_INVALID", "附件仅支持本机上传和移除。")
+                host = self.headers.get("Host", "")
+                if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请从本机投研界面添加附件。")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "需要一个有效请求长度。")
+                if not ai_attachments.ingest.acquire(blocking=False):
+                    raise Problem(429, "AI_ATTACHMENT_LIMIT", "附件请求过多。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(6)
+                    return 200, ai_attachments.apply(self._read_json(strict=True, max_bytes=ATTACHMENT_BODY))
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取附件超时。") from None
+                except ResearchProblem as exc:
+                    raise Problem(exc.status, exc.code, "未能添加附件。") from None
+                finally:
+                    self.connection.settimeout(timeout)
+                    ai_attachments.ingest.release()
             if tail == ["ai-research"] and desktop_only:
                 try:
                     if method == "GET":

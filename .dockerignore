@@ -40,7 +40,12 @@
 !app/beyondprice/data/disclosure_versions.py
 !app/beyondprice/model_settings.py
 !app/beyondprice/ai_research.py
+!app/beyondprice/ai_attachments.py
 !frontend/workbench/ai-research.js
+!frontend/workbench/ai-tools.js
+!frontend/workbench/ai-tools.css
+!frontend/workbench/ai-history.js
+!frontend/workbench/ai-history.css
 !app/beyondprice/data/hithink_ledger.py
 !app/beyondprice/data/hithink_ledger_oauth.py
 !frontend/workbench/display-preferences.js

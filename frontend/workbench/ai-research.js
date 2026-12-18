@@ -2,7 +2,7 @@
 window.MakeAIResearch=function(){
  const t=window.BPDisplay.tr, endpoint='/api/v1/ai-research';
  const ticker=/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/;
- let current=null, profileCache=null, profilePending=null;
+ let current=null, profileCache=null, profilePending=null, historyDrawer=null, historySelection=null;
  const states=new Map();
  const el=(tag,value,css)=>{const n=document.createElement(tag);if(value!=null)n.textContent=String(value);if(css)n.className=css;return n;};
  const button=(value,css='outline')=>{const n=el('button',value,css);n.type='button';return n;};
@@ -38,7 +38,7 @@ window.MakeAIResearch=function(){
   return t('未获得可核对的报告。之前的研究仍可查看。','No verifiable report was returned. Earlier reports remain available.');
  }
  function report(row){
-  const turn=el('article',null,'bp-research-turn');
+  const turn=el('article',null,'bp-research-turn');turn.dataset.researchId=row.id;turn.tabIndex=-1;
   const question=el('div',null,'bp-chat-user');
   question.append(el('p',row.question));turn.append(question);
   const d=el('div',null,'bp-research-report');
@@ -65,8 +65,14 @@ window.MakeAIResearch=function(){
   turn.append(d);return turn;
  }
  function history(s){
+  const focusedId=s.history.contains(document.activeElement)?document.activeElement.dataset.researchId:null;
   s.history.replaceChildren();
-  const records=s.items.filter(row=>row.id!==s.latest?.id).slice(0,15).reverse();
+  const earlier=s.items.filter(row=>row.id!==s.latest?.id);
+  if(s.selectedReport&&s.selectedReport.id!==s.latest?.id&&!earlier.some(row=>row.id===s.selectedReport.id))earlier.push(s.selectedReport);
+  const records=earlier.slice(0,15);
+  const target=(historySelection?.symbol===s.symbol?earlier.find(row=>row.id===historySelection.id):null)||s.selectedReport;
+  if(target&&target.id!==s.latest?.id&&!records.some(row=>row.id===target.id))records.push(target);
+  records.reverse();
   const emptyState=!records.length&&!s.latest&&!s.pendingQuestion;
   s.section.classList.toggle('bp-chat-welcome',emptyState);
   if(emptyState){
@@ -87,6 +93,24 @@ window.MakeAIResearch=function(){
    pending.append(el('p',s.pendingQuestion,'bp-chat-user'),el('p',t('正在读取公开依据并生成…','Fetching public evidence and generating…'),'sub'));
    s.history.append(pending);
   }
+  if(focusedId&&current===s)[...s.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===focusedId)?.focus({preventScroll:true});
+  revealHistory(s);
+ }
+ function revealHistory(s){
+  if(current!==s||!s.section.isConnected||historySelection?.symbol!==s.symbol)return;
+  const item=[...s.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===historySelection.id);
+  if(!item)return;
+  historySelection=null;
+  requestAnimationFrame(()=>{if(!item.isConnected||current!==s)return;item.focus({preventScroll:true});item.scrollIntoView({block:'nearest'});});
+ }
+ function openHistory(s,trigger){
+  historyDrawer??=window.MakeResearchHistory?.({onSelect:row=>{
+   if(!row||!ticker.test(row.symbol)||!normalized(row,row.symbol))return;
+   historySelection={symbol:row.symbol,id:row.id,row};
+   if(current?.symbol===row.symbol){current.selectedReport=row;history(current);}
+   else document.dispatchEvent(new CustomEvent('bp:research-select-history',{detail:{symbol:row.symbol,id:row.id}}));
+  }});
+  if(historyDrawer){s.section.append(historyDrawer.node);historyDrawer.open(trigger);}
  }
  async function loadHistory(s,force=false){
   if(s.historyPending||(s.loaded&&!force))return;
@@ -104,9 +128,8 @@ window.MakeAIResearch=function(){
   s.modelChoice.hidden=!available;
   s.setup.hidden=available||loading||failed;
   s.reload.hidden=!failed;
-  s.consentLabel.hidden=!s.symbol||!available;
-  s.send.disabled=s.busy||!s.symbol||!s.picker.value||!s.consent.checked;
-  s.consent.disabled=s.busy||!s.symbol||!s.picker.value;
+  s.send.disabled=s.busy||loading||!s.symbol||!available||!s.question.value.trim();
+  s.send.textContent=s.busy?t('研究中…','Researching…'):t('发送','Send');
   s.reload.disabled=s.busy;
  }
  async function profiles(s,force=false){
@@ -121,12 +144,9 @@ window.MakeAIResearch=function(){
    if(choices.length){
     s.picker.value=available.some(p=>p.id===prior)?prior:available.some(p=>p.id===m.defaultId)?m.defaultId:available[0].id;
     s.modelNotice.textContent='';
-   }else{
-    s.modelNotice.textContent='';
-   }
-   if(s.picker.value!==prior)s.consent.checked=false;
+   }else s.modelNotice.textContent='';
   }catch{
-   s.profileState='failed';s.picker.replaceChildren();s.consent.checked=false;
+   s.profileState='failed';s.picker.replaceChildren();
    s.modelNotice.textContent=t('暂时无法读取模型配置。','Model profiles are temporarily unavailable.');
   }finally{controls(s);}
  }
@@ -137,7 +157,7 @@ window.MakeAIResearch=function(){
   form.id='bp-chat-question-form';
   const qLabel=el('label',t('研究问题','Research question'),'bp-chat-sr'),question=el('textarea');
   qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=2;
-  question.placeholder=t('例如：这个标的最新报价是多少？报价是什么时候的？','For example: What is the latest reported price, and how recent is that quote?');
+  question.placeholder=t('例如：最新报价多少？数据是什么时候的？','For example: What is the latest reported price, and how recent is that quote?');
   const pLabel=el('label',t('使用模型','Model profile'),'bp-chat-sr'),picker=el('select');
   pLabel.htmlFor=picker.id='bp-research-model';
   const modelChoice=el('span',null,'bp-chat-model-choice');
@@ -147,36 +167,71 @@ window.MakeAIResearch=function(){
   setup.addEventListener('click',()=>{document.querySelector('#rail [data-page="preferences"]')?.click();document.querySelector('[data-settings-tab="models"]')?.click();});
   const modelNotice=el('p',t('正在读取模型配置…','Loading model profiles…'),'sub');
   modelNotice.setAttribute('role','status');
-  const consentLabel=el('label',null,'bp-chat-consent'),consent=el('input');consent.type='checkbox';
-  consentLabel.append(consent,el('span',t('同意将本次问题与标的公开资料发送给所选模型','Allow this question and public instrument data to be sent to the selected model')));
-  const privacy=el('details',null,'bp-chat-privacy');
-  privacy.append(el('summary',t('发送范围','What gets sent')),el('p',t('只发送本次问题和所选标的的公开依据。不会发送账户、持仓、笔记或历史会话。请勿在问题中输入密钥或私人信息。','Only this question and the selected instrument’s public evidence are sent. Accounts, holdings, notes and prior conversations stay private. Do not type secrets or personal details.')));
-  const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);
+  const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-haspopup','dialog');send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
   const status=el('p',null,'sub');status.setAttribute('role','status');
   const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar'),instrumentSlot=el('div',null,'bp-chat-target');
-  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelChoice,modelNotice,consent,consentLabel,send,status,profileState:'loading',items:[],loaded:false,busy:false};
+  const s={symbol,section,instrumentSlot,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,profileState:'loading',items:[],loaded:false,busy:false};
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
+  const tools=window.MakeResearchTools?.({question});s.tools=tools;
+  if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
   bar.append(instrumentSlot,modelSlot,send);
-  const foot=el('div',null,'bp-chat-foot');
-  const permissions=el('div',null,'bp-chat-permissions');permissions.append(consentLabel,privacy);
-  foot.append(modelNotice,permissions,status);
+  const foot=el('div',null,'bp-chat-foot');foot.append(modelNotice,status);
   form.append(qLabel,question);
-  const entry=el('div',null,'bp-chat-entry');entry.append(form,bar);composer.append(entry,foot);
-  section.append(area,composer);
-  consent.addEventListener('change',()=>controls(s));
-  picker.addEventListener('change',()=>{consent.checked=false;controls(s);});
+  const entry=el('div',null,'bp-chat-entry');entry.append(form);
+  if(tools?.tray)entry.append(tools.tray);
+  entry.append(bar);composer.append(entry,foot);
+
+  const actions=el('div',null,'bp-chat-actions');
+  if(window.MakeResearchHistory){
+   const historyButton=button(null,'bp-chat-history-trigger');
+   const icon=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS(icon.namespaceURI,'path');
+   icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
+   path.setAttribute('d','M3 11a9 9 0 1 1 2.6 7.3M3 4v7h7m2-4v5l3 2');
+   icon.append(path);historyButton.append(icon,el('span',t('历史对话','History')));
+   historyButton.setAttribute('aria-haspopup','dialog');actions.append(historyButton);
+   historyButton.addEventListener('click',()=>openHistory(s,historyButton));
+  }
+
+  const confirmDialog=el('dialog',null,'bp-chat-confirm'), title=el('h2',t('发送给所选模型？','Send to the selected model?')), context=el('p',null,'bp-chat-confirm-model');
+  const excerpt=el('blockquote',null,'bp-chat-confirm-question'), scope=el('p',t('仅发送本次问题与该标的的公开依据。附件、工具引用、账户、持仓、笔记和历史对话不会发送。请勿在问题里输入密钥或私人信息。','Only this question and the instrument’s public evidence are sent. Attachments, tool references, accounts, holdings, notes and earlier chats are excluded. Do not include credentials or private information.'),'bp-chat-confirm-scope');
+  title.id='bp-chat-confirm-title';scope.id='bp-chat-confirm-scope';
+  confirmDialog.setAttribute('aria-labelledby',title.id);confirmDialog.setAttribute('aria-describedby',scope.id);
+  const confirmActions=el('div',null,'bp-chat-confirm-actions');
+  const cancel=button(t('取消','Cancel')),confirm=button(t('确认发送','Confirm and send'),'primary');
+  cancel.setAttribute('autofocus','');confirm.id='bp-chat-confirm-send';
+  confirmActions.append(cancel,confirm);
+  confirmDialog.append(title,context,excerpt,scope,confirmActions);
+  s.confirmDialog=confirmDialog;
+  section.append(actions,area,composer,confirmDialog);
+  question.addEventListener('input',()=>controls(s));
+  picker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
-  form.addEventListener('submit',async e=>{
+  let staged=null;
+  const canSend=()=>current===s&&section.isConnected&&s.symbol&&!s.busy&&s.profileState==='loaded'&&picker.value&&question.value.trim();
+  cancel.addEventListener('click',()=>confirmDialog.close());
+  confirmDialog.addEventListener('close',()=>{staged=null;if(current===s&&section.isConnected&&!s.busy&&!send.disabled)send.focus();});
+  question.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();form.requestSubmit();}});
+  form.addEventListener('submit',e=>{
    e.preventDefault();
-   if(current!==s||!section.isConnected||!s.symbol||s.busy||!consent.checked||!picker.value)return;
-   const value=question.value.trim();
-   if(!value){status.textContent=t('请先输入研究问题。','Enter a research question first.');question.focus();return;}
-   s.busy=true;s.pendingQuestion=value;question.readOnly=true;controls(s);history(s);
-   status.textContent=t('正在读取公开依据并生成…','Fetching public evidence and generating…');
+   if(!canSend()||confirmDialog.open)return;
+   const profile=profileCache?.profiles.find(p=>p.id===picker.value);
+   if(!profile||!ready(profile))return;
+   staged={value:question.value.trim(),profile,profileLabel:picker.selectedOptions[0]?.textContent??profile.model};
+   const provider={openai_compatible:'OpenAI-compatible',ollama:'Ollama',anthropic:'Anthropic'}[profile.provider]||profile.provider;
+   context.textContent=[staged.profileLabel,provider,s.name||s.symbol].filter(Boolean).join(' · ');
+   excerpt.textContent=staged.value;
+   confirmDialog.showModal();
+  });
+  confirm.addEventListener('click',async()=>{
+   if(!confirmDialog.open||!staged)return;
+   const {value,profile}=staged;
+   staged=null;confirmDialog.close();
+   if(!canSend()||picker.value!==profile.id||question.value.trim()!==value||profileCache?.profiles.find(p=>p.id===profile.id)!==profile)return;
+   s.busy=true;s.pendingQuestion=value;question.readOnly=true;status.textContent='';controls(s);history(s);
    try{
-    const r=await request(endpoint,{symbol:s.symbol,question:value,profile_id:picker.value});
+   const r=await request(endpoint,{symbol:s.symbol,question:value,profile_id:profile.id});
     if(!normalized(r?.item,s.symbol))throw fail('INVALID_RESPONSE');
-    s.latest=r.item;s.pendingQuestion='';question.value='';consent.checked=false;
+    s.latest=r.item;s.pendingQuestion='';question.value='';
     status.textContent=t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
     history(s);void loadHistory(s,true);
    }catch(err){
@@ -188,7 +243,7 @@ window.MakeAIResearch=function(){
  }
  document.addEventListener('bp:model-profiles-changed',()=>{
   profileCache=null;
-  for(const s of states.values())s.refreshProfiles=true;
+  for(const s of states.values()){s.refreshProfiles=true;if(s.confirmDialog.open)s.confirmDialog.close();}
  });
  return {mount(host,symbol,name,instrument){
   if(!host){current=null;return;}
@@ -200,10 +255,12 @@ window.MakeAIResearch=function(){
    void profiles(s,true);if(s.symbol)void loadHistory(s);else history(s);
   }else if(s.refreshProfiles&&!s.busy){s.refreshProfiles=false;void profiles(s,true);}
   const unscoped=states.get('');
-  if(symbol&&unscoped?.question.value&&!s.question.value){
+  if(symbol&&unscoped&&current===unscoped&&!s.question.value&&!historySelection){
    s.question.value=unscoped.question.value;unscoped.question.value='';
+   unscoped.tools?.moveDraftTo?.(s.tools);
   }
   if(instrument){if(name)instrument.title=name;s.instrumentSlot.replaceChildren(instrument);}
-  host.append(s.section);current=s;
+  s.name=name;host.append(s.section);current=s;controls(s);
+  if(historySelection?.symbol===s.symbol){s.selectedReport=historySelection.row;history(s);}
  }};
 };

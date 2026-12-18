@@ -121,6 +121,13 @@ class AiResearch:
             items = conn.execute("SELECT record FROM ai_reports WHERE symbol=? ORDER BY rowid DESC LIMIT 20", (symbol,))
             return {"items": [json.loads(row[0]) for row in items]}
 
+    def recent_conversations(self):
+        if not self.db.exists():
+            return {"items": []}
+        with closing(self._db()) as conn:
+            items = conn.execute("SELECT record FROM ai_reports ORDER BY rowid DESC LIMIT 50")
+            return {"items": [json.loads(row[0]) for row in items]}
+
     def run(self, data):
         if not isinstance(data, dict) or data.keys() != {"symbol", "profile_id", "question"}:
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")

@@ -1,0 +1,109 @@
+.bp-ai-tools {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink);
+}
+.bp-ai-tools .bp-ai-tool {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.bp-ai-tools .bp-ai-tool:hover,
+.bp-ai-tools .bp-ai-tool[aria-expanded="true"] {
+  background: #eee;
+}
+.bp-ai-tools .bp-ai-tool:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.bp-ai-tools :focus-visible,
+.bp-ai-tools-tray :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.bp-ai-tools-popup {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 9;
+  width: min(270px, 66vw);
+  max-height: min(52vh, 290px);
+  overflow: auto;
+  border: 1px solid var(--line, #dedede);
+  border-radius: 12px;
+  padding: 9px;
+  background: #fff;
+  box-shadow: 0 8px 25px #0002;
+}
+.bp-ai-tools-popup[hidden],
+.bp-ai-tools-tray[hidden] {
+  display: none !important;
+}
+.bp-ai-tools-popup-title,
+.bp-ai-tools-group {
+  margin: 6px 8px;
+  font-size: .78rem;
+  color: var(--soft, #626262);
+  font-weight: 650;
+}
+.bp-ai-tools-group { margin-top: 11px; }
+.bp-ai-tools-option {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.bp-ai-tools-option:hover,
+.bp-ai-tools-option:focus-visible { background: #f2f2f2; }
+.bp-ai-tools-option small { color: var(--soft, #626262); }
+.bp-ai-tools-tray { padding: 2px 6px 6px; }
+.bp-ai-tools-chips {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bp-ai-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(100%, 29ch);
+  padding: 2px 6px 2px 8px;
+  border: 1px solid var(--line, #dedede);
+  border-radius: 7px;
+  background: #f7f7f7;
+  font-size: .8rem;
+}
+.bp-ai-tool-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-ai-tool-chip button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.bp-ai-tool-chip button:hover { background: #e8e8e8; }
+.bp-ai-tools-status { margin: 3px 0 0; color: var(--soft, #626262); font-size: .78rem; }

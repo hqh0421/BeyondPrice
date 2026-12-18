@@ -1,0 +1,119 @@
+'use strict';
+window.MakeResearchHistory=function({onSelect}){
+ const t=window.BPDisplay.tr;
+ const el=(tag,text,cls)=>{
+  const n=document.createElement(tag);
+  if(text!==null)n.textContent=text;
+  if(cls)n.className=cls;
+  return n;
+ };
+ const htmlId='bp-ai-history-'+(window.MakeResearchHistory.serial=(window.MakeResearchHistory.serial??0)+1);
+ const makeLabel=(text,cls)=>el('p',text,cls);
+ const node=el('dialog',null,'bp-ai-history');
+ node.setAttribute('aria-labelledby',htmlId+'-title');
+ const head=el('header',null,'bp-ai-history-head');
+ const intro=el('div',null);
+ const title=el('h2',t('历史研究','Research history'));title.id=htmlId+'-title';
+ intro.append(title,makeLabel(t('按标的查看已保存的研究报告。每条独立生成，不会自动带入新提问。','Open saved research by instrument. Reports are independent and not automatically included in new requests.'),'sub'));
+ const exit=el('button',t('关闭','Close'),'outline');exit.type='button';
+ head.append(intro,exit);
+ const filters=el('div',null,'bp-ai-history-filter');
+ const search=el('input',null);search.type='search';search.id=htmlId+'-find';search.maxLength=200;search.autofocus=true;
+ search.placeholder=t('例如：比特币、600519 或研究问题','e.g. Bitcoin, 600519 or a research question');
+ const label=el('label',t('筛选历史研究','Filter research history'));label.htmlFor=search.id;
+ filters.append(label,search);
+ const status=makeLabel('', 'bp-ai-history-status sub');status.setAttribute('role','status');
+ const retry=el('button',t('重新读取历史','Reload history'),'outline');retry.type='button';retry.hidden=true;
+ filters.append(status,retry);
+ const rows=el('ul',null,'bp-ai-history-rows');
+ node.append(head,filters,rows);
+ let items=[], opener=null, request=null, revision=0, view='idle';
+ const valid=row=>row&&typeof row.id==='string'&&row.id.length>0&&row.id.length<=128
+   &&typeof row.symbol==='string'&&/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/.test(row.symbol)
+   &&typeof row.question==='string'&&row.question.trim()&&typeof row.answer==='string'
+   &&Array.isArray(row.evidence);
+ const safely=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
+ const byName=row=>safely(row.name,80)||safely(row.instrument_name,80)||safely(row.label,80)
+  ||(row.symbol==='BTC-USDT'?t('比特币','Bitcoin'):'');
+ const normalize=value=>value.normalize('NFKC').toLocaleLowerCase().trim();
+ const ordered=list=>list.map((row,i)=>[row,Date.parse(row.created_at),i])
+  .sort((a,b)=>(Number.isFinite(b[1])?b[1]:0)-(Number.isFinite(a[1])?a[1]:0)||a[2]-b[2])
+  .map(x=>x[0]);
+ function finish(restore=true){
+  ++revision;
+  request?.abort();request=null;
+  const previous=opener;opener=null;
+  if(node.open)node.close();
+  if(restore&&previous?.isConnected)previous.focus({preventScroll:true});
+ }
+ function draw(){
+  rows.replaceChildren();retry.hidden=view!=='error';
+  if(view==='loading'){status.textContent=t('正在读取本机历史…','Loading local history…');return;}
+  if(view==='error'){status.textContent=t('暂时无法读取历史报告。','Saved reports are temporarily unavailable.');return;}
+  const q=normalize(search.value);
+  const terms=q.split(/\s+/).filter(Boolean);
+  const found=items.filter(row=>{
+   if(!terms.length)return true;
+   const corpus=normalize([row.symbol,byName(row),safely(row.question,500),safely(row.model,160),
+    row.symbol==='BTC-USDT'?'比特币 bitcoin btc usdt':''].join('\n'));
+   return terms.every(term=>corpus.includes(term));
+  });
+  status.textContent=!items.length?t('还没有保存的研究报告。','No saved research reports yet.'):
+   !found.length?t('没有符合筛选条件的报告。','No reports match this search.'):
+   t('显示 '+found.length+' 条报告',found.length+' report'+(found.length===1?'':'s'));
+  const fragment=document.createDocumentFragment();
+  for(const row of found){
+   const li=el('li',null);
+   const open=el('button',null,'bp-ai-history-item');open.type='button';
+   const name=byName(row);
+   open.append(el('strong',safely(row.question,500),'bp-ai-history-question'));
+   const dt=typeof row.created_at==='string'&&Number.isFinite(Date.parse(row.created_at))
+    ? safely(window.BPDisplay.time(row.created_at),100):'';
+   open.append(el('small',[name,row.symbol,safely(row.model,160),dt].filter(Boolean).join(' · ')));
+   open.addEventListener('click',()=>{finish(false);onSelect(row);});
+   li.append(open);fragment.append(li);
+  }
+  rows.append(fragment);
+ }
+ async function load(){
+  const serial=++revision;
+  request?.abort();
+  const controller=new AbortController();
+  request=controller;items=[];view='loading';draw();
+  const deadline=setTimeout(()=>controller.abort(),10000);
+  try{
+   const response=await fetch('/api/v1/ai-research/history',{
+    mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal
+   });
+   if(!response.ok)throw Error('history');
+   const data=await response.json();
+   if(!Array.isArray(data?.items))throw Error('history');
+   if(serial!==revision||!node.open||!node.isConnected)return;
+   const seen=new Set();
+   items=ordered(data.items.slice(0,300).filter(row=>{
+    if(!valid(row)||seen.has(row.id))return false;
+    seen.add(row.id);return true;
+   }));
+   view='ready';draw();
+  }catch{
+   if(serial===revision&&node.open&&node.isConnected){view='error';draw();}
+  }finally{
+   clearTimeout(deadline);
+   if(request===controller)request=null;
+  }
+ }
+ function open(from){
+  if(node.open||!node.isConnected)return;
+  opener=from?.focus?from:document.activeElement;
+  search.value='';node.showModal();search.focus();
+  void load();
+ }
+ exit.addEventListener('click',()=>finish());
+ search.addEventListener('input',draw);
+ retry.addEventListener('click',()=>{search.focus();void load();});
+ node.addEventListener('cancel',e=>{e.preventDefault();finish();});
+ node.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish();}
+ });
+ return {node,open,close:finish};
+};
