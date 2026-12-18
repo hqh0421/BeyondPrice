@@ -26,12 +26,10 @@
       '<label>'+t('凭据来源','Credential source')+select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['environment',t('部署侧环境变量','Deployment environment')]])+'</label>'+
       '<label data-model-key-row hidden>API Key<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false"></label>'+
       '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+t('保存模型配置','Save model settings')+'</button><button type="button" data-model-clear>'+t('清除配置','Clear profile')+'</button></div>'+
-      '<p role="status" data-model-status></p></form></section>'+
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+t('Token 用量','Token usage')+'</h2><p>'+t('最近 30 个 UTC 自然日，仅统计提供商实际回传的数据。','Last 30 UTC calendar days. Only provider-reported counts are included.')+'</p></div><button type="button" data-model-refresh>'+t('刷新','Refresh')+'</button></div>'+
-      '<div data-model-usage class="bp-model-usage" aria-live="polite"></div></section>';
+      '<p role="status" data-model-status></p></form></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]');
     const setStatus=s=>{if(root.isConnected)status.textContent=s;};
-    let ready=false,busy=false,refreshing=false,profile=null,keyConfigured=false;
+    let ready=false,busy=false,profile=null,keyConfigured=false;
     function keyState(){
       const session=fields.credential.value==='session';
       q('[data-model-key-row]').hidden=!session;
@@ -67,6 +65,25 @@
         setStatus(e.message==='422'?t('配置无效。远程地址需使用 HTTPS；本机地址可以使用 HTTP。','Invalid settings. Use HTTPS for remote endpoints or HTTP for loopback only.'):t('未能确认操作，请刷新页面后重试。','Could not confirm the operation. Reload and retry.'));
       }finally{busy=false;controls();}
     }
+    fields.credential.addEventListener('change',keyState);
+    form.addEventListener('submit',ev=>{
+      ev.preventDefault();
+      if(!ready||busy)return;
+      const api_key=fields.credential.value==='session'?fields.api_key.value:'';
+      fields.api_key.value='';
+      void settings({action:'save',provider:fields.provider.value,endpoint:fields.endpoint.value.trim(),
+        model:fields.model.value.trim(),credential:fields.credential.value,api_key});
+    });
+    q('[data-model-clear]').addEventListener('click',()=>{if(profile&&ready&&!busy&&window.confirm(t('清除本机模型配置？用量记录会保留。','Clear the local model profile? Usage history is kept.')))void settings({action:'clear'});});
+    controls();void settings();
+  }
+  function mountUsage(root){
+    root.dataset.usageMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
+    root.innerHTML=
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+t('Token 用量','Token usage')+'</h2><p>'+t('最近 30 个 UTC 自然日，仅统计提供商实际回传的数据。','Last 30 UTC calendar days. Only provider-reported counts are included.')+'</p></div><button type="button" data-model-refresh>'+t('刷新','Refresh')+'</button></div>'+
+      '<div data-model-usage class="bp-model-usage" aria-live="polite"></div></section>';
+    const q=s=>root.querySelector(s);
+    let refreshing=false;
     function metric(k,label,data){
       return '<div><small>'+label+'</small><b>'+nb(data[k])+'</b></div>';
     }
@@ -90,19 +107,12 @@
       }catch{pane.textContent=t('Token 用量暂不可读。','Token usage is temporarily unavailable.');}
       finally{refreshing=false;control.disabled=false;pane.removeAttribute('aria-busy');}
     }
-    fields.credential.addEventListener('change',keyState);
-    form.addEventListener('submit',ev=>{
-      ev.preventDefault();
-      if(!ready||busy)return;
-      const api_key=fields.credential.value==='session'?fields.api_key.value:'';
-      fields.api_key.value='';
-      void settings({action:'save',provider:fields.provider.value,endpoint:fields.endpoint.value.trim(),
-        model:fields.model.value.trim(),credential:fields.credential.value,api_key});
-    });
-    q('[data-model-clear]').addEventListener('click',()=>{if(profile&&ready&&!busy&&window.confirm(t('清除本机模型配置？用量记录会保留。','Clear the local model profile? Usage history is kept.')))void settings({action:'clear'});});
     q('[data-model-refresh]').addEventListener('click',usage);
-    controls();void settings();void usage();
+    void usage();
   }
-  const find=()=>$root.querySelectorAll('[data-model-settings]:not([data-model-mounted])').forEach(mount);
+  const find=()=>{
+    $root.querySelectorAll('[data-model-settings]:not([data-model-mounted])').forEach(mount);
+    $root.querySelectorAll('[data-model-usage-panel]:not([data-usage-mounted])').forEach(mountUsage);
+  };
   new MutationObserver(find).observe($root,{subtree:true,childList:true});find();
 })();
