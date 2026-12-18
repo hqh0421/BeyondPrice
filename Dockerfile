@@ -11,7 +11,7 @@ COPY LICENSE docker/entrypoint.py ./
 COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py app/beyondprice/operations.py app/beyondprice/live.py app/beyondprice/model_settings.py app/beyondprice/workspace.py ./app/beyondprice/
 COPY app/beyondprice/credential_vault.py ./app/beyondprice/
 COPY app/beyondprice/ai_research.py ./app/beyondprice/
-COPY app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py ./app/beyondprice/
+COPY app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py app/beyondprice/ai_macro_tools.py ./app/beyondprice/
 COPY app/beyondprice/ai_attachments.py ./app/beyondprice/
 COPY app/beyondprice/local_voice.py app/beyondprice/local_voice_stream.py ./app/beyondprice/
 COPY app/beyondprice/data/hithink_ledger_oauth.py ./app/beyondprice/data/

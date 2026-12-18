@@ -84,10 +84,13 @@ window.MakeAIResearch=function(){
    a_income:['年度利润表','Annual income'],a_balance:['年度资产负债表','Annual balance sheet'],a_cash:['年度现金流量表','Annual cash flow'],
    a_income_quarterly:['季度利润表','Quarterly income'],a_balance_quarterly:['季度资产负债表','Quarterly balance sheet'],a_cash_quarterly:['季度现金流量表','Quarterly cash flow'],
    a_notices:['公告标题','Filing titles'],a_stock_news:['资讯标题','News titles'],a_dragon_tiger:['龙虎榜','Trading billboard'],
-   btc_ticker:['BTC 现货报价','BTC spot quote'],btc_spot:['BTC 现货小时线','BTC spot hourly bars'],btc_derivatives:['BTC 永续合约数据','BTC perpetual metrics']
+   btc_ticker:['BTC 现货报价','BTC spot quote'],btc_spot:['BTC 现货小时线','BTC spot hourly bars'],btc_derivatives:['BTC 永续合约数据','BTC perpetual metrics'],
+   macro_context:['公开宏观数据','Public macro data'],index_snapshot:['大盘指数快照','Market index snapshots']
   };
   const statuses={ok:['已取得证据','Evidence found'],unavailable:['来源暂不可用','Source unavailable'],no_evidence:['没有可用证据','No usable evidence'],budget:['已达查询上限','Query budget reached'],provider_unavailable:['来源暂不可用','Source unavailable']};
-  return ticker.test(symbol??'')&&actions[tool]&&statuses[state]?[symbol,t(...actions[tool]),t(...statuses[state])].join(' · '):'';
+  if(!actions[tool]||!statuses[state])return '';
+  if(symbol==='GLOBAL'&&tool==='macro_context'||symbol==='CN_A_INDEX'&&tool==='index_snapshot')return [t(...actions[tool]),t(...statuses[state])].join(' · ');
+  return ticker.test(symbol??'')?[symbol,t(...actions[tool]),t(...statuses[state])].join(' · '):'';
  }
  const savedTime=row=>typeof row.review_saved_at==='string'&&Number.isFinite(Date.parse(row.review_saved_at))?row.review_saved_at:null;
  function updateReviewButton(button,s,row){
@@ -126,7 +129,7 @@ window.MakeAIResearch=function(){
   question.append(el('p',row.question));turn.append(question);
   const d=el('div',null,'bp-research-report');
   const when=typeof row.created_at==='string'?window.BPDisplay.time(row.created_at):'';
-  const scope=row.symbol==='GENERAL'?t('开放研究 · 模型知识，非已核验行情','Open research · model knowledge, not verified market data'):
+  const scope=row.symbol==='GENERAL'?(row.evidence.length?t('开放研究 · 公共数据','Open research · public data'):t('开放研究 · 模型知识，非已核验行情','Open research · model knowledge, not verified market data')):
    row.symbol==='EDUCATION'?t('投资知识 · 不针对标的','Investor education · no instrument'):Array.isArray(row.symbols)?row.symbols.filter(v=>ticker.test(v)).join(' / ')||row.symbol:row.symbol;
   d.append(el('p',[t('AI 研究员','Research assistant'),scope,row.model,when].filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
   if(row.incomplete===true)d.append(el('p',t('回复未完成：模型达到了输出上限。以下为已收到的正文。','Incomplete reply: the model reached its output limit. Only the text received so far is shown.'),'bp-research-incomplete'));
@@ -276,7 +279,7 @@ window.MakeAIResearch=function(){
   try{
    const result=await request(endpoint+'/turn?turn_id='+encodeURIComponent(id));
    if(pendingId!==id||readPending()!==id)return false;
-   if(result?.state==='completed'){showTurn(s,result.item);clearTurn(id);return true;}
+   if(result?.state==='completed'&&result.item?.id===id){showTurn(s,result.item);clearTurn(id);return true;}
    if(result?.state==='failed'){
     const why=message(fail(result.code||'INVALID_RESPONSE'));
     s.failedTurn={question:s.pendingQuestion||t('上一次发送','Previous request'),message:why};
@@ -401,7 +404,7 @@ window.MakeAIResearch=function(){
     history(s);
     const r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId});
     if(r?.state==='pending'){await recoverTurn(s,turnId);return;}
-    if(!normalized(r?.item,r?.item?.symbol))throw fail('INVALID_RESPONSE');
+    if(r?.item?.id!==turnId||!normalized(r.item,r.item.symbol))throw fail('INVALID_RESPONSE');
     s.pendingQuestion='';question.value='';const row=r.item;
     showTurn(s,row);clearTurn(turnId);
     status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Saved the partial reply without automatically continuing.'):t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');

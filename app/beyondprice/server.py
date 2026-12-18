@@ -90,7 +90,8 @@ def make_handler(
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
-    ai_research = AiResearch(repo.path.parent, live, models)
+    global_context = GlobalContext()
+    ai_research = AiResearch(repo.path.parent, live, models, global_context=global_context if desktop_only else None)
     ai_attachments = AiAttachments()
     local_voice = LocalVoice()
     online_voice = OnlineVoice()
@@ -98,8 +99,6 @@ def make_handler(
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
-    global_context = GlobalContext()
-
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
         sys_version = ""
