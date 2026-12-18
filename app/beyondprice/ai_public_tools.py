@@ -96,6 +96,8 @@ def _plan(question, symbols, available, models, profile, call_id_factory):
     try:
         answer = models.generate_research(profile, messages, call_id_factory())
         raw = answer["answer"]
+        if answer.get("incomplete") is True:
+            raise ValueError("incomplete plan")
         if not isinstance(raw, str) or len(raw) > 1024:
             raise ValueError("invalid plan")
         obj = json.loads(raw, object_pairs_hook=_unique_object)

@@ -22,6 +22,10 @@ from .credential_vault import CredentialVault, VaultError
 
 class ModelSettingsError(ValueError):
     """A bounded local error; never includes credentials or provider output."""
+    def __init__(self, state=None, *, counts=(None, None, None)):
+        super().__init__()
+        self.state = state
+        self.counts = counts
 
 
 def _label(value, maximum):
@@ -117,8 +121,7 @@ def _pinned_target(profile):
 
 
 class _ProbeError(ModelSettingsError):
-    def __init__(self, state):
-        self.state = state
+    pass
 
 
 def _probe(profile, key, *, reported_usage=None):
@@ -129,8 +132,8 @@ def _probe(profile, key, *, reported_usage=None):
         if reported_usage is not None and any(count is not None for count in counts):
             reported_usage.extend(counts)
         return "available"
-    except _ProbeError as exc:
-        return exc.state
+    except ModelSettingsError as exc:
+        return exc.state or "unsupported"
     except TimeoutError:
         return "timeout"
     except (OSError, HTTPException):
@@ -139,7 +142,7 @@ def _probe(profile, key, *, reported_usage=None):
         return "unsupported"
 
 
-def _probe_http_error(resp, ollama):
+def _provider_http_error(resp, ollama):
     status = resp.status
     if status in (401, 403):
         return "auth_failed"
@@ -174,7 +177,7 @@ def _research_payload(profile, messages, *, probe=False):
         payload["options"] = {"num_predict": 32 if probe else 768}
     else:
         payload["max_tokens"] = 32 if probe else 768
-        if probe and re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
+        if re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
             payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(body) > 24576:
@@ -182,35 +185,39 @@ def _research_payload(profile, messages, *, probe=False):
     return body
 
 
-def _provider_reply(data, ollama, *, probe=False):
+def _provider_reply(data, ollama, *, probe=False, allow_incomplete=False):
     if not isinstance(data, dict):
         raise ModelSettingsError()
     if ollama:
-        allowed_reasons = (None, "stop", "length") if probe else (None, "stop")
-        if data.get("done") is not True or data.get("done_reason") not in allowed_reasons:
-            raise ModelSettingsError()
+        values = data.get("prompt_eval_count"), data.get("eval_count"), None
+        reason = data.get("done_reason")
         msg = data.get("message")
-        input_count, output_count, total_count = data.get("prompt_eval_count"), data.get("eval_count"), None
+        valid = data.get("done") is True and reason in (None, "stop", "length")
     else:
-        choices = data.get("choices")
-        if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
-                or choices[0].get("finish_reason") not in (("stop", "length") if probe else ("stop",))):
-            raise ModelSettingsError()
-        msg = choices[0].get("message")
         usage = data.get("usage")
         usage = usage if isinstance(usage, dict) else {}
-        input_count, output_count, total_count = (usage.get("prompt_tokens"), usage.get("completion_tokens"),
-                                                  usage.get("total_tokens"))
-    if not isinstance(msg, dict) or msg.get("role") != "assistant" or msg.get("tool_calls") or msg.get("function_call"):
-        raise ModelSettingsError()
+        values = usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens")
+        choices = data.get("choices")
+        choice = choices[0] if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else {}
+        reason, msg = choice.get("finish_reason"), choice.get("message")
+        valid = reason in ("stop", "length")
+    counts = tuple(value if type(value) is int and 0 <= value <= 1_000_000_000 else None for value in values)
+    error_class = _ProbeError if probe else ModelSettingsError
+    if valid and reason == "length" and not probe and not allow_incomplete:
+        raise error_class("truncated_response", counts=counts)
+    if not valid or not isinstance(msg, dict) or msg.get("role") != "assistant" or msg.get("tool_calls") or msg.get("function_call"):
+        raise error_class("unsupported", counts=counts)
     answer = msg.get("content")
-    if probe and (answer is None or isinstance(answer, str) and not answer.strip()):
-        raise _ProbeError("empty_response")
-    if not isinstance(answer, str) or not answer.strip() or len(answer) > 12000:
-        raise ModelSettingsError()
-    answer.encode("utf-8")
-    counts = tuple(count if type(count) is int and 0 <= count <= 1_000_000_000 else None
-                   for count in (input_count, output_count, total_count))
+    if answer is None or isinstance(answer, str) and not answer.strip():
+        raise error_class("empty_response", counts=counts)
+    if not isinstance(answer, str) or len(answer) > 12000:
+        raise error_class("unsupported", counts=counts)
+    try:
+        answer.encode("utf-8")
+    except UnicodeError:
+        raise error_class("unsupported", counts=counts) from None
+    if reason == "length" and allow_incomplete and not probe:
+        return answer.strip(), counts, True
     return answer.strip(), counts
 
 
@@ -218,9 +225,7 @@ def _generate_once(profile, key, body, deadline, *, probe=False):
     target = _pinned_target(profile)
     remaining = deadline - monotonic()
     if target is None or remaining <= 0:
-        if probe:
-            raise _ProbeError("timeout" if remaining <= 0 else "blocked")
-        raise ModelSettingsError()
+        raise ModelSettingsError("timeout" if remaining <= 0 else "blocked")
     parsed, host, port, address = target
     conn = (_PinnedHTTPS(host, port, address) if parsed.scheme == "https"
             else HTTPConnection(address, port))
@@ -235,9 +240,7 @@ def _generate_once(profile, key, body, deadline, *, probe=False):
         sock = conn.sock
         remaining = deadline - monotonic()
         if remaining <= 0 or sock is None:
-            if probe and remaining <= 0:
-                raise _ProbeError("timeout")
-            raise ModelSettingsError()
+            raise ModelSettingsError("timeout" if remaining <= 0 else "unreachable")
 
         def abort_transport():
             try:
@@ -253,19 +256,15 @@ def _generate_once(profile, key, body, deadline, *, probe=False):
             conn.request("POST", parsed.path.rstrip("/") + route, body=body, headers=headers)
             with closing(conn.getresponse()) as resp:
                 if resp.status != 200:
-                    if probe:
-                        raise _ProbeError(_probe_http_error(resp, ollama))
-                    raise ModelSettingsError()
+                    raise ModelSettingsError(_provider_http_error(resp, ollama))
                 if resp.getheader("Content-Encoding", "identity").lower() != "identity":
-                    raise ModelSettingsError()
+                    raise ModelSettingsError("unsupported")
                 chunks = []
                 size = 0
                 while True:
                     remaining = deadline - monotonic()
                     if remaining <= 0:
-                        if probe:
-                            raise _ProbeError("timeout")
-                        raise ModelSettingsError()
+                        raise ModelSettingsError("timeout")
                     chunk = resp.read1(min(8192, _MAX_RESEARCH_RESPONSE + 1 - size))
                     if not chunk:
                         if resp.length not in (None, 0):
@@ -275,10 +274,13 @@ def _generate_once(profile, key, body, deadline, *, probe=False):
                     size += len(chunk)
                     if size > _MAX_RESEARCH_RESPONSE:
                         raise ModelSettingsError()
-                data = json.loads(b"".join(chunks))
+                try:
+                    data = json.loads(b"".join(chunks))
+                except (ValueError, RecursionError):
+                    raise ModelSettingsError("unsupported") from None
                 if probe:
                     return _provider_reply(data, ollama, probe=True)
-                return _provider_reply(data, ollama)
+                return _provider_reply(data, ollama, allow_incomplete=True)
         finally:
             cutoff.cancel()
 
@@ -544,20 +546,28 @@ class ModelSettings:
                     raise ModelSettingsError()
                 key = self._credential(profile, db)
                 if profile["credential"] != "none" and not key:
-                    raise ModelSettingsError()
+                    raise ModelSettingsError("missing_key")
             body = _research_payload(profile, messages)
+        except ModelSettingsError:
+            raise
         except (OSError, ValueError, sqlite3.Error):
             raise ModelSettingsError() from None
         if not _RESEARCH_WORKERS.acquire(blocking=False):
-            raise ModelSettingsError()
+            raise ModelSettingsError("busy")
         result = []
         deadline = monotonic() + _RESEARCH_TIMEOUT
 
         def run():
             try:
                 result.append(self._generate(profile, key, body, deadline))
+            except ModelSettingsError as exc:
+                result.append(exc)
+            except TimeoutError:
+                result.append(ModelSettingsError("timeout"))
+            except (OSError, HTTPException):
+                result.append(ModelSettingsError("timeout" if monotonic() >= deadline else "unreachable"))
             except Exception:
-                pass
+                result.append(ModelSettingsError())
             finally:
                 _RESEARCH_WORKERS.release()
 
@@ -566,19 +576,28 @@ class ModelSettings:
             worker.start()
         except RuntimeError:
             _RESEARCH_WORKERS.release()
-            raise ModelSettingsError() from None
+            raise ModelSettingsError("busy") from None
         worker.join(max(0, deadline - monotonic()))
-        if not result or worker.is_alive() or monotonic() >= deadline:
-            raise ModelSettingsError()
-        answer, (input_count, output_count, total_count) = result[0]
-        if any(count is not None for count in (input_count, output_count, total_count)):
+        if not result or worker.is_alive():
+            raise ModelSettingsError("timeout")
+        response = result[0]
+        failure = response if isinstance(response, ModelSettingsError) else None
+        counts = failure.counts if failure else response[1]
+        if any(count is not None for count in counts):
             try:
                 self.record_reported_usage(call_id=call_id, provider=profile["provider"], model=profile["model"],
-                                           input_tokens=input_count, output_tokens=output_count,
-                                           total_tokens=total_count)
+                                           input_tokens=counts[0], output_tokens=counts[1], total_tokens=counts[2])
             except (sqlite3.Error, OSError, ValueError):
-                raise ModelSettingsError() from None
-        return {"answer": answer, "model": profile["model"]}
+                if not failure:
+                    raise ModelSettingsError() from None
+        if failure:
+            # Do not propagate raw exceptions, provider text, or provider metadata to the API.
+            raise ModelSettingsError(failure.state)
+        if monotonic() >= deadline:
+            raise ModelSettingsError("timeout")
+        return {"answer": response[0], "model": profile["model"],
+                **({"incomplete": True} if len(response) == 3 and response[2] is True else {})}
+
 
     def record_reported_usage(self, *, call_id, provider, model, input_tokens=None,
                               output_tokens=None, total_tokens=None, completed_at=None):

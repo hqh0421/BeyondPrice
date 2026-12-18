@@ -40,7 +40,25 @@ window.MakeAIResearch=function(){
  }
  function message(e){
   const code=e?.code;
-  if(code&&/MODEL.*(?:NOT_CONFIGURED|INVALID|MISSING|UNAVAILABLE)|PROFILE/.test(code))return t('无法调用所选模型。请检查模型配置和凭据，之后再试。','The selected model could not be called. Check model settings and try again.');
+  const modelState=typeof code==='string'?code.replace(/^AI_RESEARCH_MODEL_/,''):'';
+  const modelIssues={
+   TIMEOUT:t('等待模型回复超时。服务商仍可能记录用量；建议先核对再重发。','The model timed out. The provider may still record usage; check before resending.'),
+   AUTH_FAILED:t('模型服务拒绝了认证。请在模型配置里检查密钥或权限。','The model service rejected authentication. Check the key or permissions in model settings.'),
+   RATE_LIMITED:t('模型服务限流，建议稍后再试。','The model service is rate limited. Try again later.'),
+   NOT_FOUND:t('服务未找到配置的模型 ID。','The service did not recognize the configured model ID.'),
+   MISSING_KEY:t('当前模型没有可用密钥。','No usable key is configured for this model.'),
+   ENDPOINT_ERROR:t('模型生成接口失败，请在模型配置中查看连接。','The generation endpoint failed. Check the connection in model settings.'),
+   UNREACHABLE:t('暂时连不上模型服务。','The model service is temporarily unreachable.'),
+   BLOCKED:t('模型地址未通过本机的网络安全校验。','The model endpoint did not pass the local network safety checks.'),
+   BUSY:t('模型连接正在处理其他请求。','The model connection is busy with other requests.'),
+   EMPTY_RESPONSE:t('模型服务返回了结果，但没有可显示的正文。建议先核对用量。','The service returned a result without visible text. Check usage before resending.'),
+   TRUNCATED_RESPONSE:t('模型返回的正文不完整，未作为报告保存。建议先核对用量。','The reply was incomplete and was not saved as a report. Check usage before resending.'),
+   UNSUPPORTED:t('模型服务返回了无法识别的格式，未作为报告保存。','The reply format was not supported, so it was not saved as a report.'),
+  };
+  if(typeof code==='string'&&code.startsWith('AI_RESEARCH_MODEL_')&&Object.hasOwn(modelIssues,modelState))return modelIssues[modelState];
+  if(e?.name==='TimeoutError'||e?.name==='TypeError')return t('连接中断，暂不能确认模型是否收到请求。先查看历史和用量，避免重复发送。','The connection was interrupted. Check history and usage before resending; the model may already have received the request.');
+  if(code&&/MODEL.*(?:NOT_CONFIGURED|INVALID|MISSING|UNAVAILABLE)|PROFILE/.test(code))return t('没有收到可用的模型回复。问题已保留，未自动重试。','No usable model reply was received. Your question was kept and was not retried.');
+  if(code==='AI_RESEARCH_INVALID_RESULT')return t('模型返回了内容，但未通过本机报告校验。结果未保存，建议先核对用量。','The model returned content, but the report failed local validation. It was not saved; check usage before resending.');
   if(code&&/EVIDENCE|NO_DATA/.test(code))return t('没有取得所需的公开依据，未生成报告。','No verifiable public evidence was available. No report was generated.');
   if(code&&/LIMIT|BUSY/.test(code))return t('研究暂时繁忙，请稍后再试。','Research is busy. Please try again later.');
   return t('未获得可核对的报告。之前的研究仍可查看。','No verifiable report was returned. Earlier reports remain available.');
@@ -97,6 +115,7 @@ window.MakeAIResearch=function(){
   const scope=row.symbol==='GENERAL'?t('开放研究 · 模型知识，非已核验行情','Open research · model knowledge, not verified market data'):
    row.symbol==='EDUCATION'?t('投资知识 · 不针对标的','Investor education · no instrument'):Array.isArray(row.symbols)?row.symbols.filter(v=>ticker.test(v)).join(' / ')||row.symbol:row.symbol;
   d.append(el('p',[t('AI 研究员','Research assistant'),scope,row.model,when].filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
+  if(row.incomplete===true)d.append(el('p',t('回复未完成：模型达到了输出上限。以下为已收到的正文。','Incomplete reply: the model reached its output limit. Only the text received so far is shown.'),'bp-research-incomplete'));
   const answer=el('div',null,'bp-research-answer');
   for(const line of row.answer.split(/\r?\n/).slice(0,180))if(line.trim())answer.append(el('p',line));
   d.append(answer);
@@ -142,7 +161,7 @@ window.MakeAIResearch=function(){
   const target=(historySelection?.symbol===s.symbol?earlier.find(row=>row.id===historySelection.id):null)||s.selectedReport;
   if(target&&target.id!==s.latest?.id&&!records.some(row=>row.id===target.id))records.push(target);
   records.reverse();
-  const emptyState=!records.length&&!s.latest&&!s.freeReport&&!s.pendingQuestion;
+  const emptyState=!records.length&&!s.latest&&!s.freeReport&&!s.pendingQuestion&&!s.failedTurn;
   s.section.classList.toggle('bp-chat-welcome',emptyState);
   if(emptyState){
    const empty=el('div',null,'bp-chat-empty');
@@ -162,6 +181,13 @@ window.MakeAIResearch=function(){
    const pending=el('article',null,'bp-research-turn');
    pending.append(el('p',s.pendingQuestion,'bp-chat-user'),el('p',t('正在读取公开依据并生成…','Fetching public evidence and generating…'),'sub'));
    s.history.append(pending);
+  }
+  if(s.failedTurn){
+   const failure=el('article',null,'bp-research-turn');
+   const failedMessage=el('div',null,'bp-research-report bp-research-failure');
+   failedMessage.append(el('strong',t('本次未收到回复','No reply received')),el('p',s.failedTurn.message,'sub'));
+   failure.append(el('p',s.failedTurn.question,'bp-chat-user'),failedMessage);
+   s.history.append(failure);
   }
   if(focusedId&&current===s)[...s.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===focusedId)?.focus({preventScroll:true});
   revealHistory(s);
@@ -297,6 +323,7 @@ window.MakeAIResearch=function(){
    const profile=profileCache?.profiles.find(p=>p.id===picker.value);
    if(!profile||!ready(profile))return;
    const value=question.value.trim();
+   s.failedTurn=null;
    s.busy=true;question.readOnly=true;
    status.textContent=t('正在查找可用公开资料…','Checking for available public evidence…');controls(s);
    try{
@@ -334,9 +361,12 @@ window.MakeAIResearch=function(){
      const other=states.get(symbol);
      if(other){other.latest=row;void loadHistory(other,true);}
     }
-    status.textContent=t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
+    status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Saved the partial reply without automatically continuing.'):t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
    }catch(err){
-    status.textContent=message(err);
+    if(s.pendingQuestion){
+     s.failedTurn={question:s.pendingQuestion,message:message(err)};
+     status.textContent=t('草稿已保留。','Draft kept.');
+    }else status.textContent=message(err);
    }finally{s.busy=false;s.pendingQuestion='';question.readOnly=false;controls(s);history(s);}
   });
   controls(s);

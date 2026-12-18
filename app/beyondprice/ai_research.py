@@ -223,20 +223,37 @@ class AiResearch:
                     {"role": "system", "content": {"EDUCATION": _EDUCATION, "GENERAL": _GENERAL}.get(symbol, _SYSTEM)},
                     {"role": "user", "content": prompt},
                 ], request_id)
-            except ModelSettingsError:
-                raise ResearchProblem(502, "AI_RESEARCH_MODEL_UNAVAILABLE") from None
+            except ModelSettingsError as exc:
+                code = {
+                    "timeout": "AI_RESEARCH_MODEL_TIMEOUT",
+                    "auth_failed": "AI_RESEARCH_MODEL_AUTH_FAILED",
+                    "rate_limited": "AI_RESEARCH_MODEL_RATE_LIMITED",
+                    "model_not_found": "AI_RESEARCH_MODEL_NOT_FOUND",
+                    "missing_key": "AI_RESEARCH_MODEL_MISSING_KEY",
+                    "endpoint_error": "AI_RESEARCH_MODEL_ENDPOINT_ERROR",
+                    "unreachable": "AI_RESEARCH_MODEL_UNREACHABLE",
+                    "blocked": "AI_RESEARCH_MODEL_BLOCKED",
+                    "busy": "AI_RESEARCH_MODEL_BUSY",
+                    "empty_response": "AI_RESEARCH_MODEL_EMPTY_RESPONSE",
+                    "truncated_response": "AI_RESEARCH_MODEL_TRUNCATED_RESPONSE",
+                    "unsupported": "AI_RESEARCH_MODEL_UNSUPPORTED",
+                }.get(exc.state, "AI_RESEARCH_MODEL_UNAVAILABLE")
+                raise ResearchProblem(502, code) from None
             answer, model = result.get("answer"), result.get("model")
+            incomplete = result.get("incomplete") is True
             if not _safe_text(answer, 6000) or not _safe_text(model, 160):
                 raise ResearchProblem(502, "AI_RESEARCH_INVALID_RESULT")
             mentions = {"E" + num for num in _CITATION.findall(answer)}
             allowed_mentions = {fact["id"] for fact in evidence}
-            if (bool(mentions) if symbol in _UNSCOPED else not mentions or not mentions <= allowed_mentions):
+            if (bool(mentions) if symbol in _UNSCOPED else
+                    not mentions <= allowed_mentions or (not incomplete and not mentions)):
                 raise ResearchProblem(502, "AI_RESEARCH_INVALID_RESULT")
             if symbol == "GENERAL":
                 answer = f"{_GENERAL_NOTICE}\n\n{answer.strip()}"
             row = {"id": request_id, "symbol": symbol, "question": question.strip(), "answer": answer.strip(),
                    "model": model, "created_at": datetime.now(timezone.utc).isoformat(), "evidence": evidence,
-                   "symbols": subjects, "tool_trace": tool_trace}
+                   "symbols": subjects, "tool_trace": tool_trace,
+                   **({"incomplete": True} if incomplete else {})}
             with closing(self._db()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
