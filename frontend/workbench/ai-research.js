@@ -178,6 +178,7 @@ window.MakeAIResearch=function(){
   const foot=el('div',null,'bp-chat-foot');foot.append(modelNotice,status);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
+  tools?.bindDropTarget?.(entry);
   if(tools?.tray)entry.append(tools.tray);
   entry.append(bar);composer.append(entry,foot);
 

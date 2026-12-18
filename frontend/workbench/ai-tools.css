@@ -107,3 +107,22 @@
 }
 .bp-ai-tool-chip button:hover { background: #e8e8e8; }
 .bp-ai-tools-status { margin: 3px 0 0; color: var(--soft, #626262); font-size: .78rem; }
+.bp-chat-entry.bp-chat-file-drag {
+  position: relative;
+  border-color: #555f57;
+  outline: 2px dashed #737d75;
+  outline-offset: 3px;
+}
+.bp-chat-file-drag::after {
+  content: attr(data-file-drop-label);
+  pointer-events: none;
+  position: absolute;
+  inset: 4px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: #f1f3f0f0;
+  color: #25302a;
+  font-weight: 600;
+}

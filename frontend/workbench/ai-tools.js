@@ -12,7 +12,7 @@ window.MakeResearchTools=function({question}={}){
  function button(label,paths){
   const n=el('button',null,'bp-ai-tool');n.type='button';n.title=label;n.setAttribute('aria-label',label);n.append(svg(paths));return n;
  }
- const attach=button(t('添加本机附件或粘贴图片','Add local attachments or paste an image'),['M20 10.5l-8.8 8.8a5 5 0 0 1-7.1-7.1L14.4 2a3.5 3.5 0 0 1 5 5L9.1 17.2a2 2 0 0 1-2.8-2.8l8.4-8.4']);
+ const attach=button(t('添加附件，也可复制粘贴或拖入输入框','Add attachments, or paste or drop files into the composer'),['M20 10.5l-8.8 8.8a5 5 0 0 1-7.1-7.1L14.4 2a3.5 3.5 0 0 1 5 5L9.1 17.2a2 2 0 0 1-2.8-2.8l8.4-8.4']);
  const at=button(t('选择 MCP 或 Skill 引用','Choose an MCP or Skill reference'),['M16 8v5a2 2 0 0 0 4 0v-1a8 8 0 1 0-4.4 7.2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0z']);
  const voice=button(t('语音输入 · 尚未开放','Voice input · not yet available'),['M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6']);
  const picker=el('input');picker.type='file';picker.accept='.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.pdf';picker.multiple=true;picker.hidden=true;
@@ -77,13 +77,34 @@ window.MakeResearchTools=function({question}={}){
  }
  attach.addEventListener('click',()=>picker.click());
  picker.addEventListener('change',()=>{if(picker.files?.length)enqueue([...picker.files]);picker.value='';});
+ function transferred(transfer){
+  const listed=Array.from(transfer?.files??[]);
+  return listed.length?listed:Array.from(transfer?.items??[]).filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
+ }
  question?.addEventListener('paste',e=>{
-  const clip=e.clipboardData, images=[...(clip?.items??[])].filter(i=>i.kind==='file'&&['image/png','image/jpeg','image/webp'].includes(i.type)).map(i=>i.getAsFile()).filter(Boolean);
-  if(!images.length)return;
-  if(!clip.getData('text/plain'))e.preventDefault();
+  const incoming=transferred(e.clipboardData);
+  if(!incoming.length)return; // Preserve native text paste; never resolve clipboard paths as files.
+  e.preventDefault();
   const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
-  enqueue(images.map((blob,i)=>new File([blob],'pasted-image-'+(i+1)+'.'+ext[blob.type],{type:blob.type})));
+  enqueue(incoming.map((file,i)=>file.name?.includes('.')||!ext[file.type]?file:
+   new File([file],'pasted-image-'+(i+1)+'.'+ext[file.type],{type:file.type})));
  });
+ function bindDropTarget(entry){
+  let depth=0;
+  const isFileDrag=e=>Array.from(e.dataTransfer?.types??[]).includes('Files');
+  const clear=()=>{depth=0;entry.classList.remove('bp-chat-file-drag');};
+  entry.dataset.fileDropLabel=t('松开添加本机附件','Drop to add local attachments');
+  entry.addEventListener('dragenter',e=>{if(!isFileDrag(e))return;e.preventDefault();depth++;entry.classList.add('bp-chat-file-drag');});
+  entry.addEventListener('dragover',e=>{if(!isFileDrag(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy';});
+  entry.addEventListener('dragleave',()=>{if(depth>0&&!--depth)clear();});
+  entry.addEventListener('dragend',clear);
+  entry.addEventListener('drop',e=>{
+   const incoming=transferred(e.dataTransfer);
+   if(!isFileDrag(e)&&!incoming.length){clear();return;}
+   e.preventDefault();e.stopPropagation();clear();
+   if(incoming.length)enqueue(incoming);
+  });
+ }
  const options=[
   ['MCP','public-evidence',t('公开行情证据','Public market evidence'),t('投研已使用公开数据；@ 引用不会调用 MCP','Research already uses public data; @ does not call MCP')],
   ['Skill','research-outline',t('投研提纲','Research outline'),t('仅草稿引用 · 执行待接入','Draft reference only · execution not connected')],
@@ -132,5 +153,5 @@ window.MakeResearchTools=function({question}={}){
   redraw();
   if(!files.size&&!contexts.size&&!pending)say('');
  }
- return {node,tray,moveDraftTo,acceptDraft};
+ return {node,tray,moveDraftTo,acceptDraft,bindDropTarget};
 };
