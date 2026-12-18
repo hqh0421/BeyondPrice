@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s);
 const body=$('#body');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const paths={usage:[window.BPDisplay.tr('运营与用量','Usage & operations'),'clock'],chat:[window.BPDisplay.copy('AI 投研'),'msg'],profile:[window.BPDisplay.copy('标的档案'),'layers'],watch:[window.BPDisplay.copy('观察清单'),'check'],journal:[window.BPDisplay.copy('研究日志'),'note'],market:[window.BPDisplay.copy('行情'),'up'],lab:[window.BPDisplay.copy('证据对照'),'layers'],backtest:[window.BPDisplay.copy('回测'),'clock'],strategy:[window.BPDisplay.copy('策略'),'file'],portfolio:[window.BPDisplay.copy('资产总览'),'layers'],connections:[window.BPDisplay.copy('账户连接'),'external'],preferences:[window.BPDisplay.copy('数据与设置'),'note']};
+const paths={usage:[window.BPDisplay.tr('运营与用量','Usage & operations'),'clock'],chat:[window.BPDisplay.copy('AI 投研'),'msg'],profile:[window.BPDisplay.copy('标的档案'),'layers'],watch:[window.BPDisplay.copy('观察清单'),'check'],journal:[window.BPDisplay.tr('日志管理','Research records'),'note'],market:[window.BPDisplay.copy('行情'),'up'],lab:[window.BPDisplay.copy('证据对照'),'layers'],backtest:[window.BPDisplay.copy('回测'),'clock'],strategy:[window.BPDisplay.copy('策略'),'file'],portfolio:[window.BPDisplay.copy('资产总览'),'layers'],connections:[window.BPDisplay.copy('账户连接'),'external'],preferences:[window.BPDisplay.copy('数据与设置'),'note']};
 const glyph={msg:'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',layers:'m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5',check:'m5 12 4 4 10-10',note:'M6 3h12v18H6Zm3 5h6m-6 4h6m-6 4h4',up:'m3 18 6-7 4 3 7-9m-5 0h5v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',file:'M6 3h8l4 4v14H6Zm8 0v5h4m-9 4h6m-6 4h6',external:'M13 5h6v6m0-6-9 9m1-7H5v12h12v-6',rail:'M3 4h18v16H3zM9 4v16',close:'m6 6 12 12M6 18 18 6',plus:'M12 5v14M5 12h14'};
 const icon=(n,w=17)=>'<svg viewBox="0 0 24 24" width="'+w+'" height="'+w+'" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="'+glyph[n]+'"/></svg>';
 const workspace=window.BPWorkspace;
@@ -42,9 +42,11 @@ const info={
  strategy:[window.BPDisplay.copy('暂无已发布的研究策略。'),window.BPDisplay.copy('策略执行未启用。这个工作台不会下单、撤单或划转。')],
 
 };
-function journal(msg=''){
+function journal(){
  const slice=window.BPPageSections.paginate(notes,noteIndex,'notes',6);noteIndex=slice.index;
- return heading('journal',t('记录自己的观察和待核对事项。笔记保存于本机工作区。','Save observations and items to verify in the local workspace.'))+window.BPDisplay.copy('<section class="pro-card"><h2>随手笔记</h2><form class="real-note" id="real-note"><label for="real-note-text">输入笔记</label><textarea id="real-note-text" maxlength="500" rows="4" required></textarea><div><button type="submit" class="primary">保存笔记</button></div><p class="sub" role="status">')+esc(msg)+'</p></form><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):window.BPDisplay.copy('<p class="sub">还没有研究笔记。</p>'))+'</div>'+slice.controls+'</section>';
+ return heading('journal',t('回看本机记录和已保存的复盘。新复盘从 AI 投研的回答中保存。','Review local notes and saved reviews. Save new reviews from an AI research response.'))+
+ '<section class="pro-card"><h2>'+t('投研复盘','Research reviews')+'</h2><button type="button" class="outline" data-open-saved-reviews>'+t('查看已保存复盘','Open saved reviews')+'</button></section>'+
+ '<section class="pro-card"><h2>'+t('本机笔记','Local notes')+'</h2><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):'<p class="sub">'+t('没有旧笔记。','No earlier notes.')+'</p>')+'</div>'+slice.controls+'</section>';
 }
 const prefsSections={
  display:[window.BPDisplay.tr('显示与图表','Display & charts'),'<div class="bp-live-pref"><section class="bp-pref-panel" data-tier-settings><h2>'+t('工作台布局','Workspace layout')+'</h2><p class="sub">'+t('入门保留行情、自选和投研；专业额外显示证据对照、回测和策略。两种布局都在本机运行。','Beginner keeps markets, watchlist and research. Pro also shows evidence comparison, backtesting and strategies. Both run locally.')+'</p><div class="toggle" role="group" aria-label="'+t('工作台布局','Workspace layout')+'"><button type="button" data-tier="learn">'+t('入门','Beginner')+'</button><button type="button" data-tier="desk">'+t('专业','Pro')+'</button></div></section><section class="bp-pref-panel" data-display-settings></section></div>'],
@@ -103,9 +105,10 @@ document.addEventListener('click',e=>{
   rail();(inSettings?button:document.querySelector('#rail [data-tier="'+tier+'"]'))?.focus({preventScroll:true});return;
  }
  if(button.dataset.settingsTab&&page==='preferences'){selectPrefs(button.dataset.settingsTab,true);return;}
+ if(button.hasAttribute('data-open-saved-reviews')&&page==='journal'){go('chat');document.dispatchEvent(new Event('bp:research-open-saved-reviews'));return;}
  if(button.dataset.pager==='notes'&&page==='journal'){
-  const draft=$('#real-note-text').value, old=noteIndex;
-  noteIndex=Number(button.dataset.index);body.innerHTML=journal();$('#real-note-text').value=draft;
+  const old=noteIndex;
+  noteIndex=Number(button.dataset.index);body.innerHTML=journal();
   window.BPPageSections.pagerFocus('notes',noteIndex+(noteIndex-old));return;
  }
  if(button.dataset.page)go(button.dataset.page);
@@ -116,14 +119,6 @@ body.addEventListener('keydown',e=>{
  e.preventDefault();const all=Object.keys(prefsSections),i=all.indexOf(b.dataset.settingsTab);
  const next=e.key==='Home'?0:e.key==='End'?all.length-1:(i+(e.key==='ArrowLeft'?-1:1)+all.length)%all.length;
  selectPrefs(all[next],true);
-});
-body.addEventListener('submit',e=>{
- if(e.target.id!=='real-note')return;
- e.preventDefault();
- const value=$('#real-note-text').value.trim();if(!value)return;
- const n={text:value,time:new Date().toISOString()};
- if(!workspace.save('notes',[n,...notes].slice(0,100))){e.target.querySelector('[role=status]').textContent=window.BPDisplay.copy('无法保存到当前浏览器，笔记未清空。');return;}
- notes.unshift(n);notes.length=Math.min(100,notes.length);noteIndex=0;body.innerHTML=journal(window.BPDisplay.copy('已保存'));$('#real-note-text').focus();
 });
 mq.addEventListener('change',()=>{mobile=false;rail();});
 render();

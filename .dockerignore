@@ -45,6 +45,7 @@
 !app/beyondprice/ai_public_tools.py
 !app/beyondprice/ai_attachments.py
 !app/beyondprice/local_voice.py
+!app/beyondprice/local_voice_stream.py
 !frontend/workbench/ai-research.js
 !frontend/workbench/ai-tools.js
 !frontend/workbench/ai-tools.css

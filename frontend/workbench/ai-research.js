@@ -187,7 +187,7 @@ window.MakeAIResearch=function(){
   historySelection=null;
   requestAnimationFrame(()=>{if(!item.isConnected||current!==s)return;item.focus({preventScroll:true});item.scrollIntoView({block:'nearest'});});
  }
- function openHistory(s,trigger){
+ function openHistory(s,trigger,savedOnly){
   historyDrawer??=window.MakeResearchHistory?.({onSelect:row=>{
    if(!row||!(ticker.test(row.symbol)||row.symbol==='EDUCATION')||!normalized(row,row.symbol))return;
    if(row.symbol==='EDUCATION'&&current){
@@ -200,7 +200,7 @@ window.MakeAIResearch=function(){
    if(current?.symbol===row.symbol){current.selectedReport=row;history(current);}
    else document.dispatchEvent(new CustomEvent('bp:research-select-history',{detail:{symbol:row.symbol,id:row.id}}));
   }});
-  if(historyDrawer){s.section.append(historyDrawer.node);historyDrawer.open(trigger);}
+  if(historyDrawer){s.section.append(historyDrawer.node);historyDrawer.open(trigger,savedOnly);}
  }
  async function loadHistory(s,force=false){
   if(s.historyPending||(s.loaded&&!force))return;
@@ -284,6 +284,7 @@ window.MakeAIResearch=function(){
   foot.append(el('p',t('发送问题与标的公开证据，不发送附件或账户信息。','Send the question and public instrument evidence, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status,subjectChoice);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
+  if(s.voice?.preview)entry.append(s.voice.preview);
   tools?.bindDropTarget?.(entry);
   if(tools?.tray)entry.append(tools.tray);
   entry.append(bar);composer.append(entry,foot);
@@ -360,6 +361,10 @@ window.MakeAIResearch=function(){
  document.addEventListener('bp:model-profiles-changed',()=>{
   profileCache=null;
   for(const s of states.values())s.refreshProfiles=true;
+ });
+ document.addEventListener('bp:research-open-saved-reviews',()=>{
+  const trigger=current?.section.querySelector('.bp-chat-history-trigger');
+  if(trigger?.isConnected)openHistory(current,trigger,true);
  });
  return {mount(host,symbol){
   if(!host){current?.voice?.stop();current=null;return;}

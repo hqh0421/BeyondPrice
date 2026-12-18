@@ -6,12 +6,14 @@
 
 生成记录和对应的证据快照保存在本机 Docker 数据卷，按标的显示最近 20 条；当前每条独立生成，不自动带入旧问答。配置页的连通检查只查模型目录，不表示已经运行投研。Token 看板只记录模型实际报告的用量。
 
-右上「历史对话」打开右侧抽屉，可检索并打开近期已保存的研究。点回答旁的「保存复盘」可把该次问题、回答和原引用标记出来，在「已保存复盘」单独查看。取消保存只移除标记，不删除历史或证据。这里的报告是独立生成的，不自动用作后续对话上下文。
+右上「历史对话」打开右侧抽屉，可检索并打开近期已保存的研究。点回答旁的「保存复盘」可把该次问题、回答和原引用标记出来，在「已保存复盘」单独查看。左侧「日志管理」可跳到已保存复盘，也能翻阅原有本机笔记，不再提供单独的手写输入框。取消保存只移除标记，不删除历史或证据。这里的报告是独立生成的，不自动用作后续对话上下文。
 
 输入区支持把 PNG/JPEG/WebP、PDF、UTF-8 TXT/Markdown/CSV 放进本机附件草稿，可以点回形针选取、拖入输入框，或在浏览器提供文件剪贴板内容时复制文件后粘贴。只传来文字或文件路径时，不会读取本机文件。附件最多三个、每个 2 MiB，暂存在容器内存，可移除，30 分钟后清除；本版不解析、不随问题发给模型，也不写入研究历史。@ 菜单当前只保留 MCP/技能引用，不执行工具、不读取账户。
 
 ## 本机语音输入
 
-启用本机转写镜像后，发送旁的话筒可录制最多 30 秒。再次点击才把录音送到同一台电脑上的 BeyondPrice 容器，使用 [sherpa-onnx SenseVoice](https://github.com/k2-fsa/sherpa/blob/master/docs/source/onnx/sense-voice/pretrained.rst) 离线转写。文字插入输入框，可编辑，不自动发送；转写无需配置投研模型或密钥。离开页面停止录音，音频不落盘、不记日志，也不会发给外部服务。
+启用实时转写后，点击发送旁的话筒即可边说边看临时文字。停录后，[SenseVoice](https://github.com/k2-fsa/sherpa/blob/master/docs/source/onnx/sense-voice/pretrained.rst) 复核整段，再填入输入框，可编辑、不自动发送。最多录 30 秒。实时引擎不可用时仍可停录后离线转写。离开页面会停止录音；音频只在当前浏览器和同机容器内存中处理，不落盘、不记日志、不发给外部服务，也不需要投研模型密钥。
 
 语音是可选层：用 `Dockerfile.voice` 从常规 BeyondPrice 镜像构建，提供命名构建上下文 `voice_wheels`（与 `docker/voice-requirements.lock` 对应的 Linux amd64 Python 3.12 wheels）。构建安装时不用联网。启动时加 `compose.voice.yaml`，将 `BP_VOICE_HOST_MODEL_DIR` 指向经核验的 SenseVoice 模型目录（含 `model.int8.onnx` 和 `tokens.txt`），只读挂到同一个工作台容器。普通镜像不装语音依赖；引擎不可用时不会请求麦克风权限。
+
+实时预览再加 `compose.voice-stream.yaml`，将 `BP_VOICE_HOST_STREAM_MODEL_DIR` 指向经核验的[中英 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7) 目录，按容器约定命名为 `encoder.int8.onnx`、`decoder.onnx`、`joiner.int8.onnx` 和 `tokens.txt`；只挂载本机只读权重，不纳入代码仓库。先核验 `/api/v1/ai-voice/status` 的 `stream_available`，再用真实录音检查停录前出现预览。

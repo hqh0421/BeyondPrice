@@ -1,0 +1,12 @@
+# Optional second local model for streaming partials. Keep the batch voice overlay.
+services:
+  workspace:
+    environment:
+      BP_VOICE_STREAM_MODEL_DIR: /opt/bp-stream-model
+    volumes:
+      - type: bind
+        source: "${BP_VOICE_HOST_STREAM_MODEL_DIR:?Set the verified local bilingual Zipformer model directory}"
+        target: /opt/bp-stream-model
+        read_only: true
+        bind:
+          create_host_path: false

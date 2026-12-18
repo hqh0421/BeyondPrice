@@ -43,7 +43,7 @@ ERROR_CODES = frozenset({
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
     "ai-research", "ai-research/history", "ai-research/review", "ai-research/intent",
-    "ai-attachments", "ai-voice/status", "ai-voice/transcribe",
+    "ai-attachments", "ai-voice/status", "ai-voice/transcribe", "ai-voice/stream/start",
     "health", "ready", "global-context", "index-quotes", "index-daily", "ledger/status", "ledger/authorize", "ledger/read", "models/settings", "models/usage", "workspace", "instruments", "research-history", "research-workspace", "research-runs",
     "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "live/accounts", "filing-version", "ticker-search", "ticker-labels",
 ))
@@ -56,6 +56,9 @@ TEMPLATED = {
     ("jobs", 2, ""): "jobs/{job_id}",
     ("jobs", 3, "events"): "jobs/{job_id}/events",
     ("jobs", 3, "cancel"): "jobs/{job_id}/cancel",
+    ("ai-voice", 4, "chunk"): "ai-voice/stream/{id}/chunk",
+    ("ai-voice", 4, "finish"): "ai-voice/stream/{id}/finish",
+    ("ai-voice", 4, "cancel"): "ai-voice/stream/{id}/cancel",
 }
 ROUTES = EXACT_ROUTES | frozenset(API + template for template in TEMPLATED.values()) | {"/", "/static/*", "unmatched"}
 JOB_STATES = frozenset({"running", "succeeded", "partial", "failed", "cancelled"})
@@ -80,6 +83,9 @@ def route_template(path: str, method: str) -> str:
     tail = path[len(API):].split("/")
     if len(tail) == 3 and tail[:2] == ["local-data", "packages"]:
         return API + TEMPLATED[("local-data", 3, "*")]
+    if len(tail) == 4 and tail[:2] == ["ai-voice", "stream"]:
+        template = TEMPLATED.get(("ai-voice", 4, tail[-1]))
+        return API + template if template is not None else "unmatched"
     template = TEMPLATED.get((tail[0], len(tail), tail[2] if len(tail) == 3 else ""))
     return API + template if template is not None else "unmatched"
 

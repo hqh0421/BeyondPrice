@@ -4,6 +4,8 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
   const t = window.BPDisplay.tr;
   const base = '/api/v1/ai-voice', outputRate = 16000, maxSeconds = 30;
   const node = document.createElement('div'), button = document.createElement('button'), status = document.createElement('p');
+  const preview = document.createElement('p');
+  preview.className = 'bp-voice-preview';preview.hidden=true;
   node.className = 'bp-voice';
   button.type = 'button'; button.className = 'bp-voice-button';
   status.className = 'bp-voice-status'; status.setAttribute('role','status');
@@ -48,6 +50,7 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
   function finish(session, message = '') {
     if (active !== session) return;
     active = null;session.abort.abort();closeAudio(session);
+    cancelStream(session);preview.hidden=true;preview.replaceChildren();
     session.observe?.disconnect();session.frames.length = 0;
     window.removeEventListener('pagehide', stop);document.removeEventListener('visibilitychange', session.visibility);
     paint();say(message, message ? 5500 : 0);
@@ -59,6 +62,25 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
 
   // Export only a short 16 kHz mono PCM16 WAV. Weighted averaging before
   // downsampling keeps exact time alignment for 44.1 and 48 kHz inputs.
+  function encode(session, state, count, out, byteOffset=0) {
+    const ratio=session.rate/outputRate;
+    for(let i=0;i<count;i++){
+      const start=state.out*ratio,end=(state.out+1)*ratio;
+      let total=0;
+      for(let cursor=start;cursor<end;){
+        while(state.index<Math.floor(cursor)){
+          if(++state.offset===session.frames[state.block]?.length){state.block++;state.offset=0;}
+          state.index++;
+        }
+        const next=Math.min(end,Math.floor(cursor)+1);
+        total+=(session.frames[state.block]?.[state.offset]??0)*(next-cursor);cursor=next;
+      }
+      const level=Math.max(-1,Math.min(1,total/ratio));
+      out.setInt16(byteOffset+i*2,Math.round(level*(level<0?32768:32767)),true);
+      state.out++;
+    }
+  }
+  const cursor=()=>({block:0,offset:0,index:0,out:0});
   function wav(session) {
     const count = Math.min(outputRate * maxSeconds, Math.floor(session.sampleCount * outputRate / session.rate));
     const pcm = new Uint8Array(44 + 2 * count), header = new DataView(pcm.buffer);
@@ -67,24 +89,72 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
     header.setUint32(16,16,true);header.setUint16(20,1,true);header.setUint16(22,1,true);
     header.setUint32(24,outputRate,true);header.setUint32(28,outputRate*2,true);
     header.setUint16(32,2,true);header.setUint16(34,16,true);label(36,'data');header.setUint32(40,count*2,true);
-    const ratio=session.rate/outputRate;
-    let block=0, offset=0, index=0;
-    const sample = () => session.frames[block]?.[offset] ?? 0;
-    for(let i=0;i<count;i++){
-      const start=i*ratio,end=(i+1)*ratio;
-      let total=0;
-      for(let cursor=start;cursor<end;){
-        while(index<Math.floor(cursor)){
-          if(++offset===session.frames[block]?.length){block++;offset=0;}
-          index++;
-        }
-        const next=Math.min(end,Math.floor(cursor)+1);
-        total+=sample()*(next-cursor);cursor=next;
-      }
-      const level=Math.max(-1,Math.min(1,total/ratio));
-      header.setInt16(44+i*2,Math.round(level*(level<0?32768:32767)),true);
-    }
+    encode(session,cursor(),count,header,44);
     return pcm;
+  }
+
+  function streamPost(session, path, body, contentType, timeout) {
+    return fetch(base+'/stream/'+path,{
+      method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+      ...(body!==undefined?{body}:{}),...(contentType?{headers:{'Content-Type':contentType}}:{}),
+      signal:AbortSignal.any([session.abort.signal,AbortSignal.timeout(timeout)])
+    }).then(async r=>{if(!r.ok)throw Error('VOICE_STREAM_FAILED');return r.json();});
+  }
+  function cancelStream(session) {
+    const id=session.streamId;session.streamId=null;
+    if(!id)return;
+    void fetch(base+'/stream/'+id+'/cancel',{method:'POST',mode:'same-origin',credentials:'same-origin',
+      redirect:'error',cache:'no-store',keepalive:true,signal:AbortSignal.timeout(2500)}).catch(()=>{});
+  }
+  function showPartial(text){
+    if(typeof text!=='string'||!text.trim())return;
+    const draft=text.trim().slice(0,500);
+    preview.textContent=t('实时预览：','Live preview: ')+draft;
+    preview.hidden=false;
+  }
+  function streamFallback(session) {
+    session.streamFailed=true;cancelStream(session);
+    preview.hidden=true;preview.replaceChildren();
+    if(active===session&&session.state==='recording')say(session.batch?
+      t('实时预览暂不可用，停录后会完成转写。','Live preview unavailable. Transcription will finish after recording.'):
+      t('实时转写已中断。','Live transcription was interrupted.'));
+  }
+  function pumpStream(session) {
+    if(!valid(session)||session.streamFailed||session.streamJob||!session.streaming)return;
+    if(!session.streamId&&session.streamFinal)return;
+    session.streamJob=(async()=>{
+      if(!session.streamId){
+        const started=await streamPost(session,'start','{}','application/json',7000);
+        if(typeof started?.id!=='string'||!/^[a-zA-Z0-9_-]{16,80}$/.test(started.id))throw Error('VOICE_STREAM_FAILED');
+        session.streamId=started.id;
+        if(!valid(session)||session.streamFailed){cancelStream(session);return;}
+      }
+      while(valid(session)&&session.streamId){
+        const left=Math.floor(session.sampleCount*outputRate/session.rate)-session.pcm.out;
+        if(left<(session.draining?1:4000))return;
+        const count=Math.min(left,12000), chunk=new ArrayBuffer(count*2);
+        encode(session,session.pcm,count,new DataView(chunk));
+        const data=await streamPost(session,session.streamId+'/chunk',chunk,'application/octet-stream',4500);
+        if(valid(session)){if(typeof data?.text==='string'&&data.text.trim())session.partial=data.text;showPartial(data?.text);}
+      }
+    })().catch(()=>{if(valid(session))streamFallback(session);}).finally(()=>{session.streamJob=null;});
+  }
+  async function streamFinish(session){
+    if(!session.streaming||session.streamFailed)return '';
+    if(!session.streamId){session.streamFailed=true;return '';}
+    // Finish the trailing samples if possible, but don't delay the offline fallback on a stalled stream.
+    let waitTimer;
+    const timeout=new Promise(resolve=>{waitTimer=setTimeout(resolve,1800,'timeout');});
+    session.draining=true;pumpStream(session);
+    const drained=await Promise.race([session.streamJob,timeout]);clearTimeout(waitTimer);
+    if(drained==='timeout'){const last=session.partial;streamFallback(session);return last??'';}
+    if(!valid(session)||!session.streamId)return session.partial??'';
+    const id=session.streamId;
+    try{
+      const data=await streamPost(session,id+'/finish',undefined,undefined,2400);
+      session.streamId=null;session.streamFinal=true;
+      return typeof data?.text==='string'&&data.text.trim()?data.text:session.partial??'';
+    }catch{const last=session.partial;streamFallback(session);return last??'';}
   }
 
   function insert(text) {
@@ -106,7 +176,11 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
     if (!valid(session)) {finish(session);return;}
     if (session.sampleCount < session.rate/6) {finish(session,t('录音太短，请重试。','Recording is too short. Try again.'));return;}
     session.state = 'submitting';paint();say(t('正在本机转写…','Transcribing locally…'));
+    let liveText='';
     try {
+      liveText=await streamFinish(session);
+      if(!valid(session)){finish(session);return;}
+      if(!session.batch)throw Error('VOICE_UNAVAILABLE');
       const audio = wav(session); session.frames.length = 0;
       const response = await fetch(base+'/transcribe',{
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
@@ -121,6 +195,10 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
     }catch(error){
       if(active!==session)return;
       const code=error?.name==='TimeoutError'?'VOICE_TIMEOUT':error?.message;
+      if(['VOICE_TIMEOUT','VOICE_BUSY','VOICE_UNAVAILABLE','TypeError'].includes(error?.name==='TypeError'?'TypeError':code)
+        &&liveText.trim()&&valid(session)&&!document.querySelector('dialog:modal')&&insert(liveText)){
+        finish(session,t('已写入实时识别草稿。末段可能不完整，请核对后发送。','Live draft inserted. The ending may be incomplete; review before sending.'));return;
+      }
       const message=({
         VOICE_TIMEOUT:t('本机转写超时，请重试。','Local transcription timed out. Try again.'),
         VOICE_BUSY:t('本机正在转写另一段录音，请稍后重试。','Another local transcription is in progress. Try again shortly.'),
@@ -154,7 +232,7 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
       say(t('当前浏览器或访问地址不支持本机麦克风。','This browser or address does not support local microphone access.'),5500);return;
     }
-    const session = {state:'starting',abort:new AbortController(),frames:[],sampleCount:0};
+    const session = {state:'starting',abort:new AbortController(),frames:[],sampleCount:0,pcm:cursor()};
     active=session;paint();say(t('正在检查本机语音引擎…','Checking local speech engine…'));
     session.visibility=()=>{if(document.hidden)stop();};
     document.addEventListener('visibilitychange',session.visibility);
@@ -165,8 +243,10 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
       const response=await fetch(base+'/status',{mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         signal:AbortSignal.any([session.abort.signal,AbortSignal.timeout(5000)])});
       const info=await response.json();
-      if(!response.ok || info?.available!==true){finish(session,t('本机转写引擎尚未配置；未开启麦克风。','The local speech engine is not configured. The microphone was not opened.'));return;}
+      if(!response.ok || (info?.available!==true&&info?.stream_available!==true)){finish(session,t('本机转写引擎尚未配置；未开启麦克风。','The local speech engine is not configured. The microphone was not opened.'));return;}
       if(!valid(session)){finish(session);return;}
+      session.streaming=info.stream_available===true;
+      session.batch=info.available===true;
       const seconds=Math.min(maxSeconds,Math.max(1,Math.floor(Number(info.max_seconds)||maxSeconds)));
       say(t('等待麦克风授权…','Waiting for microphone permission…'));
       const input=await navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1}},video:false});
@@ -183,14 +263,14 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
         if(!valid(session))return;
         if(data?.kind==='samples'&&data.data instanceof Float32Array){
           const samples=data.data.subarray(0,Math.max(0,cap-session.sampleCount));
-          if(samples.length){session.frames.push(samples);session.sampleCount+=samples.length;}
-        }else if(data?.kind==='done')completeRecording(session,session.send===true);
+          if(samples.length){session.frames.push(samples);session.sampleCount+=samples.length;pumpStream(session);}
+        }else if(data?.kind==='done')completeRecording(session,session.send===true||session.streaming);
       };
       capture.onprocessorerror=()=>finish(session,t('无法采集麦克风声音。','Microphone capture failed.'));
-      session.state='recording';paint();say(t('正在录音 · 最多 '+seconds+' 秒','Recording · up to '+seconds+' seconds'));
+      session.state='recording';paint();say(session.streaming?t('正在实时转写','Transcribing live'):t('正在录音 · 最多 '+seconds+' 秒','Recording · up to '+seconds+' seconds'));
       session.source.connect(capture).connect(session.silence).connect(audio.destination);
       await audio.resume();
-      if(valid(session) && session.state==='recording')session.limitTimer=setTimeout(()=>endRecording(session,false),seconds*1000+100);
+      if(valid(session) && session.state==='recording'){pumpStream(session);session.limitTimer=setTimeout(()=>endRecording(session,session.streaming),seconds*1000+100);}
     } catch(error) {
       if(active!==session)return;
       const failure=error?.name==='NotAllowedError'?t('麦克风未授权。你可以在浏览器权限中开启。','Microphone permission was not granted. You can enable it in browser permissions.'):
@@ -208,5 +288,5 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
     if(active.state==='ready')void transcribe(active);
   });
   paint();
-  return {node,stop,setBusy(value){busy=!!value;if(busy&&active)stop();paint();}};
+  return {node,preview,stop,setBusy(value){busy=!!value;if(busy&&active)stop();paint();}};
 };

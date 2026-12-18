@@ -34,6 +34,7 @@ from .ai_research import AiResearch, ResearchProblem
 from .ai_intent import resolve_intent
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
+from .local_voice_stream import OnlineVoice, STREAM_MAX_CHUNK_BYTES
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 
 
@@ -92,6 +93,7 @@ def make_handler(
     ai_research = AiResearch(repo.path.parent, live, models)
     ai_attachments = AiAttachments()
     local_voice = LocalVoice()
+    online_voice = OnlineVoice()
     voice_ingest = BoundedSemaphore(1)
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
@@ -195,7 +197,8 @@ def make_handler(
             except Exception:
                 self._error(500, "LOCAL_ERROR", "本地服务暂时无法处理请求。", True)
             finally:
-                routine_read = self._op_route in {"/", "/static/*", "/api/v1/health", "/api/v1/ready"} or (
+                routine_read = self._op_route in {"/", "/static/*", "/api/v1/health", "/api/v1/ready",
+                                                 "/api/v1/ai-voice/stream/{id}/chunk"} or (
                     method == "GET" and self._op_route in {"/api/v1/jobs/{job_id}", "/api/v1/jobs/{job_id}/events"}
                 )
                 if operational and (self._op_status >= 400 or not routine_read):
@@ -305,15 +308,74 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
-            if desktop_only and tail not in (
+            stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
+            if desktop_only and not stream_route and tail not in (
                 ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if stream_route:
+                if qs or method != "POST":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "此语音操作只支持本机 POST 请求。")
+                host = self.headers.get("Host", "")
+                if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请从本机投研页面发起语音转写。")
+                start = tail == ["ai-voice", "stream", "start"]
+                if not start and (len(tail) != 4 or tail[-1] not in {"chunk", "finish", "cancel"}):
+                    raise Problem(404, "NOT_FOUND", "没有此语音操作。")
+                action = "start" if start else tail[-1]
+                lengths = self.headers.get_all("Content-Length", [])
+                lengths = lengths or (["0"] if action in {"finish", "cancel"} else [])
+                size = lengths[0] if len(lengths) == 1 else ""
+                if not size.isascii() or not size.isdecimal() or len(size) > 6:
+                    raise Problem(400, "INVALID_BODY", "语音请求缺少有效长度。")
+                size = int(size)
+                timeout = self.connection.gettimeout()
+                try:
+                    if start:
+                        self.connection.settimeout(5)
+                        if self._read_json(strict=True, max_bytes=64):
+                            raise Problem(422, "INVALID_BODY", "启动转写无需附加参数。")
+                        self.connection.settimeout(timeout)
+                        return 200, online_voice.start()
+                    if action == "chunk":
+                        if self.headers.get_all("Content-Type", []) != ["application/octet-stream"]:
+                            raise Problem(415, "VOICE_INVALID_AUDIO", "只支持本机 PCM 录音片段。")
+                        if not 0 < size <= STREAM_MAX_CHUNK_BYTES or size % 2:
+                            raise Problem(413, "VOICE_INVALID_AUDIO", "录音片段超过允许大小或长度无效。")
+                        if not voice_ingest.acquire(blocking=False):
+                            raise Problem(429, "VOICE_BUSY", "已有语音正在读取。")
+                        try:
+                            started = perf_counter_ns()
+                            pcm = bytearray()
+                            while len(pcm) < size:
+                                remaining = 5 - (perf_counter_ns() - started) / 1_000_000_000
+                                if remaining <= 0:
+                                    raise TimeoutError()
+                                self.connection.settimeout(remaining)
+                                part = self.rfile.read1(size - len(pcm))
+                                if not part:
+                                    break
+                                pcm.extend(part)
+                            self.connection.settimeout(timeout)
+                            if len(pcm) != size:
+                                raise Problem(400, "VOICE_INVALID_AUDIO", "录音片段不完整。")
+                            return 200, online_voice.chunk(tail[2], bytes(pcm))
+                        finally:
+                            voice_ingest.release()
+                    if size:
+                        raise Problem(422, "INVALID_BODY", "结束转写无需附加内容。")
+                    return 200, (online_voice.finish(tail[2]) if action == "finish" else online_voice.cancel(tail[2]))
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取录音超时。") from None
+                except VoiceError as exc:
+                    raise Problem(exc.status, exc.code, "语音转写未完成。") from None
+                finally:
+                    self.connection.settimeout(timeout)
             if desktop_only and tail in (["ai-voice", "status"], ["ai-voice", "transcribe"]):
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "语音接口不接收查询参数。")
                 if tail[-1] == "status" and method == "GET":
-                    return 200, local_voice.status()
+                    return 200, {**local_voice.status(), **online_voice.status()}
                 if tail[-1] != "transcribe" or method != "POST":
                     raise Problem(405, "METHOD_NOT_ALLOWED", "不支持此语音请求。")
                 host = self.headers.get("Host", "")

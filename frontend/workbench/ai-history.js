@@ -110,9 +110,10 @@ window.MakeResearchHistory=function({onSelect}){
    if(request===controller)request=null;
   }
  }
- function open(from){
+ function open(from,savedOnly){
   if(node.open||!node.isConnected)return;
   opener=from?.focus?from:document.activeElement;
+  if(typeof savedOnly==='boolean')savedFilter.checked=savedOnly;
   search.value='';node.showModal();search.focus();
   void load();
  }
