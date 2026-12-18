@@ -23,3 +23,21 @@
 .real-note textarea{padding:9px 12px;border:1px solid var(--line);border-radius:8px;resize:vertical}
 .real-desktop .not-ready .outline{margin-top:12px}
 .real-desktop .conn-actions{margin-block:12px}
+
+.corporate-card{margin-top:10px}
+.corporate-card>header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.corporate-card>header p{margin:3px 0}
+.corporate-card [aria-disabled=true],.official-controls [aria-disabled=true]{opacity:.6;cursor:not-allowed}
+.corporate-group{padding-top:10px;margin-top:10px;border-top:1px solid var(--line)}
+.corporate-group h3{font-size:14px;margin:0 0 4px}
+.corporate-table table th[scope=row]{position:static;font-weight:500}
+.corporate-notices{list-style:none;padding:0;margin:4px 0}
+.corporate-notices li{border-top:1px solid var(--line);padding:9px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.corporate-notices li span{min-width:0;overflow-wrap:anywhere}
+.corporate-notices li small{display:block;color:var(--soft);margin-top:3px}
+.corporate-notices li>a{white-space:nowrap}
+
+.corporate-facts dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-top:8px}
+.corporate-facts dl>div{border-radius:8px;background:var(--panel);padding:7px 9px;overflow-wrap:anywhere}
+.corporate-facts dt{font-size:12px;color:var(--soft)}
+.corporate-facts dd small{display:block}

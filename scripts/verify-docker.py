@@ -63,6 +63,13 @@ def exercise(port, recreate, read_operational):
                           ({"action": "okx_balance"}, "OKX_READ_NOT_CONFIGURED")):
         result = request("/api/v1/live/query", body=payload, headers=headers, status=503)
         require(result["code"] == code, "unexpected missing-provider result")
+    for action in ("a_income", "a_balance", "a_cash", "a_notices"):
+        payload = {"action": action, "symbol": "600000.SH"}
+        require(request("/api/v1/live/query", body=payload, headers=headers, status=503)["code"]
+                == "HITHINK_NOT_CONFIGURED", "company endpoint ignored disconnected provider")
+        request("/api/v1/live/query", body={**payload, "period": "quarterly"}, headers=headers, status=422)
+    request("/api/v1/live/query", body={"action": "a_baostock_daily", "symbol": "600000.SH"},
+            headers=headers, status=404)
     sentinel = "BP_PROBE_PRIVATE_NOT_FOR_LOGS"
     demo = {"action": "set_okx_read", "region": "global", "api_key": sentinel,
             "api_secret": "dummy-secret", "passphrase": "dummy-passphrase", "simulated": True}

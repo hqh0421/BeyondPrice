@@ -8,11 +8,14 @@ import re
 from time import monotonic
 from urllib.parse import urlencode
 
+from .hithink_statements import STATEMENT_PATHS, normalize_statement
 from .source_normalize import CST, UTC, EPOCH, ContractError, _ms, _values, _amount
 
 HOST = "fuyao.aicubes.cn"
 QUOTE = "/api/a-share/prices/snapshot"
 DAILY = "/api/a-share/prices/historical"
+NOTICE = "/api/news/notice/list"
+COMPANY_ACTIONS = frozenset((*STATEMENT_PATHS, "a_notices"))
 SOURCE = "HiThink Financial-API"
 MAX_BYTES = 256 * 1024
 TIMEOUT = 5
@@ -29,7 +32,7 @@ def _fail(code):
 
 
 def _wire(path, params, key):
-    if path not in (QUOTE, DAILY):
+    if path not in (QUOTE, DAILY, NOTICE, *STATEMENT_PATHS.values()):
         _fail("HITHINK_INVALID_SCOPE")
     conn = http.client.HTTPSConnection(HOST, timeout=TIMEOUT)
     expires = monotonic() + TIMEOUT
@@ -123,10 +126,13 @@ class HiThinkClient:
                 _fail("HITHINK_BAD_RESPONSE")
             if envelope["code"] == 4001:
                 self._cooldown(None)
+            if envelope["code"] in {2001, 2003}:
+                _fail("HITHINK_NOT_AUTHORIZED")
             if envelope["code"] != 0:
                 _fail("HITHINK_UPSTREAM_REJECTED")
             data = envelope.get("data")
-            if not isinstance(data,dict) or not isinstance(data.get("item"),list):
+            row_key = "items" if path == NOTICE else "item"
+            if not isinstance(data,dict) or not isinstance(data.get(row_key),list):
                 _fail("HITHINK_BAD_RESPONSE")
             received = self._clock().astimezone(UTC)
             stamp = data.get("timestamp")
@@ -142,7 +148,7 @@ class HiThinkClient:
                 batch = _iso(instant)
             else:
                 _fail("HITHINK_BAD_RESPONSE")
-            return data["item"], batch, received
+            return data[row_key], batch, received
         finally:
             self._lock.release()
 
@@ -170,6 +176,54 @@ class HiThinkClient:
         return {**_scope(s,"quote",batch,received), "last_price":last, "symbol_time":None,
                 "quote_state":"no_quote" if last is None else "reported",
                 "freshness":"unverified", "effective_available_at":None}
+
+    def company(self, action, symbol):
+        s = _symbol(symbol)
+        if action == "a_notices":
+            rows, _, received = self._fetch(NOTICE, {
+                "thscode": s, "ctime": "0", "limit": 12, "classify": "all",
+            })
+            if len(rows) > 12:
+                _fail("HITHINK_BAD_RESPONSE")
+            notices = {}
+            local_day = received.astimezone(CST).date()
+            for row in rows:
+                if not isinstance(row, dict) or row.get("thscode", s) != s:
+                    _fail("HITHINK_BAD_RESPONSE")
+                ident, title, raw_day = (row.get(k) for k in ("seq", "title", "date"))
+                if (not isinstance(ident, str) or not re.fullmatch(r"[0-9]{1,24}", ident)
+                        or not isinstance(title, str) or not title.strip() or len(title) > 512
+                        or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in title)):
+                    _fail("HITHINK_BAD_RESPONSE")
+                if raw_day is not None:
+                    try:
+                        if not isinstance(raw_day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw_day):
+                            _fail("HITHINK_BAD_RESPONSE")
+                        if date.fromisoformat(raw_day) > local_day:
+                            _fail("HITHINK_BAD_RESPONSE")
+                    except ValueError:
+                        _fail("HITHINK_BAD_RESPONSE")
+                link = None
+                if raw_day:
+                    exact = f"news.10jqka.com.cn/field/sn/{raw_day.replace('-', '')}/{ident}.shtml"
+                    if row.get("pc_url") in (f"https://{exact}", f"http://{exact}"):
+                        link = f"https://{exact}"
+                item = {"id": ident, "title": title.strip(), "published_on": raw_day, "url": link}
+                if ident in notices and notices[ident] != item:
+                    _fail("HITHINK_BAD_RESPONSE")
+                notices[ident] = item
+            return {**_scope(s, "notices", None, received),
+                    "historical_as_of_verified": False, "items": list(notices.values())}
+        path = STATEMENT_PATHS.get(action)
+        if path is None:
+            _fail("HITHINK_INVALID_SCOPE")
+        rows, provider_period_end, received = self._fetch(path, {
+            "thscode": s, "period": "annual", "limit": 5,
+        })
+        try:
+            return normalize_statement(action, s, rows, provider_period_end, received)
+        except (ContractError, ValueError, ArithmeticError):
+            raise HiThinkError("HITHINK_BAD_RESPONSE") from None
 
     def daily(self, symbol, days=30):
         s = _symbol(symbol)

@@ -22,7 +22,7 @@ from .jobs import (
     JobRepository, NotFoundError,
 )
 from .operations import OperationalLogs, WARN, route_template
-from .live import LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
+from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
 
 
@@ -288,9 +288,9 @@ def make_handler(
                 body = self._read_json(strict=True)
                 action = body.get("action")
                 if (not isinstance(action, str) or set(body) !=
-                        ({"action", "symbol"} if action in {"a_quote", "a_daily"} else {"action"})):
+                        ({"action", "symbol"} if action in ({"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS) else {"action"})):
                     raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
-                public_market = action in {"a_quote", "a_daily", "btc_spot"}
+                public_market = action in ({"a_quote", "a_daily", "btc_spot", "a_baostock_daily"} | COMPANY_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:
@@ -302,8 +302,11 @@ def make_handler(
                                    "gap" if result.get("gaps") else "returned")
                         self._op_ids.update(market_quality=quality, market_endpoint=result.get("provider_endpoint"))
                     return 200, result
-                except (LiveError, HiThinkError, OKXPublicError, OKXAccountError) as exc:
+                except (LiveError, HiThinkError, OKXPublicError, OKXAccountError, BaoStockDailyError) as exc:
                     descriptions = {
+                        "BAOSTOCK_DAILY_UNAVAILABLE": (404, "没有当前标的的 BaoStock 日线文件。"),
+                        "BAOSTOCK_DAILY_STALE": (410, "本机 BaoStock 日线取数超过三天，请更新文件。"),
+                        "BAOSTOCK_DAILY_INVALID": (422, "本机 BaoStock 文件未通过标的、日期或不复权口径校验。"),
                         "HITHINK_NOT_CONFIGURED": (503, "没有配置同花顺行情密钥。"),
                         "HITHINK_NOT_AUTHORIZED": (403, "同花顺拒绝了本次数据授权。"),
                         "HITHINK_INVALID_SCOPE": (422, "A 股标的应使用带交易所后缀的 6 位代码。"),

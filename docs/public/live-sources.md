@@ -13,6 +13,28 @@
 
 [OKX 公开市场数据](https://www.okx.com/docs-v5/en/#order-book-trading-market-data)不需要账户密钥。本机后端以标准 TLS 直连，不使用浏览器代理、不自动探测代理；网络能否到达需在实际宿主和容器分别测试。若被服务拒绝，不切换路由、地区或数据商来绕过。1 小时 K 线只显示已收线，不叫实时成交价。
 
+## A 股投研补充资料
+
+在 AI 投研或标的档案中选择 A 股标的后，「读取财报与公告」串行请求同花顺最近五个合并年度的 [利润表、资产负债表和现金流量表](https://fuyao.aicubes.cn/docs/api-reference/financials/) 与 [最近 12 条公告索引](https://fuyao.aicubes.cn/docs/api-reference/news-notice/)。单表失败不影响行情或其余表；限流后停止当前批次的后续请求。只展示标的、报告期、披露日期和可用原始字段；同一报告期在三张表中的披露日期可以不同。不补零，不将回填值视为历史某时点可见，不自动计算混口径比率。公告只显示标题与日期，允许同花顺固定公告页的手动跳转，不把聚合页声明为交易所原件。
+
+旧 A 股项目的 **BaoStock** 用来独立补充、核对已收盘不复权日线，不补盘中价格，也不和同花顺拼接。使用已有可信 SDK 的本机 Python，在项目根目录运行下列命令；需先创建已被 Git 忽略的 `.local` 目录，选一个新文件名，命令不会覆盖原文件。Docker 不调用 BaoStock，也不装 SDK；它只读取明确挂载的单标的文件。文件原取数时间超过 3 天时不显示。
+
+```powershell
+python -I -B scripts/pull-baostock-daily.py 600000.SH --output .local/bs-600000-new.json
+$env:BP_BAOSTOCK_HOST_DAILY_FILE = (Resolve-Path '.local/bs-600000-new.json').Path
+docker compose -f compose.yaml -f compose.live.yaml -f compose.baostock.yaml up -d --build --wait
+```
+
+原生服务可设置 `BP_BAOSTOCK_DAILY_FILE` 指向同一文件。只面向授权的本机研究；BaoStock SDK 使用官方公开游客接口，不传任何个人 Key，快照也不作为交换所证明。网络协议及[服务方数据口径](https://www.baostock.com/)与同花顺不同。价量结果保留各自来源、交易日、取数时间；有差异时按两份数据分别核查。不要把捕获文件提交、分发或发布到 SaaS。
+
+| 旧项目来源 | 当前用途与边界 |
+| --- | --- |
+| AmazingData | 可作为授权版盘中和分钟线候选。旧 SDK 会话和授权独立，先验交易日、授权、配额及部署；未复制凭证或启用。 |
+| 腾讯、Sina | 旧系统的报价／日线参照。分别核对标的时间、手/股、复权后才考虑旁路；未接入默认自动降级。 |
+| 东方财富和由它供数的 AkShare 端点 | 同一来源不能算两份独立验证。资金流、估值等需要统一定义，未作为默认分析事实。 |
+| 雪球 | 旧客户端依赖登录/访问会话，不搬 Cookie 或自动续期。 |
+| 巨潮资讯与交易所披露 | 正式公告原件的优先来源。先建立明确标的和披露版本关联，不把公开网页视为获准批量采集或再分发的 API。 |
+
 ## 桌面数据与设置
 
 打开左下角「数据与设置」，可在当前服务进程临时配置同花顺行情 Key、OKX 的专用只读凭据，或开关 OKX 公开行情。录入只校验配置格式，不会自动读取账户。要验证余额，到「账户连接」在 OKX 账户概览主动点「读取只读余额」，权限不符时不会继续查询。

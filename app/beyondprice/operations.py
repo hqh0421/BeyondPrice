@@ -96,7 +96,7 @@ FIELDS = {
     "attempt": lambda value: _is_int(value, 1, 2**31-1),
     "duration_ms": lambda value: _is_int(value, 0, 86_400_000),
     "error_code": lambda value: _choice(value, ERROR_CODES),
-    "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot"}),
+    "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot", "a_income", "a_balance", "a_cash", "a_notices", "a_baostock_daily"}),
     "market_endpoint": lambda value: _choice(value, {"candles", "history-candles"}),
     "market_quality": lambda value: _choice(value, {"returned", "no_quote", "gap", "old", "last_good", "failure"}),
 }

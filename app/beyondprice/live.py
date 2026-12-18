@@ -11,7 +11,8 @@ import sqlite3
 from threading import Lock, RLock
 from time import monotonic
 
-from .data.hithink_live import HiThinkClient, HiThinkError
+from .data.baostock_daily import BaoStockDailyError, read_daily
+from .data.hithink_live import COMPANY_ACTIONS, HiThinkClient, HiThinkError
 from .data.okx_public import OKXPublicMarket, OKXPublicError
 from .data.okx_account import OKXReadAccount, OKXAccountError
 
@@ -214,6 +215,7 @@ class _LastGood:
 class LiveSources:
     def __init__(self, parent, *, allow_demo=True):
         self._allow_demo = allow_demo
+        self._baostock_path = os.getenv("BP_BAOSTOCK_DAILY_FILE")
         self.hithink = _market_key(os.getenv("BP_HITHINK_KEY_FILE"))
         self.okx = OKXPublicMarket() if os.getenv("BP_ENABLE_OKX_PUBLIC") == "1" else None
         self.account = _account_key(os.getenv("BP_OKX_READ_KEY_FILE"), allow_demo=allow_demo)
@@ -229,7 +231,8 @@ class LiveSources:
         with self._config_lock:
             return {"hithink_market": self.hithink is not None, "hithink_broker": False,
                     "okx_public": self.okx is not None, "okx_read_account": self.account is not None,
-                    "market_capture": self.tape is not None}
+                    "market_capture": self.tape is not None,
+                    "baostock_daily": bool(self._baostock_path and Path(self._baostock_path).is_file())}
 
     def settings(self):
         with self._config_lock:
@@ -294,6 +297,15 @@ class LiveSources:
             with self._config_lock:
                 self._check_revision(revision)
                 return balances
+        if action == "a_baostock_daily":
+            return read_daily(self._baostock_path, symbol)  # Strict local capture only.
+        if action in COMPANY_ACTIONS:
+            if not hithink:
+                raise LiveError("HITHINK_NOT_CONFIGURED")
+            candidate = hithink.company(action, symbol)
+            with self._config_lock:
+                self._check_revision(revision)
+            return candidate  # No quote fallback/capture for company disclosures.
         if action not in _FALLBACK_AGES:
             raise LiveError("LIVE_INVALID_ACTION")
         key = _market_scope(action, symbol)

@@ -1,0 +1,10 @@
+# Optional, local-only archive; Docker does not call BaoStock or receive credentials.
+services:
+  workspace:
+    environment:
+      BP_BAOSTOCK_DAILY_FILE: /run/secrets/bp_baostock_daily
+    secrets:
+      - bp_baostock_daily
+secrets:
+  bp_baostock_daily:
+    file: "${BP_BAOSTOCK_HOST_DAILY_FILE:?Set path to the previously captured BaoStock JSON outside Git}"
