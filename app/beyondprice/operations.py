@@ -135,7 +135,7 @@ class OperationalLogs:
     """
 
     def __init__(self, base: Path, *, clock=_utc_now, segment_bytes=1024 * 1024,
-                 segments=4, keep_days=7, queue_size=512):
+                 segments=4, keep_days=7, queue_size=512, console=False):
         if not (_is_int(segments, 1, 50) and _is_int(keep_days, 1, 30)
                 and _is_int(segment_bytes, MAX_LINE_BYTES, 10 * 1024 * 1024)
                 and _is_int(queue_size, 1, 8192)):
@@ -149,6 +149,7 @@ class OperationalLogs:
         self.stopping = Event()
         self.queue_full = Event()
         self.warned = False
+        self.console = console
         self.last_day = None
         self.files = 0
         self.writer = Thread(target=self._run, name="beyondprice-operational-log", daemon=True)
@@ -193,6 +194,13 @@ class OperationalLogs:
             except Exception:
                 self._warn()
             finally:
+                if self.console and (module == "worker" or row["level"] in ("warning", "error")
+                                     or row.get("duration_ms", 0) >= 1500):
+                    try:
+                        print(json.dumps(row, separators=(",", ":"), ensure_ascii=True, allow_nan=False),
+                              file=sys.stderr, flush=True)
+                    except (OSError, AttributeError, ValueError):
+                        pass
                 self.queue.task_done()
 
     def _warn(self):

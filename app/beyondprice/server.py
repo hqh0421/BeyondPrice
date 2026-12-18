@@ -663,11 +663,11 @@ def main(argv=None):
 
 
 def serve(db: Path, port: int, *, bind_host: str = "127.0.0.1",
-          log_dir: Path | None = None, logs_enabled: bool = True):
+          log_dir: Path | None = None, logs_enabled: bool = True, logs_console: bool = False):
     operational = None
     if logs_enabled:
         try:
-            operational = OperationalLogs(log_dir or (db.parent / "logs"))
+            operational = OperationalLogs(log_dir or (db.parent / "logs"), console=logs_console)
         except Exception:
             try:
                 sys.stderr.write(WARN)

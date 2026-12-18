@@ -11,6 +11,13 @@ services:
     cap_drop:
       - ALL
     pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+        mode: non-blocking
+        max-buffer-size: "1m"
     environment:
       BP_PORT: "${BP_PORT:-8765}"
       BP_OPERATIONAL_LOGS: "${BP_OPERATIONAL_LOGS:-1}"
