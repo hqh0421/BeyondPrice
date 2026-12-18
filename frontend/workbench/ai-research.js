@@ -83,7 +83,7 @@ window.MakeAIResearch=function(){
    a_quote:['A 股报价','A-share quote'],a_daily:['A 股日线','A-share daily bars'],
    a_income:['年度利润表','Annual income'],a_balance:['年度资产负债表','Annual balance sheet'],a_cash:['年度现金流量表','Annual cash flow'],
    a_income_quarterly:['季度利润表','Quarterly income'],a_balance_quarterly:['季度资产负债表','Quarterly balance sheet'],a_cash_quarterly:['季度现金流量表','Quarterly cash flow'],
-   a_notices:['公告标题','Filing titles'],a_stock_news:['资讯标题','News titles'],a_dragon_tiger:['龙虎榜','Trading billboard'],
+   a_notices:['公告索引','Filing index'],a_notice_detail:['公告详情（供应商解读）','Filing details (provider interpretation)'],a_stock_news:['资讯标题','News titles'],a_dragon_tiger:['龙虎榜','Trading billboard'],
    btc_ticker:['BTC 现货报价','BTC spot quote'],btc_spot:['BTC 现货小时线','BTC spot hourly bars'],btc_derivatives:['BTC 永续合约数据','BTC perpetual metrics'],
    macro_context:['公开宏观数据','Public macro data'],index_snapshot:['大盘指数快照','Market index snapshots']
   };
@@ -144,9 +144,26 @@ window.MakeAIResearch=function(){
     if(!e||typeof e!=='object'||typeof e.id!=='string'||typeof e.label!=='string')continue;
     const item=el('li');
     item.append(el('b','['+e.id+'] '+e.label));
-    if(typeof e.value==='string'||typeof e.value==='number')item.append(el('p',e.value));
+    if(e.kind==='announcement_provider_interpretation'&&typeof e.value==='string'){
+     try{
+      const content=JSON.parse(e.value);
+      if(typeof content?.title==='string')item.append(el('p',content.title));
+      if(typeof content?.report_period==='string'&&content.report_period)item.append(el('small',t('报告期：','Reporting period: ')+content.report_period,'sub'));
+      if(Array.isArray(content?.interpretation))for(const point of content.interpretation.slice(0,3)){
+       if(typeof point?.title==='string'&&typeof point?.content==='string')item.append(el('p',point.title+'：'+point.content));
+      }
+     }catch{item.append(el('p',e.value));}
+    }else if(typeof e.value==='string'||typeof e.value==='number')item.append(el('p',e.value));
     const facts=[ticker.test(e.symbol??'')?e.symbol:'',e.source,e.as_of,e.kind].filter(v=>typeof v==='string'&&v);
     if(facts.length)item.append(el('small',facts.join(' · '),'sub'));
+    if(['announcement_index','announcement_provider_interpretation'].includes(e.kind)&&
+       typeof e.document_id==='string'&&/^[0-9]{1,24}$/.test(e.document_id)&&
+       typeof e.as_of==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e.as_of)&&
+       e.source==='HiThink Financial-API'&&
+       e.source_url==='https://news.10jqka.com.cn/field/sn/'+e.as_of.replaceAll('-','')+'/'+e.document_id+'.shtml'){
+     const link=el('a',t('打开同花顺公告页','Open filing on HiThink'));
+     link.href=e.source_url;link.target='_blank';link.rel='noopener noreferrer';const linkRow=el('p');linkRow.append(link);item.append(linkRow);
+    }
     list.append(item);
    }
    ev.append(list);d.append(ev);

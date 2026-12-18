@@ -425,6 +425,16 @@ class LiveSources:
             self._check_revision(revision)
         return result
 
+    def filing_detail(self, symbol, notice):
+        with self._config_lock:
+            revision, provider = self._config_revision, self.hithink
+        if not provider:
+            raise LiveError("HITHINK_NOT_CONFIGURED")
+        result = provider.filing_detail(symbol, notice)
+        with self._config_lock:
+            self._check_revision(revision)
+        return result
+
     def query(self, action, symbol=None, *, account_id=None):
         with self._config_lock:
             revision = self._config_revision

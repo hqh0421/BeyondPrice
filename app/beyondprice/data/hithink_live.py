@@ -21,6 +21,7 @@ TICKER_CATALOG_TTL = 30 * 60
 QUOTE = "/api/a-share/prices/snapshot"
 DAILY = "/api/a-share/prices/historical"
 NOTICE = "/api/news/notice/list"
+NOTICE_DETAIL = "/api/news/notice/detail"
 COMPANY_ACTIONS = frozenset((*STATEMENT_PATHS, *EVENT_PATHS, "a_notices"))
 SOURCE = "HiThink Financial-API"
 MAX_BYTES = 256 * 1024
@@ -44,7 +45,7 @@ def _fail(code):
 
 
 def _wire(path, params, key):
-    if path not in (QUOTE, DAILY, NOTICE, TICKER_SEARCH, TICKER_CATALOG, "/api/a-share-index/prices/snapshot", "/api/a-share-index/prices/historical", *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
+    if path not in (QUOTE, DAILY, NOTICE, NOTICE_DETAIL, TICKER_SEARCH, TICKER_CATALOG, "/api/a-share-index/prices/snapshot", "/api/a-share-index/prices/historical", *STATEMENT_PATHS.values(), *EVENT_PATHS.values()):
         _fail("HITHINK_INVALID_SCOPE")
     conn = http.client.HTTPSConnection(HOST, timeout=TIMEOUT)
     expires = monotonic() + TIMEOUT
@@ -103,6 +104,14 @@ def _scope(symbol, kind, batch, now):
                 currency="CNY", kind=kind, provider_batch_at=batch, received_at=_iso(now))
 
 
+def _filing_text(value, max_chars):
+    # Only plain text from explicitly documented fields; no HTML or partial quotes.
+    if (isinstance(value, str) and len(value) <= max_chars
+            and all(c.isprintable() and c not in "<>" for c in value)):
+        return value.strip() or None
+    return None
+
+
 class HiThinkClient:
     """Use one shared instance per configured provider; serial fail-fast rate guard."""
     def __init__(self, key, *, transport=_wire, clock=lambda: datetime.now(UTC), mono=monotonic):
@@ -155,6 +164,10 @@ class HiThinkClient:
             if envelope["code"] != 0:
                 _fail("HITHINK_UPSTREAM_REJECTED")
             data = envelope.get("data")
+            if path == NOTICE_DETAIL:
+                if not isinstance(data, dict):
+                    _fail("HITHINK_BAD_RESPONSE")
+                return data
             row_key = EVENT_ROW_KEYS.get(path, "items" if path == NOTICE else "item")
             if not isinstance(data,dict) or not isinstance(data.get(row_key),list):
                 _fail("HITHINK_BAD_RESPONSE")
@@ -183,6 +196,36 @@ class HiThinkClient:
                    and re.fullmatch(r"[0-9]{1,8}",delay) else 60)
         self._next = self._mono()+seconds
         raise HiThinkError("HITHINK_RATE_LIMIT", seconds)
+
+    def filing_detail(self, symbol, notice):
+        """Open only an indexed notice and match its returned identity before use."""
+        symbol = _symbol(symbol)
+        if not isinstance(notice, dict):
+            _fail("HITHINK_INVALID_SCOPE")
+        ident, title, day = (notice.get(k) for k in ("id", "title", "published_on"))
+        if (not isinstance(ident, str) or not re.fullmatch(r"[0-9]{1,24}", ident)
+                or not _filing_text(title, 512) or not isinstance(day, str)
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)):
+            _fail("HITHINK_INVALID_SCOPE")
+        result = self._fetch(NOTICE_DETAIL, {"seq": ident})
+        returned_title = _filing_text(result.get("title"), 512)
+        if (result.get("seq") != ident or returned_title != title
+                or result.get("thscode", symbol) != symbol):
+            _fail("HITHINK_BAD_RESPONSE")
+        period = _filing_text(result.get("report_period"), 24)
+        summary = result.get("summary")
+        items = summary.get("items") if isinstance(summary, dict) else None
+        interpretations = []
+        if isinstance(items, list):
+            for item in items[:3]:
+                if not isinstance(item, dict):
+                    continue
+                heading = _filing_text(item.get("title"), 72)
+                content = _filing_text(item.get("content"), 420)
+                if heading and content:
+                    interpretations.append({"title": heading, "content": content})
+        return {"id": ident, "title": title, "published_on": day, "report_period": period,
+                "interpretations": interpretations}
 
     def search_stocks(self, keyword):
         if not isinstance(keyword, str) or len(keyword) > 64:

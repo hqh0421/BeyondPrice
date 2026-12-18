@@ -43,7 +43,8 @@ def exercise(port, recreate, read_operational):
     for alias in ("/", "/workbench/", "/research", "/index.html"):
         require(request(alias) == shell, f"stale or alternate desktop {alias}")
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
-                 "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg"):
+                 "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
+                 "ai-research.js", "ai-tools.js", "ai-history.js"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     for path in ("/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
                  "/workbench/session.js", "/.git/config"):
@@ -56,6 +57,12 @@ def exercise(port, recreate, read_operational):
     request("/api/v1/health", headers={"Host": "other.invalid"}, status=403)
     request("/api/v1/health", headers={"Origin": "https://other.invalid"}, status=403)
     request("/api/v1/health", headers={"Sec-Fetch-Site": "cross-site"}, status=403)
+    # These reads verify the packaged research UI and recovery route without generating a paid answer.
+    require(request("/api/v1/ai-research/turn", status=422)["code"] == "AI_RESEARCH_INVALID",
+            "missing research turn validation")
+    unseen_turn = uuid4().hex
+    require(request(f"/api/v1/ai-research/turn?turn_id={unseen_turn}", status=404)["code"]
+            == "AI_RESEARCH_TURN_NOT_FOUND", "missing read-only paid turn recovery route")
     require(not any(request("/api/v1/live/status").values()), "default image connected a provider")
     headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
     for payload, code in (({"action": "a_quote", "symbol": "600000.SH"}, "HITHINK_NOT_CONFIGURED"),

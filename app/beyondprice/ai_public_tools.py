@@ -22,7 +22,7 @@ _STATEMENTS = {
 _TOOLS = {
     "a_quote": "A股报价（提供商批次不是成交时间）",
     "a_daily": "A股最近不复权日线和成交量",
-    "a_notices": "A股公告标题索引，不含正文",
+    "a_notices": "A股公告索引和有限的供应商解读，不含正文",
     "a_stock_news": "A股资讯标题索引，不含正文",
     "a_dragon_tiger": "A股龙虎榜单日或三日统计，不是所有资金流向",
     "btc_ticker": "BTC-USDT 现货报价和24小时行情",
@@ -45,6 +45,59 @@ def _unique_object(pairs):
     return result
 
 
+def _wants_filings(question):
+    return any(term in question.casefold() for term in
+               ("公告", "披露", "年报", "季报", "季度报告", "年度报告", "中报", "announcement", "filing", "annual report"))
+
+
+def _ordered_notices(question, items):
+    rows = list(_rows(items, 12))
+    years = set(re.findall(r"(?<![0-9])20[0-9]{2}(?![0-9])", question))
+    terms = tuple(term for term in ("分红", "回购", "更正", "减持", "增持", "减值") if term in question)
+    q = question.casefold()
+    period_aliases = (
+        (("一季报", "第一季度", "一季度", "q1"), ("一季报", "第一季度", "一季度")),
+        (("二季报", "第二季度", "二季度", "q2"), ("二季报", "第二季度", "二季度")),
+        (("三季报", "第三季度", "三季度", "q3"), ("三季报", "第三季度", "三季度")),
+        (("四季报", "第四季度", "四季度", "q4"), ("四季报", "第四季度", "四季度")),
+        (("半年报", "中报", "半年度报告"), ("半年报", "中报", "半年度报告")),
+    )
+    requested_periods = [target for aliases, target in period_aliases
+                         if any(term in q for term in aliases)]
+    annual = (bool(re.search(r"(?<!半)年报|(?<!半)年度报告", q)) or "annual report" in q)
+    quarterly = any(term in q for term in ("季报", "季度报告"))
+
+    def matches(row):
+        title = row.get("title")
+        if not isinstance(title, str):
+            return False
+        if years and not years.intersection(re.findall(r"(?<![0-9])20[0-9]{2}(?![0-9])", title)):
+            return False
+        if requested_periods or annual or quarterly:
+            return (
+                any(any(alias in title for alias in aliases) for aliases in requested_periods)
+                or annual and bool(re.search(r"(?<!半)年度报告|(?<!半)年报", title))
+                or not requested_periods and quarterly and any(term in title for term in ("季报", "季度报告"))
+            )
+        return not terms or any(term in title for term in terms)
+
+    ranked = sorted(rows, key=lambda row: not matches(row))
+    return ranked, next((row for row in ranked if matches(row) and _filing_url(row)), None)
+
+
+def _filing_url(row):
+    day, ident = _time(row.get("published_on"), day=True), row.get("id")
+    if day and isinstance(ident, str) and re.fullmatch(r"[0-9]{1,24}", ident):
+        expected = f"https://news.10jqka.com.cn/field/sn/{day.replace('-', '')}/{ident}.shtml"
+        return expected if row.get("url") == expected else None
+    return None
+
+
+def _filing_metadata(row):
+    url = _filing_url(row)
+    return {"source_url": url, "document_id": row["id"]} if url else {}
+
+
 def _fallback(question, available):
     q = question.casefold()
     asks = lambda *words: any(word in q for word in words)
@@ -58,8 +111,8 @@ def _fallback(question, available):
     elif asks("估值", "性价比", "财报", "年报", "三表", "财务", "盈利", "利润", "营收", "现金", "负债", "基本面", "收入",
               "fundamentals", "financial", "valuation", "revenue"):
         selected += _financial_tools(asks)
-    if asks("公告", "披露", "年报", "announcement", "filing"):
-        selected += ["a_notices"]
+    if _wants_filings(question):
+        selected.insert(0, "a_notices")
     if asks("新闻", "消息", "资讯", "news"):
         selected += ["a_stock_news"]
     if asks("龙虎榜", "席位"):
@@ -147,7 +200,7 @@ def _rows(items, limit, *, tail=False):
     return (row for row in (items[-limit:] if tail else items[:limit]) if isinstance(row, dict))
 
 
-def _project(action, symbol, record):
+def _project(action, symbol, record, *, question=""):
     btc = symbol == _BTC
     source = _OKX if btc else _THS
     if (not isinstance(record, dict) or record.get("synthetic") is not False
@@ -168,10 +221,10 @@ def _project(action, symbol, record):
         return []
     facts = []
 
-    def add(label, value, as_of, kind):
+    def add(label, value, as_of, kind, **meta):
         if as_of and value:
             facts.append({"label": label, "source": source, "value": value,
-                          "as_of": as_of, "kind": kind, "symbol": symbol})
+                          "as_of": as_of, "kind": kind, "symbol": symbol, **meta})
 
     if action == "a_quote" and record.get("currency") == "CNY" and record.get("kind") == "quote" and record.get("quote_state") == "reported":
         stamp = _time(record.get("provider_batch_at"))
@@ -225,11 +278,15 @@ def _project(action, symbol, record):
                 add(f"合并{'季度期间' if period == 'quarterly' else '年度'}{label}（{basis}；金额为 CNY，基本每股收益为 CNY/股）",
                     json.dumps(vals, separators=(",", ":")), stamp, f"{period}_statement_period_not_pit")
     elif action in ("a_notices", "a_stock_news") and record.get("kind") == action[2:]:
-        for row in _rows(record.get("items"), 4):
+        items = record.get("items")
+        if action == "a_notices":
+            items, _ = _ordered_notices(question, items)
+        for row in _rows(items, 4):
             stamp = _time(row.get("published_at")) or _time(row.get("published_on"), day=True)
             value = _text(row.get("title"))
             add("公告标题（未取正文）" if action == "a_notices" else "资讯标题（未取正文）",
-                value, stamp, "announcement_index" if action == "a_notices" else "news_index")
+                value, stamp, "announcement_index" if action == "a_notices" else "news_index",
+                **(_filing_metadata(row) if action == "a_notices" else {}))
     elif action == "a_dragon_tiger" and record.get("kind") == "dragon_tiger" and record.get("currency") == "CNY":
         for row in _rows(record.get("items"), 2):
             days = row.get("range_days")
@@ -262,11 +319,64 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
     market = lambda x: "btc_" if x == _BTC else "a_"
     available = {action: desc for action, desc in _TOOLS.items() if any(action.startswith(market(s)) for s in symbols)}
     actions, planner = _plan(question, symbols, available, models, profile, call_id_factory)
+    if "a_notices" in available and _wants_filings(question):
+        actions = ["a_notices", *(action for action in actions if action != "a_notices")]
     per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]
     trace, facts, budget, next_ths, blocked_ths = [planner], [], 5, 0.0, False
+    detail_candidates = []
+    detail_done = False
+
+    def wait_hithink():
+        nonlocal next_ths
+        pause = next_ths - monotonic()
+        if pause > 0:
+            sleep(pause)
+        next_ths = monotonic() + 1.05
+
+    def append_detail():
+        nonlocal budget, blocked_ths, detail_done
+        if not detail_candidates or detail_done:
+            return
+        detail_done = True
+        symbol, notice = detail_candidates[0]
+        key = f"a_notice_detail:{symbol}"
+        if not budget or blocked_ths:
+            trace.append(f"{key}:{'provider_unavailable' if blocked_ths else 'budget'}")
+            return
+        wait_hithink()
+        budget -= 1
+        try:
+            detail = live.filing_detail(symbol, notice)
+        except _PUBLIC_FAILURES as exc:
+            blocked_ths |= exc.code in _LIMITED
+            trace.append(f"{key}:unavailable")
+            return
+        valid = (isinstance(detail, dict) and all(detail.get(k) == notice.get(k)
+                                                  for k in ("id", "title", "published_on")))
+        if not valid:
+            trace.append(f"{key}:no_evidence")
+            return
+        interpretation = []
+        for row in _rows(detail.get("interpretations"), 3):
+            title, content = _text(row.get("title"), 72), _text(row.get("content"), 420)
+            if title and content:
+                interpretation.append({"title": title, "content": content})
+        period = _text(detail.get("report_period"), 24)
+        summary = {"title": notice["title"], "report_period": period, "interpretation": interpretation}
+        if not period and not interpretation:
+            trace.append(f"{key}:no_evidence")
+            return
+        trace.append(f"{key}:ok")
+        facts.append({"id": f"E{len(facts) + 1}", "label": "同花顺公告详情（供应商解读，非公告正文）",
+                      "source": _THS, "value": json.dumps(summary, ensure_ascii=False),
+                      "as_of": notice["published_on"], "symbol": symbol,
+                      "kind": "announcement_provider_interpretation", **_filing_metadata(notice)})
+
     # First try the highest-priority applicable tool for every symbol. Only
     # then spend the remaining budget deepening evidence for earlier symbols.
     for i in range(max(map(len, per_symbol), default=0)):
+        if i == 1:
+            append_detail()
         for symbol, group in zip(symbols, per_symbol):
             if i >= len(group):
                 continue
@@ -281,10 +391,7 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
                 trace.append(f"{key}:provider_unavailable")
                 continue
             if is_ths:
-                pause = next_ths - monotonic()
-                if pause > 0:
-                    sleep(pause)
-                next_ths = monotonic() + 1.05
+                wait_hithink()
             budget -= cost
             try:
                 record = live.query(action, symbol if is_ths else None)
@@ -292,8 +399,13 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
                 blocked_ths = blocked_ths or (is_ths and exc.code in _LIMITED)
                 trace.append(f"{key}:unavailable")
                 continue
-            rows = _project(action, symbol, record)
+            rows = _project(action, symbol, record, question=question)
+            if action == "a_notices" and rows and _wants_filings(question):
+                _, candidate = _ordered_notices(question, record.get("items"))
+                if candidate:
+                    detail_candidates.append((symbol, candidate))
             trace.append(f"{key}:{'ok' if rows else 'no_evidence'}")
             for row in rows:
                 facts.append({"id": f"E{len(facts) + 1}", **row})
+    append_detail()
     return facts, trace
