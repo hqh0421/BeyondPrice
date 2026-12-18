@@ -22,6 +22,7 @@ from .jobs import (
     JobRepository, NotFoundError,
 )
 from .operations import OperationalLogs, WARN, route_template
+from .data.disclosure_versions import filing_version
 from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
 
@@ -112,7 +113,7 @@ def make_handler(
                         raise Problem(400, "UNEXPECTED_QUERY", "本机研究列表不支持查询参数。")
                     if method == "POST" and path.startswith("/api/v1/research-history/") and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "历史编辑不支持查询参数。")
-                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") == "/api/v1/research-history",
+                    query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") in {"/api/v1/research-history", "/api/v1/filing-version"},
                                      max_num_fields=8, errors="strict")
                     status, data = self._route(method, path, query)
                     self._json(status, data)
@@ -253,9 +254,18 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["health"], ["ready"], ["live", "settings"], ["live", "status"], ["live", "query"],
+                ["health"], ["ready"], ["filing-version"], ["live", "settings"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if tail == ["filing-version"]:
+                if method != "GET":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "披露版本只支持读取。")
+                if set(qs) != {"symbol", "as_of"} or any(len(v) != 1 for v in qs.values()):
+                    raise Problem(422, "INVALID_REQUEST", "需要一个标的和一个截止日期。")
+                try:
+                    return 200, filing_version(qs["symbol"][0], qs["as_of"][0])
+                except ValueError:
+                    raise Problem(422, "INVALID_REQUEST", "标的或截止日期无效。") from None
             if tail == ["live", "settings"]:
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "设置接口不接受查询参数。")

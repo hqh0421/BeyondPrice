@@ -35,3 +35,4 @@
 !app/beyondprice/data/okx_account.py
 !frontend/workbench/inline-market.js
 !frontend/workbench/inline-market.css
+!app/beyondprice/data/disclosure_versions.py

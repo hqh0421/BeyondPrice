@@ -20,6 +20,10 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  let corporateRequest=null, corpRound=0, corpResults={}, corpStarted=false, corpMode='annual', baoRequest=null, baoResult=null;
  const activeCorp=()=>corpMode==='quarterly'?quarterly:corpMode==='events'?events:annual;
  let derivativesRequest=null, derivativesResult=null;
+ let filingRequest=null,filingResult=null,filingDate='';
+ const dayPattern=/^\d{4}-\d{2}-\d{2}$/;
+ function lastClosedDate(){return new Date(Date.now()+8*3600000-86400000).toISOString().slice(0,10);}
+ function resetFiling(){filingRequest?.abort();filingRequest=null;filingResult=null;filingDate='';}
  const derivativePage=()=>kind==='crypto'&&['market','chat','profile'].includes(page());
  const corpPage=()=>page()==='chat'||page()==='profile';
  const baoPage=()=>page()==='profile'||page()==='market';
@@ -209,6 +213,44 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     return '<section class="corporate-group"><h3>'+esc(title)+'</h3>'+(v?label(v)+(notice?notices(v):event?evidenceEvent(k,v):'<p class="sub">'+(v.period==='quarterly'?'季度合并报表 · 资产负债表为期末数；利润和现金流保留来源口径，单季/累计未逐项核验，不计算同比':'年度合并报表')+' · 金额单位：人民币元（每股项另注） · — 表示缺失</p>'+statements(v)):'<p class="official-warn">'+esc(result.error)+'。</p>')+'</section>';
    }).join('');
  }
+ function filingTools(){
+  if(!corpEnabled())return '';
+  const last=lastClosedDate();
+  return '<section class="pro-card corporate-card" aria-labelledby="filing-title"><header><div><h2 id="filing-title">公告原文与更正</h2><p class="sub">按北京时间完整自然日查阅；只显示已核对的披露，不提供全市场覆盖。</p></div></header><form id="filing-version-form" class="official-controls"><label for="filing-cutoff">查截至哪一天</label><input id="filing-cutoff" type="date" max="'+esc(last)+'" min="1990-01-01" required value="'+esc(filingDate||last)+'"><button type="submit" class="outline">查看披露版本</button></form><div id="filing-version-output" aria-live="polite"></div></section>';
+ }
+ function safeFiling(userLink){
+  return typeof userLink==='string'&&/^https:\/\/static\.cninfo\.com\.cn\/finalpage\/\d{4}-\d{2}-\d{2}\/\d{1,16}\.PDF(?:#page=[1-9]\d{0,3})?$/.test(userLink)?userLink:null;
+ }
+ function paintFiling(){
+  const node=body.querySelector('#filing-version-output');
+  if(!node)return;
+  node.setAttribute('aria-busy',String(!!filingRequest));
+  if(filingRequest){node.textContent='正在核对截止日…';return;}
+  if(!filingResult){node.textContent='';return;}
+  const state=filingResult.state,r=filingResult.record;
+  if(state==='not_covered'){node.textContent='该标的暂未接入版本核对。';return;}
+  if(state==='not_yet_disclosed'){node.textContent='截至 '+filingResult.cutoff_date+'，所核对的这份年报尚未披露。';return;}
+  const original=safeFiling(r?.source_url), corrected=safeFiling(r?.correction_url);
+  if(state!=='available'||!original){node.textContent='未能读取可校验的披露记录。';return;}
+  const external=(url,label)=>'<a class="outline" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
+  node.innerHTML='<div class="corporate-group"><h3>'+esc(r.edition)+'</h3><p class="sub">报告期末 '+esc(r.report_period_end)+' · 版本披露日 '+esc(r.published_on)+' · 巨潮资讯</p><div class="official-controls">'+external(original,'查看年报原文')+(corrected?external(corrected,'查看更正公告'):'')+'</div></div>';
+ }
+ async function loadFiling(day){
+  if(!corpEnabled()||!dayPattern.test(day)||day>lastClosedDate())return;
+  filingRequest?.abort();filingDate=day;
+  const ctl=new AbortController(), target=symbol;filingRequest=ctl;filingResult=null;paintFiling();
+  let outcome={state:'invalid'};
+  try{
+   const params=new URLSearchParams({symbol:target,as_of:day});
+   const r=await fetch('/api/v1/filing-version?'+params,{credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',signal:ctl.signal});
+   if(r.ok){
+    const v=await r.json();
+    if(v?.synthetic===false&&v.source==='CNINFO'&&v.kind==='filing_version'&&v.instrument_id===target&&v.cutoff_date===day)outcome=v;
+   }
+  }catch{}
+  if(ctl.signal.aborted||ctl!==filingRequest||symbol!==target||!corpEnabled())return;
+  filingRequest=null;filingResult=outcome;paintFiling();
+ }
  function corporateTools(){
   if(!corpEnabled())return '';
   return '<section class="pro-card corporate-card" aria-labelledby="official-corporate-title"><header><div><h2 id="official-corporate-title">公司财报与事件</h2><p class="sub">按同一标的查询；财报期末、披露日期和取数时间分别显示。不能替代历史时点证据。</p></div><div class="official-controls" aria-label="财报范围"><button type="button" class="outline" data-official="corporate" aria-controls="corporate-output" aria-pressed="false">年度财报与公告</button><button type="button" class="outline" data-official="corporate-quarter" aria-controls="corporate-output" aria-pressed="false">季度财报</button><button type="button" class="outline" data-official="corporate-events" aria-controls="corporate-output" aria-pressed="false">交易异动与资讯</button></div></header><div id="corporate-output"></div></section>';
@@ -320,7 +362,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    (q?'<section class="pro-card"><h2>官方报价</h2>'+label(q)+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':'<p>该代码暂无有效报价，不推断停牌或休市。</p>')+(q.source==='Galaxy AmazingData'?'<p class="sub">盘中快照，不是逐笔流式行情。</p>':'<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>')+'</section>':'')+
    (page()==='chat'&&valid?'<section class="pro-card"><h2>行情研究摘要</h2><p class="sub">只根据当前官方报价和已收 K 线生成固定格式摘要。不包含财报研判、模型投资建议或历史会话保存。</p><button type="button" class="outline" data-official="report" '+(loading?'disabled':'')+'>生成行情摘要</button>'+summary+'</section>':'')+
    series(v,rs,btc);
-  paintCorporate();paintBao();paintDerivatives();
+  paintCorporate();paintBao();paintDerivatives();paintFiling();
  }
  function watchTools(){
   const current=kind==='crypto'?'BTC-USDT':symbol;
@@ -336,29 +378,30 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  function draw(){
   const p=page();
-  if(!corpPage()&&corporateRequest)stopCorporate(true);
+  if(!corpPage()){if(corporateRequest)stopCorporate(true);resetFiling();}
   if(!baoPage()&&baoRequest)stopBao(true);
   if(!pages[p]){if(!suspended){restoreReport=report;stop();stopCorporate(true);suspended=true;}return false;}
   body.innerHTML='<div class="official-workspace"><header class="pro-title"><div class="eyebrow">'+pages[p]+' · 官方数据</div><h1 id="official-title" tabindex="-1">'+esc(name())+'</h1><p class="sub">'+(p==='profile'?'查看同一标的的报价与历史行情，按需读取财报和公告。':p==='chat'?'先选标的，再核对行情、财报和公告。开放问答与研报尚未接入。':'只显示官方来源的同一标的行情。')+'</p></header>'+
    '<div class="official-controls"><div class="toggle" aria-label="市场"><button type="button" data-official="stock" aria-pressed="'+(kind==='stock')+'">A 股</button><button type="button" data-official="crypto" aria-pressed="'+(kind==='crypto')+'">加密货币</button></div>'+
    (kind==='stock'?'<form id="official-stock-form"><label for="official-symbol">交易所代码</label><input id="official-symbol" aria-describedby="official-stock-help" autocomplete="off" maxlength="9" placeholder="如 600000.SH" value="'+esc(input)+'"><button type="submit" class="outline">打开标的</button><span id="official-stock-help" class="sub">代码含交易所后缀</span></form>':'')+
-   ((kind==='crypto'||stock.test(symbol))?'<button type="button" class="outline" data-official="refresh">刷新行情</button>':'')+'</div>'+(p==='watch'?watchTools():'')+'<div id="official-output" class="official-output"></div>'+baoTools()+corporateTools()+derivativeTools()+'</div>';
+   ((kind==='crypto'||stock.test(symbol))?'<button type="button" class="outline" data-official="refresh">刷新行情</button>':'')+'</div>'+(p==='watch'?watchTools():'')+'<div id="official-output" class="official-output"></div>' +baoTools()+corporateTools()+filingTools()+derivativeTools()+'</div>';
   paint();
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
   return true;
  }
  body.addEventListener('input',e=>{if(e.target.id==='official-symbol')input=e.target.value;});
  body.addEventListener('submit',e=>{
+  if(e.target.id==='filing-version-form'){e.preventDefault();loadFiling(e.target.querySelector('input').value);return;}
   if(e.target.id!=='official-stock-form')return;
   e.preventDefault();const next=input.trim().toUpperCase();
   if(!stock.test(next)){validation='请输入 6 位数字加 .SH 或 .SZ。';paint();return;}
-  validation='';stopCorporate(true);stopBao(true);symbol=next;input=next;stop();rerender();load();body.querySelector('#official-title')?.focus();
+  validation='';stopCorporate(true);stopBao(true);resetFiling();symbol=next;input=next;stop();rerender();load();body.querySelector('#official-title')?.focus();
  });
- function select(key){kind=key==='BTC-USDT'?'crypto':'stock';if(kind==='stock')symbol=input=key;validation='';stopCorporate(true);stopBao(true);stop();}
+ function select(key){resetFiling();kind=key==='BTC-USDT'?'crypto':'stock';if(kind==='stock')symbol=input=key;validation='';stopCorporate(true);stopBao(true);stop();}
  document.addEventListener('click',e=>{
   const b=e.target.closest('[data-official]');if(!b)return;
   switch(b.dataset.official){
-   case 'stock':case 'crypto':if(kind!==b.dataset.official){kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();rerender();load();body.querySelector('[data-official="'+kind+'"]')?.focus();}break;
+   case 'stock':case 'crypto':if(kind!==b.dataset.official){resetFiling();kind=b.dataset.official;validation='';stopCorporate(true);stopBao(true);stop();rerender();load();body.querySelector('[data-official="'+kind+'"]')?.focus();}break;
    case 'save-watch':{
     const key=kind==='crypto'?'BTC-USDT':symbol;if(!key)return;
     const willRemove=watch.has(key);if(!willRemove&&watch.size>=20){validation='每个浏览器最多保存 20 个标的。';paint();return;}
