@@ -27,6 +27,7 @@ from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, H
 from .worker import ResearchWorker, SCOPE
 from .data.global_context import GlobalContext
 from .data.hithink_ledger import LedgerAccounts, LedgerError
+from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 
@@ -74,14 +75,15 @@ def make_handler(
     worker: ResearchWorker,
     static_root: Path,
     operational: OperationalLogs | None = None,
-    *, desktop_only: bool = False,
+    *, desktop_only: bool = False, desktop_port: int = 0,
 ):
     static_root = static_root.resolve()
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
     workspace = Workspace(repo.path)
-    ledger = LedgerAccounts()
+    ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
+    ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
     global_context = GlobalContext()
 
     class Handler(BaseHTTPRequestHandler):
@@ -106,12 +108,38 @@ def make_handler(
             self._op_route, self._op_status, self._op_code = "unmatched", 500, None
             self._op_ids = {}
             try:
-                self._boundary(method)
                 uri = urlsplit(self.path)
+                ledger_callback = (ledger_oauth is not None and method == "GET"
+                                   and uri.path == "/bp-tzzb-callback")
+                ledger_result = (desktop_only and method == "GET" and not uri.query
+                                 and uri.path in {"/bp-tzzb-complete", "/bp-tzzb-incomplete"})
+                self._boundary(method, ledger_callback=ledger_callback or ledger_result)
                 if uri.scheme or uri.netloc or uri.fragment:
                     raise Problem(400, "INVALID_TARGET", "只接受本机相对请求。")
                 path = unquote(uri.path, errors="strict")
                 self._op_route = route_template(path, method)
+                if ledger_callback:
+                    done = False
+                    if len(uri.query) <= 8192 and self.headers.get("Host") == f"127.0.0.1:{desktop_port}":
+                        try:
+                            query = parse_qs(uri.query, keep_blank_values=True, max_num_fields=8, errors="strict")
+                            done = ledger_oauth.callback(query)
+                        except (LedgerError, ValueError, UnicodeError):
+                            pass
+                    self._op_status = 303
+                    self.send_response(303)
+                    self.send_header("Location", "/bp-tzzb-complete" if done else "/bp-tzzb-incomplete")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if ledger_result:
+                    message = ("同花顺授权完成。请返回价格之外的账户连接页面，点击读取账本账户。"
+                               if path == "/bp-tzzb-complete" else
+                               "未完成同花顺授权。请回到账户连接页面重试。")
+                    self._reply(200, "text/plain; charset=utf-8", message.encode("utf-8"))
+                    return
                 if path.startswith("/api/"):
                     if (path == "/api/v1/local-data" or path.startswith("/api/v1/local-data/")) and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "本机资料接口不接受查询参数。")
@@ -169,7 +197,7 @@ def make_handler(
             self._op_ids.update((key, authorized_record[key]) for key in ("run_id", "job_id")
                                 if key in authorized_record)
 
-        def _boundary(self, method):
+        def _boundary(self, method, *, ledger_callback=False):
             port = self.server.server_address[1]
             allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
             host = self.headers.get("Host", "").lower()
@@ -178,7 +206,9 @@ def make_handler(
             origin = self.headers.get("Origin")
             if origin is not None and (len(self.headers.get_all("Origin")) != 1 or origin.lower() != f"http://{host}"):
                 raise Problem(403, "CROSS_ORIGIN", "不支持跨站请求。")
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            if self.headers.get("Sec-Fetch-Site") == "cross-site" and not (
+                ledger_callback and self.headers.get("Sec-Fetch-Mode") == "navigate"
+            ):
                 raise Problem(403, "CROSS_SITE", "不支持跨站请求。")
             if method == "POST" and self.headers.get("Transfer-Encoding"):
                 raise Problem(400, "INVALID_BODY", "不支持分块写入。")
@@ -264,7 +294,7 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["workspace"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if tail == ["workspace"] and desktop_only:
@@ -318,12 +348,12 @@ def make_handler(
                 if not desktop_only:
                     raise Problem(404, "NOT_FOUND", "全球宏观仅在本机桌面版启用。")
                 return 200, global_context.read()
-            if tail in (["ledger", "status"], ["ledger", "read"]):
+            if tail in (["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"]):
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "账本接口不接受查询参数。")
                 if tail[-1] == "status" and method == "GET":
-                    return 200, ledger.status()
-                if tail[-1] != "read" or method != "POST":
+                    return 200, {**ledger.status(), **(ledger_oauth.status() if ledger_oauth else {})}
+                if tail[-1] not in {"read", "authorize"} or method != "POST":
                     raise Problem(405, "METHOD_NOT_ALLOWED", "不支持账本操作。")
                 origin, host = self.headers.get("Origin", ""), self.headers.get("Host", "")
                 if not origin or origin.lower() != f"http://{host.lower()}":
@@ -334,6 +364,12 @@ def make_handler(
                 try:
                     self.connection.settimeout(5)
                     body = self._read_json(strict=True, max_bytes=512)
+                    if tail[-1] == "authorize":
+                        if body != {}:
+                            raise Problem(422, "LEDGER_INVALID", "授权请求格式不正确。")
+                        if not ledger_oauth:
+                            raise Problem(503, "LEDGER_NOT_CONFIGURED", "授权仅可在本机工作台发起。")
+                        return 200, ledger_oauth.start()
                     return 200, ledger.read(body)
                 except TimeoutError:
                     raise Problem(408, "INVALID_BODY", "本机账本请求超时。") from None
@@ -647,8 +683,13 @@ def create_server(
     db.parent.mkdir(parents=True, exist_ok=True)
     repo = JobRepository(db)
     worker = ResearchWorker(repo, demo_wait, operational=operational)
-    server = LocalHTTPServer((bind_host, port), make_handler(repo, worker, static_root or ROOT / "frontend", operational,
-                                                            desktop_only=desktop_only))
+    server = LocalHTTPServer((bind_host, port), BaseHTTPRequestHandler)
+    try:
+        server.RequestHandlerClass = make_handler(repo, worker, static_root or ROOT / "frontend", operational,
+            desktop_only=desktop_only, desktop_port=server.server_address[1])
+    except Exception:
+        server.server_close()
+        raise
     return server, worker
 
 

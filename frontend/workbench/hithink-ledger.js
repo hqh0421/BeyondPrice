@@ -20,22 +20,100 @@
   const selector=el('select');selector.setAttribute('aria-label',t('选择投资账本','Choose a ledger account'));
   const wrap=el('label');wrap.hidden=true;wrap.append(selector);
   actions.append(load,wrap,confirm);
-  card.append(heading,info,actions,message,report);node.append(card);
+  const authPanel=el('div',undefined,'conn-results');authPanel.hidden=true;
+  const authControls=el('div',undefined,'conn-actions');
+  const authorize=el('button',t('连接同花顺','Connect HiThink'));authorize.type='button';authorize.className='primary';
+  const refresh=el('button',t('检查连接状态','Check connection'));refresh.type='button';
+  const external=el('a',t('在浏览器完成授权','Open authorization in browser'));external.target='_blank';external.rel='noopener noreferrer';external.hidden=true;
+  const authStatus=el('p',undefined,'conn-status');authStatus.setAttribute('role','status');
+  authControls.append(authorize,refresh,external);authPanel.append(authStatus,authControls);
+  card.append(heading,info,actions,message,authPanel,report);node.append(card);
   let pending=false, rows=[], configured=false;
+  let authBusy=false, authMode='not_connected', authAvailable=false, statusBusy=false, deadline=0, timer=0;
   const errors={
    LEDGER_AUTH_REQUIRED:t('账本授权失效或尚未完成，请重新完成同花顺授权。','Authorize this app again in HiThink.'),
    LEDGER_NOT_CONFIGURED:t('此部署没有独立的投资账本授权；同花顺行情密钥不适用。','No dedicated ledger authorization for this deployment. The market-data key cannot be used.'),
    LEDGER_SELECTION_EXPIRED:t('账本账户列表已过期，请重新读取。','The account selection expired. Reload the list.'),
    LEDGER_LIMITED:t('读取太频繁，请稍后重试。','Too many requests. Try again shortly.'),
   };
-  function controls(){load.disabled=!configured||pending;confirm.disabled=!selector.value||pending;selector.disabled=pending;}
+  function controls(){
+   load.disabled=!configured||pending||authBusy;
+   confirm.disabled=!configured||!selector.value||pending||authBusy;
+   selector.disabled=pending||authBusy;
+   authorize.disabled=pending||authBusy||statusBusy||authMode==='pending';
+   refresh.disabled=authBusy||statusBusy;
+  }
   async function ask(path,body){
    const options={mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(24000)};
    if(body)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    const r=await fetch('/api/v1/ledger/'+path,options);const d=await r.json();
    if(!r.ok)throw Error(d.error?.code||d.code||'');
-   if(d.source!=='HiThink Investment Ledger'||d.capability!=='synchronized_read_only')throw Error();
+   if(path!=='authorize'&&(d.source!=='HiThink Investment Ledger'||d.capability!=='synchronized_read_only'))throw Error();
    return d;
+  }
+  function safeURL(raw){
+   if(typeof raw!=='string'||raw.length>8192)throw Error();
+   const url=new URL(raw);
+   if(url.origin!=='https://tzzb.10jqka.com.cn'||url.pathname!=='/oauth2/authorize'
+      ||url.username||url.password||url.hash)throw Error();
+   return url.href;
+  }
+  function clearAuthLink(){external.hidden=true;external.removeAttribute('href');}
+  function setStatus(d){
+   const previous=authMode;
+   authAvailable=d.oauth_available===true;
+   authMode=['not_connected','pending','connected','expired','error'].includes(d.authorization)?d.authorization:'not_connected';
+   configured=authMode==='connected'||(d.configured===true&&(!authAvailable||authMode==='not_connected'));
+   authPanel.hidden=!authAvailable;
+   authorize.textContent=['connected','expired'].includes(authMode)?t('重新授权','Authorize again'):t('连接同花顺','Connect HiThink');
+   const states={
+    not_connected:t('固定连接：同花顺投资账本。连接时请在同花顺页面确认只读授权。','Fixed connection: HiThink Investment Ledger. Confirm read-only access on HiThink.'),
+    pending:t('等待同花顺授权。完成后返回这里，也可以手动检查连接状态。','Waiting for HiThink authorization. Return here afterward, or check the connection manually.'),
+    connected:t('投资账本已授权。点击「读取账本账户」才会读取数据。','Ledger authorized. No account data is retrieved until you click Read ledger accounts.'),
+    expired:t('账本授权已过期，请重新授权。','Ledger authorization expired. Authorize again.'),
+    error:t('未完成账本授权，请重新发起连接。','Ledger authorization did not complete. Try connecting again.'),
+   };
+   authStatus.textContent=states[authMode];
+   if(authMode!=='pending'){clearTimeout(timer);deadline=0;clearAuthLink();}
+   else if(previous!=='pending'||!deadline){deadline=Date.now()+185000;}
+   if(!configured&&previous==='connected'){rows=[];selector.replaceChildren();wrap.hidden=confirm.hidden=true;report.replaceChildren();}
+   if(!authAvailable&&!configured)message.textContent=errors.LEDGER_NOT_CONFIGURED;
+   else if(message.textContent===errors.LEDGER_NOT_CONFIGURED)message.textContent='';
+   controls();
+  }
+  async function lookup(){
+   if(!node.isConnected||statusBusy||authBusy)return;
+   clearTimeout(timer);statusBusy=true;controls();
+   try{
+    const d=await ask('status');if(node.isConnected)setStatus(d);
+   }catch{
+    if(node.isConnected)(authAvailable?authStatus:message).textContent=t('暂时无法确认连接。请稍后检查。','Could not verify the connection. Try checking again shortly.');
+   }finally{
+    statusBusy=false;controls();
+    if(node.isConnected&&authMode==='pending'&&deadline>Date.now())timer=setTimeout(lookup,3000);
+   }
+  }
+  async function connect(){
+   if(!authAvailable||authBusy||statusBusy||pending||authMode==='pending')return;
+   // Reserve a tab during the click gesture; never navigate until the URL is verified.
+   let popup=null;
+   try{popup=window.open('about:blank','_blank');if(popup)popup.opener=null;}catch{}
+   clearAuthLink();authBusy=true;controls();
+   authStatus.textContent=t('正在发起同花顺授权…','Starting HiThink authorization…');
+   try{
+    const d=await ask('authorize',{});const url=safeURL(d.url);
+    if(!node.isConnected){popup?.close();return;}
+    setStatus({configured:false,oauth_available:true,authorization:'pending'});
+    let opened=false;
+    if(popup&&!popup.closed){try{popup.location.replace(url);opened=true;}catch{popup.close();}}
+    if(!opened){external.href=url;external.hidden=false;}
+   }catch(e){
+    try{popup?.close();}catch{}
+    if(node.isConnected)authStatus.textContent=errors[e.message]||t('无法启动同花顺授权，请稍后重试。','Could not start HiThink authorization. Try again shortly.');
+   }finally{
+    authBusy=false;controls();
+    if(node.isConnected&&authMode==='pending')timer=setTimeout(lookup,3000);
+   }
   }
   function clear(){report.replaceChildren();message.textContent='';}
   function render(d,a){
@@ -73,13 +151,19 @@
      wrap.hidden=confirm.hidden=!rows.length;
      if(!rows.length)message.textContent=t('投资账本没有返回可选的股票账本。','No stock ledger accounts were returned.');
     }
-   }catch(e){if(node.isConnected){message.textContent=errors[e.message]||t('未取到可验证的账本数据，请稍后再试。','Could not verify ledger data. Try again later.');if(!positions||e.message==='LEDGER_SELECTION_EXPIRED'){rows=[];selector.replaceChildren();wrap.hidden=confirm.hidden=true;}}}
+   }catch(e){if(node.isConnected){message.textContent=errors[e.message]||t('未取到可验证的账本数据，请稍后再试。','Could not verify ledger data. Try again later.');if(!positions||e.message==='LEDGER_SELECTION_EXPIRED'){rows=[];selector.replaceChildren();wrap.hidden=confirm.hidden=true;}if(e.message==='LEDGER_AUTH_REQUIRED')void lookup();}}
    finally{pending=false;controls();}
   }
   load.addEventListener('click',()=>void read(false));confirm.addEventListener('click',()=>void read(true));selector.addEventListener('change',clear);
-  void ask('status').then(d=>{if(!node.isConnected)return;configured=d.configured===true;controls();if(!configured)message.textContent=errors.LEDGER_NOT_CONFIGURED;})
-   .catch(()=>{if(node.isConnected)message.textContent=t('暂时无法确认本机账本配置。','Could not read local ledger settings.');});
+  authorize.addEventListener('click',()=>void connect());refresh.addEventListener('click',()=>void lookup());
+  focusStatus=()=>{if(authMode==='pending'&&document.visibilityState==='visible')void lookup();};
+  void lookup();
  }
- const hook=()=>root.querySelectorAll('[data-hithink-ledger]:not([data-hithink-mounted])').forEach(mount);
+ let focusStatus=()=>{};
+ const hook=()=>{
+  if(!root.querySelector('[data-hithink-ledger]'))focusStatus=()=>{};
+  root.querySelectorAll('[data-hithink-ledger]:not([data-hithink-mounted])').forEach(mount);
+ };
+ window.addEventListener('focus',()=>focusStatus());document.addEventListener('visibilitychange',()=>focusStatus());
  new MutationObserver(hook).observe(root,{childList:true,subtree:true});hook();
 })();

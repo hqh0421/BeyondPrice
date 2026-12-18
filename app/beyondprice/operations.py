@@ -37,7 +37,7 @@ ERROR_CODES = frozenset({
 })
 API = "/api/v1/"
 EXACT_ROUTES = frozenset(API + name for name in (
-    "health", "ready", "global-context", "index-quotes", "index-daily", "ledger/status", "ledger/read", "models/settings", "models/usage", "workspace", "instruments", "research-history", "research-workspace", "research-runs",
+    "health", "ready", "global-context", "index-quotes", "index-daily", "ledger/status", "ledger/authorize", "ledger/read", "models/settings", "models/usage", "workspace", "instruments", "research-history", "research-workspace", "research-runs",
     "local-data/preview", "local-data/packages", "live/status", "live/query", "live/settings", "live/accounts", "filing-version", "ticker-search", "ticker-labels",
 ))
 TEMPLATED = {

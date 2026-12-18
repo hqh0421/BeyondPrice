@@ -164,8 +164,9 @@ class _MCP:
 
 class LedgerAccounts:
     """One local deployment. User authorization is provisioned separately, not reused."""
-    def __init__(self, *, token_file=None, rpc=_MCP, clock=monotonic):
+    def __init__(self, *, token_file=None, token_getter=None, rpc=_MCP, clock=monotonic):
         self._file = token_file if token_file is not None else os.getenv("BP_TZZB_TOKEN_FILE")
+        self._token_getter = token_getter
         self._rpc, self._clock = rpc, clock
         self._ids, self._expires, self._next = {}, 0, 0
         self._lock = Lock()
@@ -175,6 +176,12 @@ class LedgerAccounts:
                 "capability": "synchronized_read_only"}
 
     def _key(self):
+        if self._token_getter is not None:
+            token = self._token_getter()
+            if token is not None:
+                if not isinstance(token, str) or not _VISIBLE.fullmatch(token):
+                    _fail("LEDGER_AUTH_REQUIRED")
+                return token
         if not self._file:
             _fail("LEDGER_NOT_CONFIGURED")
         try:
