@@ -37,26 +37,28 @@ function notice(error){
  return `<div class="notice" role="alert"><strong>${txt(error.message||error)}</strong>${error.requestId?'<small>请求编号 '+txt(error.requestId)+'</small>':''}</div>`;
 }
 function starter(item){
- return `<div class="starter"><div class="agent-mark">${icon('chat',20)}</div><h2>你想核对什么？</h2><p>选一个问题开始，或输入自己的问题。研究员只根据服务中的合成证据回答，找不到依据会说明。</p><div class="suggestions" aria-label="示例问题">${questionIdeas(item).map(x=>btn('idea',x,x,'chip')).join('')}</div></div>`;
+ return `<div class="starter"><div class="agent-mark">${icon('chat',20)}</div><h2>你想核对什么？</h2><p>用合成样本练习从结论查到原文。这里不读取真实行情。</p><div class="suggestions" aria-label="示例问题">${questionIdeas(item).map(x=>btn('idea',x,x,'chip')).join('')}</div><p class="starter-path">选择示例，编辑后发送；报告里的引用可以点开核对。</p></div>`;
 }
 function citations(list){
  if(!Array.isArray(list)||!list.length)return '';
  return `<span class="cites">${list.slice(0,12).filter(x=>typeof x==='string').map(x=>btn('evidence',x,x,'cite','file')).join('')}</span>`;
 }
 const reportEvidence=r=>onlyObjects(r?.evidenceData||r?.report?.evidence);
-function report(r){
+function report(r,s){
  const value=r.report;
  if(!value&&r.reportBusy)return '<div class="blank-note" role="status">正在读取已保存的报告…</div>';
  if(!value)return `<div class="blank-note">服务还没提供可读取的报告。${btn('retry-report','重新读取',r.runId,'outline')}</div>`;
  const quality=Object.hasOwn(qualityLabel,value.result)?qualityLabel[value.result]:null;
  if(!quality)return `<div class="notice" role="alert">报告状态未被识别。没有呈现未验证内容。${btn('retry-report','重新读取',r.runId,'outline')}</div>`;
  const facts=onlyObjects(value.facts), conclusions=onlyObjects(value.interpretations),limits=onlyObjects(value.limitations), checks=onlyObjects(value.next_checks);
+ const reading=conclusions.length?`<section class="reading"><h2>${s.mode==='learn'?'先看结论':'研究解读'}</h2><ul>${conclusions.map(f=>`<li>${txt(f.text)}${citations(f.evidence_ids)}</li>`).join('')}</ul></section>`:'';
  return `<article class="report">
  <div class="report-head"><span>${icon('chat',15)}研究员</span>${tag(quality)}${reportEvidence(r).length||facts.some(x=>Array.isArray(x.evidence_ids)&&x.evidence_ids.length)?btn('evidence','检查证据',undefined,'plain','file'):''}</div>
  ${value.as_of||scopeLabel(value.scope_key)?`<p class="report-scope">${value.as_of?'截至 '+txt(value.as_of):''}${value.as_of&&scopeLabel(value.scope_key)?' · ':''}${txt(scopeLabel(value.scope_key))}</p>`:''}
  ${value.result==='abstained'?'<section class="result-message"><h2>这次资料不足</h2><p>服务没有足够的依据完成判断。以下是报告给出的限制条件和可以继续核对的事项。</p></section>':''}
+ ${s.mode==='learn'?reading:''}
  ${facts.length?`<section><h2>原始事实</h2><dl class="facts">${facts.map(f=>`<div><dt>${txt(f.label||'事实')}</dt><dd>${textValue(f.value)}${f.unit?' <span>'+txt(f.unit)+'</span>':''}${citations(f.evidence_ids)}</dd></div>`).join('')}</dl></section>`:''}
- ${conclusions.length?`<section><h2>研究解读</h2><ul>${conclusions.map(f=>`<li>${txt(f.text)}${citations(f.evidence_ids)}</li>`).join('')}</ul></section>`:''}
+ ${s.mode==='desk'?reading:''}
  ${limits.length?`<section class="limits"><h2>还有什么不确定</h2><ul>${limits.map(f=>`<li>${txt(f.text||f.code)}</li>`).join('')}</ul></section>`:''}
  ${checks.length?`<section><h2>接下来核对什么</h2><ul>${checks.map(f=>`<li>${txt(f.text)}${citations(f.evidence_ids)}</li>`).join('')}</ul></section>`:''}
  </article>`;
@@ -77,7 +79,7 @@ function runArea(r,item,s) {
  return `<section class="transcript"><p class="user-question">${txt(r.question||r.report?.question||'研究问题')}</p>
  <div class="status-row"><div class="status-line" role="status"><i class="${['queued','running','cancel_requested'].includes(r.status)&&!r.paused?'pulse':''}"></i>${txt(toolStatus(r))}${r.recovered?' · 已接回原任务':''}</div><div>${action}${r.paused?btn('resume','继续查询',r.runId,'outline','clock'):''}</div></div>
  ${notice(r.error)}
- ${r.status==='failed'?'<div class="blank-note">本次研究没有完成，未生成可使用的报告。</div>':r.status==='cancelled'?'<div class="blank-note">服务确认已停止。未完成的报告不会作为证据展示。</div>':TERMINAL.has(r.status)?report(r):''}
+ ${r.status==='failed'?'<div class="blank-note">本次研究没有完成，未生成可使用的报告。</div>':r.status==='cancelled'?'<div class="blank-note">服务确认已停止。未完成的报告不会作为证据展示。</div>':TERMINAL.has(r.status)?report(r,s):''}
  ${s.mode==='desk'?ops(r,s):''}
  </section>`;
 }

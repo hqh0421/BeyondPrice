@@ -61,6 +61,10 @@ _SCHEMA = (
     )""",
     """CREATE INDEX IF NOT EXISTS research_runs_recent
         ON research_runs(scope, created_at DESC, run_id DESC)""",
+    """CREATE TABLE IF NOT EXISTS research_snapshots (
+        scope TEXT NOT NULL, snapshot_id TEXT NOT NULL, payload TEXT NOT NULL,
+        PRIMARY KEY(scope, snapshot_id)
+    )""",
     """CREATE TABLE IF NOT EXISTS research_history (
         run_id TEXT PRIMARY KEY REFERENCES research_runs(run_id),
         title TEXT, archived INTEGER NOT NULL CHECK(archived IN (0,1)),
@@ -278,6 +282,7 @@ class JobRepository:
     def create(
         self, scope: str, idempotency_key: str, payload: dict[str, Any],
         *, exclusive_instrument: bool = False,
+        snapshot_factory: Callable[[], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Persist request, job and first event atomically, or return the existing IDs."""
         scope = _label(scope, "scope")
@@ -299,7 +304,25 @@ class JobRepository:
                 (scope, idempotency_key),
             ).fetchone()
             if existing is not None:
-                if existing["payload"] != encoded:
+                if snapshot_factory is None:
+                    same = existing["payload"] == encoded
+                else:
+                    saved = json.loads(existing["payload"])
+                    point, venue = payload.get("as_of"), payload.get("venue")
+                    same_input = saved.get("instrument_id") == instrument and saved.get("question") == question
+                    if "submitted_venue" in saved:
+                        # The original intent, not today's default or release,
+                        # determines retries. Equivalent offsets are normalized
+                        # before this transaction; omitted fields stay omitted.
+                        same = (same_input and point == saved["requested_as_of"]
+                                and venue == saved["submitted_venue"])
+                    else:
+                        # Legacy rows stored effective cutoff, but not original
+                        # optional fields. Never change their saved snapshot.
+                        same = same_input and point in (None, saved.get("as_of"))
+                        if same and venue is not None:
+                            same = snapshot_factory().get("snapshot_id") == saved.get("snapshot_id")
+                if not same:
                     raise ConflictError("idempotency key already used with a different request")
                 return {"run_id": existing["run_id"], "job_id": existing["job_id"],
                         "status": existing["status"], "replayed": True}
@@ -314,6 +337,24 @@ class JobRepository:
                 if active:
                     raise ActiveResearchError("research already active for this instrument")
 
+            if snapshot_factory is not None:
+                snapshot = snapshot_factory()
+                sid = _label(snapshot["snapshot_id"], "snapshot ID")
+                raw = _canonical_object(snapshot)
+                conn.execute("""INSERT INTO research_snapshots(scope, snapshot_id, payload) VALUES (?, ?, ?)
+                                ON CONFLICT(scope, snapshot_id) DO NOTHING""", (scope, sid, raw))
+                stored = conn.execute(
+                    "SELECT payload FROM research_snapshots WHERE scope=? AND snapshot_id=?", (scope, sid),
+                ).fetchone()
+                if stored["payload"] != raw:
+                    raise ConflictError("frozen snapshot identity collision")
+                encoded = _canonical_object({
+                    "instrument_id": instrument, "question": question, "requested_as_of": payload.get("as_of"),
+                    "submitted_venue": payload.get("venue"),
+                    "as_of": snapshot["as_of"], "snapshot_id": sid, "snapshot_venue": snapshot["instrument"]["venue"],
+                    "snapshot_hash": snapshot["snapshot_hash"],
+                })
+
             run_id, job_id = uuid4().hex, uuid4().hex
             timestamp = _time_text(self._now())
             conn.execute(
@@ -325,6 +366,33 @@ class JobRepository:
                          (job_id, run_id, timestamp))
             self._emit(conn, job_id, "queued", "queued", timestamp)
             return {"run_id": run_id, "job_id": job_id, "status": "queued", "replayed": False}
+
+    def snapshot_record(self, scope: str, snapshot_id: str, *, legacy: bool = False) -> dict[str, Any] | None:
+        """Read a captured snapshot in-scope; optionally recognize exact legacy references.
+
+        None is reserved for an unpinned legacy ID referenced by an in-scope run.
+        Missing and corrupt captured rows must never fall back to current fixtures.
+        """
+        scope = _label(scope, "scope")
+        with self._connection("BEGIN") as conn:
+            row = conn.execute(
+                "SELECT payload FROM research_snapshots WHERE scope=? AND snapshot_id=?", (scope, snapshot_id),
+            ).fetchone()
+            if row is not None:
+                result = json.loads(row["payload"])
+                if not isinstance(result, dict):
+                    raise NotFoundError("invalid stored snapshot")
+                return result
+            if legacy:
+                reference = conn.execute(
+                    """SELECT MAX(CASE WHEN json_type(payload,'$.snapshot_venue') IS NOT NULL
+                                        THEN 1 ELSE 0 END) AS pinned
+                       FROM research_runs WHERE scope=? AND json_extract(payload,'$.snapshot_id')=?""",
+                    (scope, snapshot_id),
+                ).fetchone()
+                if reference["pinned"] == 0:
+                    return None
+            raise NotFoundError("snapshot not found")
 
     def get_run(self, scope: str, run_id: str) -> dict[str, Any]:
         with self._connection() as conn:

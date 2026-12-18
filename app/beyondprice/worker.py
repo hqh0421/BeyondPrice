@@ -4,6 +4,7 @@ from time import perf_counter_ns
 from uuid import uuid4
 
 from .data import DataError, get_snapshot
+from .data.catalog import validate_snapshot
 from .jobs import ConflictError, JobRepository, NotFoundError
 from .research import build_report
 
@@ -88,14 +89,18 @@ class ResearchWorker:
             return
         try:
             spec = claim["payload"]
-            ctx = get_snapshot(spec["snapshot_id"])
-            if ctx.get("snapshot_id") != spec["snapshot_id"] or ctx.get("instrument", {}).get("id") != spec["instrument_id"]:
-                finish("failed", {"report": None, "error_code": "FROZEN_SNAPSHOT_SCOPE_MISMATCH"})
-                return
-            report = build_report(ctx, spec["question"])
-        except DataError:
+            sid = spec["snapshot_id"]
+            stored = self.repo.snapshot_record(SCOPE, sid, legacy="snapshot_venue" not in spec)
+            ctx = validate_snapshot(get_snapshot(sid) if stored is None else stored, sid,
+                                    instrument_id=spec["instrument_id"], as_of=spec["as_of"])
+            if "snapshot_hash" in spec and ctx["snapshot_hash"] != spec["snapshot_hash"]:
+                raise ValueError("snapshot digest differs from run binding")
+        except (DataError, NotFoundError, ValueError, KeyError):
             finish("failed", {"report": None, "error_code": "FROZEN_SNAPSHOT_UNAVAILABLE"})
             return
+        try:
+            report = build_report(ctx, spec["question"])
+            report["snapshot_hash"] = ctx["snapshot_hash"]
         except Exception:
             finish("failed", {"report": None, "error_code": "RESEARCH_FAILED"})
             return

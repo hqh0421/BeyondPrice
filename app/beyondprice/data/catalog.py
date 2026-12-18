@@ -14,7 +14,7 @@ _SCOPE = ("venue", "instrument_type", "quote_currency")
 _SLUGS = {STOCK_ID: "a", BTC_ID: "b"}
 _IDS_BY_SLUG = {slug: key for key, slug in _SLUGS.items()}
 _INPUT_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", re.ASCII)
-_SNAPSHOT_ID = re.compile(r"bp-demo-1-([ab])-(\d{20})-([a-f0-9]{32})", re.ASCII)
+_SNAPSHOT_ID = re.compile(r"(bp-demo-[0-9]+)-([ab])-(\d{20})-([a-f0-9]{32})", re.ASCII)
 
 
 class DataError(ValueError):
@@ -39,6 +39,11 @@ def _parse(value):
 
 def _iso(at):
     return at.isoformat(timespec="microseconds" if at.microsecond else "seconds").replace("+00:00", "Z")
+
+
+def normalize_cutoff(value):
+    """Normalize a caller-supplied cutoff independently of today's dataset."""
+    return None if value is None else _iso(_parse(value))
 
 
 def _stamp(at):
@@ -164,17 +169,45 @@ def resolve_context(instrument_id, as_of=None, *, venue=None):
         "insufficiency": reasons, "coverage": {"expected": expected, "eligible": len(evidence)},
         "evidence": evidence, "facts": facts,
     }
-    canonical = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    digest = sha256(canonical.encode("utf-8")).hexdigest()
+    digest = _context_digest(context)
     context["snapshot_hash"] = digest
     context["snapshot_id"] = f"{RELEASE}-{_SLUGS[instrument_id]}-{_stamp(cutoff)}-{digest[:32]}"
     return context
 
 
+def _context_digest(context):
+    canonical = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validate_snapshot(context, snapshot_id, *, instrument_id=None, as_of=None):
+    """Validate the stored full digest and its identifier without reading current fixtures."""
+    try:
+        if not isinstance(context, dict) or not isinstance(snapshot_id, str):
+            raise ValueError
+        body = {k: v for k, v in context.items() if k not in {"snapshot_hash", "snapshot_id"}}
+        digest = _context_digest(body)
+        version, slug, stamp, prefix = _SNAPSHOT_ID.fullmatch(snapshot_id).groups()
+        resolved = context["instrument"]["id"]
+        if (context["synthetic"] is not True or context["snapshot_id"] != snapshot_id
+                or context["data_release"] != version or _SLUGS.get(resolved) != slug
+                or _stamp(_parse(context["as_of"])) != stamp
+                or (instrument_id is not None and resolved != instrument_id)
+                or (as_of is not None and context["as_of"] != as_of)
+                or not compare_digest(prefix, digest[:32])
+                or not compare_digest(context["snapshot_hash"], digest)):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise DataError("FROZEN_SNAPSHOT_UNAVAILABLE", "未找到可核对的原始资料快照。") from None
+    return context
+
+
 def get_snapshot(snapshot_id):
-    """Rebuild a frozen synthetic snapshot by ID across independent processes."""
+    """Rebuild an exact legacy snapshot only while its original fixtures still match."""
     if isinstance(snapshot_id, str) and (match := _SNAPSHOT_ID.fullmatch(snapshot_id)):
-        slug, timestamp, _ = match.groups()
+        release, slug, timestamp, _ = match.groups()
+        if release != RELEASE:
+            raise DataError("UNKNOWN_SNAPSHOT", "找不到这份模拟快照。")
         try:
             context = resolve_context(_IDS_BY_SLUG[slug], _iso(_unstamp(timestamp)))
         except DataError:

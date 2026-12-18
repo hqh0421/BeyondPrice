@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .data import DataError, get_snapshot, list_instruments, resolve_context
+from .data.catalog import normalize_cutoff, validate_snapshot
 from .jobs import (
     ActiveResearchError, ConflictError, HistoryActiveError, HistoryConflictError, InvalidCursorError,
     JobRepository, NotFoundError,
@@ -184,7 +185,12 @@ def make_handler(
             if method == "GET" and tail == ["instruments"]:
                 return 200, {"instruments": list_instruments(), "synthetic": True}
             if method == "GET" and len(tail) == 2 and tail[0] == "snapshots":
-                return 200, get_snapshot(self._id(tail[1]))
+                sid = self._id(tail[1])
+                try:
+                    stored = repo.snapshot_record(SCOPE, sid, legacy=True)
+                    return 200, validate_snapshot(get_snapshot(sid) if stored is None else stored, sid)
+                except (DataError, NotFoundError, ValueError):
+                    raise Problem(404, "FROZEN_SNAPSHOT_UNAVAILABLE", "找不到可核对的原始资料快照。") from None
             if method == "GET" and tail == ["research-history"]:
                 if set(qs) - {"view", "q", "after"} or any(len(values) != 1 for values in qs.values()):
                     raise Problem(400, "UNEXPECTED_QUERY", "历史列表只支持 view、q、after，且不得重复。")
@@ -253,13 +259,14 @@ def make_handler(
                 raise Problem(422, "INVALID_AS_OF", "资料时点须为带时区的 ISO 时间。")
             if venue is not None and (not isinstance(venue, str) or not IDENT.fullmatch(venue)):
                 raise Problem(422, "INVALID_SCOPE", "无效的研究场所。")
-            context = resolve_context(instrument, point, venue=venue)
+            point = normalize_cutoff(point)
             receipt = repo.create(SCOPE, key, {
                 "instrument_id": instrument,
                 "question": question.strip(),
-                "as_of": context["as_of"],
-                "snapshot_id": context["snapshot_id"],
-            }, exclusive_instrument=True)
+                "as_of": point,
+                "venue": venue,
+            }, exclusive_instrument=True,
+                snapshot_factory=lambda: resolve_context(instrument, point, venue=venue))
             self._correlate(receipt)
             worker.wake.set()
             return 202, {**receipt, "synthetic": True}

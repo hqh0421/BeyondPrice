@@ -437,8 +437,12 @@ document.addEventListener('click',e=>{
  case 'retry-instruments':if(!state.loading)loadInstruments();break;
  case 'idea': {
   const old=visibleDraft(state,state.selectedId).question;
-  recordDraft('question',old.trim()?([old,id].join('\n')).slice(0,500):id);
-  redraw();$('#question')?.focus();break;
+  if(old.trim()){
+   if(old!==id)flash('输入框已有草稿。已保留原问题，清空后可填入示例。');
+   $('#question')?.focus();break;
+  }
+  recordDraft('question',id);redraw();
+  $('#question')?.focus();break;
  }
  case 'submit':submit();break;
  case 'cancel':cancel(currentRun(id));break;
