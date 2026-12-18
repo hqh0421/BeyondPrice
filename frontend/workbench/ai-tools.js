@@ -14,10 +14,9 @@ window.MakeResearchTools=function({question}={}){
  }
  const attach=button(t('添加附件，也可复制粘贴或拖入输入框','Add attachments, or paste or drop files into the composer'),['M20 10.5l-8.8 8.8a5 5 0 0 1-7.1-7.1L14.4 2a3.5 3.5 0 0 1 5 5L9.1 17.2a2 2 0 0 1-2.8-2.8l8.4-8.4']);
  const at=button(t('选择 MCP 或 Skill 引用','Choose an MCP or Skill reference'),['M16 8v5a2 2 0 0 0 4 0v-1a8 8 0 1 0-4.4 7.2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0z']);
- const voice=button(t('语音输入 · 尚未开放','Voice input · not yet available'),['M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6']);
  const picker=el('input');picker.type='file';picker.accept='.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.pdf';picker.multiple=true;picker.hidden=true;
  const popup=el('div',null,'bp-ai-tools-popup');popup.hidden=true;popup.setAttribute('role','group');popup.setAttribute('aria-label',t('MCP 和 Skill 草稿引用','MCP and Skill draft references'));at.setAttribute('aria-expanded','false');
- node.append(attach,picker,at,voice,popup);
+ node.append(attach,picker,at,popup);
  function say(s){notice=s;live.textContent=s;tray.hidden=!files.size&&!contexts.size&&!pending&&!s;}
  function redraw(){
   chips.replaceChildren();
@@ -134,7 +133,6 @@ window.MakeResearchTools=function({question}={}){
   }
  });
  node.addEventListener('focusout',e=>{if(!node.contains(e.relatedTarget))toggle(false,false);});
- voice.addEventListener('click',()=>say(t('语音输入尚未开放。没有访问或开启麦克风。','Voice input is not available. No microphone has been accessed.')));
  function acceptDraft(staged,refs){
   if(files.size||contexts.size||pending||(!staged.length&&!refs.length))return false;
   for(const f of staged)files.set(f.id,f);

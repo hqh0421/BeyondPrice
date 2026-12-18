@@ -1,0 +1,11 @@
+services:
+  workspace:
+    environment:
+      BP_VOICE_MODEL_DIR: /opt/bp-voice-model
+    volumes:
+      - type: bind
+        source: "${BP_VOICE_HOST_MODEL_DIR:?Set the reviewed local SenseVoice model directory}"
+        target: /opt/bp-voice-model
+        read_only: true
+        bind:
+          create_host_path: false

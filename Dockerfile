@@ -12,6 +12,7 @@ COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worke
 COPY app/beyondprice/credential_vault.py ./app/beyondprice/
 COPY app/beyondprice/ai_research.py ./app/beyondprice/
 COPY app/beyondprice/ai_attachments.py ./app/beyondprice/
+COPY app/beyondprice/local_voice.py ./app/beyondprice/
 COPY app/beyondprice/data/hithink_ledger_oauth.py ./app/beyondprice/data/
 COPY app/beyondprice/data/__init__.py app/beyondprice/data/catalog.py app/beyondprice/data/fixtures.py app/beyondprice/data/local_pack.py app/beyondprice/data/local_repo.py app/beyondprice/data/local_service.py app/beyondprice/data/source_normalize.py app/beyondprice/data/okx_public.py app/beyondprice/data/okx_derivatives.py app/beyondprice/data/hithink_live.py app/beyondprice/data/hithink_events.py app/beyondprice/data/disclosure_versions.py app/beyondprice/data/hithink_statements.py app/beyondprice/data/baostock_daily.py app/beyondprice/data/ashare_failover.py app/beyondprice/data/exchange_calendar.py app/beyondprice/data/okx_account.py app/beyondprice/data/hithink_ledger.py app/beyondprice/data/global_context.py app/beyondprice/data/index_quotes.py ./app/beyondprice/data/
 COPY app/beyondprice/jobs/__init__.py ./app/beyondprice/jobs/
@@ -21,6 +22,7 @@ COPY frontend/workbench/index.html frontend/workbench/styles.css frontend/workbe
 COPY frontend/workbench/brand/mark-mono.svg ./frontend/workbench/brand/
 COPY frontend/workbench/ai-research.js ./frontend/workbench/
 COPY frontend/workbench/ai-tools.js frontend/workbench/ai-tools.css frontend/workbench/ai-history.js frontend/workbench/ai-history.css ./frontend/workbench/
+COPY frontend/workbench/ai-voice.js frontend/workbench/ai-voice-worklet.js frontend/workbench/ai-voice.css ./frontend/workbench/
 
 USER 10001:10001
 STOPSIGNAL SIGINT

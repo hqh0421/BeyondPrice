@@ -6,6 +6,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+from threading import BoundedSemaphore
 import re
 import sys
 from time import perf_counter_ns
@@ -31,6 +32,7 @@ from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .ai_research import AiResearch, ResearchProblem
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
+from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 
 
@@ -61,6 +63,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "ai-research.js", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
+        "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
         "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )
@@ -86,6 +89,8 @@ def make_handler(
     models = ModelSettings(repo.path)
     ai_research = AiResearch(repo.path.parent, live, models)
     ai_attachments = AiAttachments()
+    local_voice = LocalVoice()
+    voice_ingest = BoundedSemaphore(1)
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
@@ -299,9 +304,45 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-attachments"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if desktop_only and tail in (["ai-voice", "status"], ["ai-voice", "transcribe"]):
+                if qs:
+                    raise Problem(400, "UNEXPECTED_QUERY", "语音接口不接收查询参数。")
+                if tail[-1] == "status" and method == "GET":
+                    return 200, local_voice.status()
+                if tail[-1] != "transcribe" or method != "POST":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "不支持此语音请求。")
+                host = self.headers.get("Host", "")
+                if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请从本机投研页面发起语音转写。")
+                lengths = self.headers.get_all("Content-Length", [])
+                size = lengths[0] if len(lengths) == 1 else ""
+                if not size.isascii() or not size.isdecimal() or len(size) > 7:
+                    raise Problem(400, "INVALID_BODY", "语音请求缺少有效长度。")
+                if self.headers.get_all("Content-Type", []) != ["audio/wav"]:
+                    raise Problem(415, "VOICE_INVALID_WAV", "仅支持本机 WAV 录音。")
+                size = int(size)
+                if not 44 < size <= MAX_WAV_BYTES:
+                    raise Problem(413, "VOICE_INVALID_WAV", "录音超过允许的大小或为空。")
+                if not voice_ingest.acquire(blocking=False):
+                    raise Problem(429, "VOICE_BUSY", "已有语音正在转写。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(10)
+                    raw = self.rfile.read(size)
+                    self.connection.settimeout(timeout)
+                    if len(raw) != size:
+                        raise Problem(400, "VOICE_INVALID_WAV", "录音不完整。")
+                    return 200, local_voice.transcribe(raw)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取录音超时。") from None
+                except VoiceError as exc:
+                    raise Problem(exc.status, exc.code, "本机转写未完成。") from None
+                finally:
+                    self.connection.settimeout(timeout)
+                    voice_ingest.release()
             if tail == ["ai-research", "history"] and desktop_only:
                 if method != "GET" or qs:
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持读取本机历史。")
@@ -722,6 +763,7 @@ def make_handler(
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Permissions-Policy", "microphone=(self), camera=()")
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
             self.end_headers()
             if not head:

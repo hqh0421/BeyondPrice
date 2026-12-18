@@ -8,4 +8,10 @@
 
 右上「历史对话」打开右侧抽屉，可检索并打开近期已保存的研究。这里的报告是独立生成的，不自动用作后续对话上下文。
 
-输入区支持把 PNG/JPEG/WebP、PDF、UTF-8 TXT/Markdown/CSV 放进本机附件草稿，可以点回形针选取、拖入输入框，或在浏览器提供文件剪贴板内容时复制文件后粘贴。只传来文字或文件路径时，不会读取本机文件。附件最多三个、每个 2 MiB，暂存在容器内存，可移除，30 分钟后清除；本版不解析、不随问题发给模型，也不写入研究历史。语音入口不录音。@ 菜单当前只保留 MCP/技能引用，不执行工具、不读取账户。
+输入区支持把 PNG/JPEG/WebP、PDF、UTF-8 TXT/Markdown/CSV 放进本机附件草稿，可以点回形针选取、拖入输入框，或在浏览器提供文件剪贴板内容时复制文件后粘贴。只传来文字或文件路径时，不会读取本机文件。附件最多三个、每个 2 MiB，暂存在容器内存，可移除，30 分钟后清除；本版不解析、不随问题发给模型，也不写入研究历史。@ 菜单当前只保留 MCP/技能引用，不执行工具、不读取账户。
+
+## 本机语音输入
+
+启用本机转写镜像后，发送旁的话筒可录制最多 30 秒。再次点击才把录音送到同一台电脑上的 BeyondPrice 容器，使用 [sherpa-onnx SenseVoice](https://github.com/k2-fsa/sherpa/blob/master/docs/source/onnx/sense-voice/pretrained.rst) 离线转写。文字插入输入框，可编辑，不自动发送；转写无需配置投研模型或密钥。离开页面停止录音，音频不落盘、不记日志，也不会发给外部服务。
+
+语音是可选层：用 `Dockerfile.voice` 从常规 BeyondPrice 镜像构建，提供命名构建上下文 `voice_wheels`（与 `docker/voice-requirements.lock` 对应的 Linux amd64 Python 3.12 wheels）。构建安装时不用联网。启动时加 `compose.voice.yaml`，将 `BP_VOICE_HOST_MODEL_DIR` 指向经核验的 SenseVoice 模型目录（含 `model.int8.onnx` 和 `tokens.txt`），只读挂到同一个工作台容器。普通镜像不装语音依赖；引擎不可用时不会请求麦克风权限。
