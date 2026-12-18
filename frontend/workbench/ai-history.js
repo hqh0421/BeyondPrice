@@ -32,12 +32,12 @@ window.MakeResearchHistory=function({onSelect}){
  node.append(head,filters,rows);
  let items=[], opener=null, request=null, revision=0, view='idle';
  const valid=row=>row&&typeof row.id==='string'&&row.id.length>0&&row.id.length<=128
-   &&typeof row.symbol==='string'&&/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/.test(row.symbol)
+   &&typeof row.symbol==='string'&&/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT|EDUCATION)$/.test(row.symbol)
    &&typeof row.question==='string'&&row.question.trim()&&typeof row.answer==='string'
    &&Array.isArray(row.evidence);
  const safely=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
  const byName=row=>safely(row.name,80)||safely(row.instrument_name,80)||safely(row.label,80)
-  ||(row.symbol==='BTC-USDT'?t('比特币','Bitcoin'):'');
+  ||(row.symbol==='BTC-USDT'?t('比特币','Bitcoin'):row.symbol==='EDUCATION'?t('投资知识','Investor education'):'');
  const normalize=value=>value.normalize('NFKC').toLocaleLowerCase().trim();
  const ordered=list=>list.map((row,i)=>[row,Date.parse(row.created_at),i])
   .sort((a,b)=>(Number.isFinite(b[1])?b[1]:0)-(Number.isFinite(a[1])?a[1]:0)||a[2]-b[2])

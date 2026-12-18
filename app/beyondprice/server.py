@@ -31,6 +31,7 @@ from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .ai_research import AiResearch, ResearchProblem
+from .ai_intent import resolve_intent
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
@@ -304,7 +305,7 @@ def make_handler(
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
             if desktop_only and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-research", "review"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if desktop_only and tail in (["ai-voice", "status"], ["ai-voice", "transcribe"]):
@@ -347,6 +348,27 @@ def make_handler(
                 if method != "GET" or qs not in ({}, {"saved": ["1"]}):
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持读取本机历史。")
                 return 200, ai_research.recent_conversations(saved_only=bool(qs))
+            if tail == ["ai-research", "intent"] and desktop_only:
+                if method != "POST" or qs:
+                    raise Problem(422, "AI_RESEARCH_INVALID", "请通过本机对话识别研究对象。")
+                host = self.headers.get("Host", "")
+                if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "请从本机对话发起识别。")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "需要一个有效请求长度。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(5)
+                    data = self._read_json(strict=True, max_bytes=4096)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
+                finally:
+                    self.connection.settimeout(timeout)
+                if (data.keys() != {"question", "hint"} or not isinstance(data["question"], str)
+                        or not 0 < len(data["question"]) <= 500
+                        or (data["hint"] is not None and not isinstance(data["hint"], str))):
+                    raise Problem(422, "AI_RESEARCH_INVALID", "研究问题格式不正确。")
+                return 200, resolve_intent(data["question"], data["hint"], live.search_stocks)
             if tail == ["ai-research", "review"] and desktop_only:
                 if method != "POST" or qs:
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持更新本机复盘保存状态。")

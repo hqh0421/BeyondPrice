@@ -41,6 +41,8 @@
 !app/beyondprice/data/disclosure_versions.py
 !app/beyondprice/model_settings.py
 !app/beyondprice/ai_research.py
+!app/beyondprice/ai_intent.py
+!app/beyondprice/ai_public_tools.py
 !app/beyondprice/ai_attachments.py
 !app/beyondprice/local_voice.py
 !frontend/workbench/ai-research.js

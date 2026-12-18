@@ -13,10 +13,16 @@ MAX_SECONDS = 30
 MAX_WAV_BYTES = 44 + SAMPLE_RATE * 2 * MAX_SECONDS
 MAX_TRANSCRIPT_CHARS = 3000
 ENGINE = "sherpa-onnx-sensevoice-int8"
+_WHISPER = "sherpa-onnx-whisper-tiny-int8"
 _TIMEOUT_SECONDS = 25
 _ACTIVE = BoundedSemaphore(1)
 _WAV = struct.Struct("<4sI4s4sIHHIIHH4sI")
 _PROCESS_ENV = ("PATH", "PYTHONPATH", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL")
+_MODEL_FILES = {
+    ENGINE: {"model.int8.onnx": 239233841, "tokens.txt": 315894},
+    _WHISPER: {"tiny-encoder.int8.onnx": 12937772, "tiny-decoder.int8.onnx": 89855401,
+               "tiny-tokens.txt": 816730},
+}
 
 
 class VoiceError(ValueError):
@@ -42,23 +48,25 @@ def _pcm(raw):
 
 
 class LocalVoice:
-    def __init__(self, *, model_dir=None):
+    def __init__(self, *, model_dir=None, engine=None):
         path = model_dir if model_dir is not None else os.environ.get("BP_VOICE_MODEL_DIR")
         self._directory = Path(path) if path else None
+        self._engine = engine if engine is not None else os.environ.get("BP_VOICE_ENGINE", ENGINE)
 
     def _available(self):
         directory = self._directory
-        if directory is None or not directory.is_absolute():
+        if directory is None or not directory.is_absolute() or self._engine not in _MODEL_FILES:
             return False
         try:
-            return (all((directory / name).is_file() for name in ("model.int8.onnx", "tokens.txt"))
+            return (all((directory / name).is_file() and (directory / name).stat().st_size == size
+                        for name, size in _MODEL_FILES[self._engine].items())
                     and find_spec("sherpa_onnx") is not None and find_spec("numpy") is not None)
         except (OSError, ImportError, ValueError):
             return False
 
     def status(self):
         available = self._available()
-        return {"available": available, "max_seconds": MAX_SECONDS, **({"engine": ENGINE} if available else {})}
+        return {"available": available, "max_seconds": MAX_SECONDS, **({"engine": self._engine} if available else {})}
 
     def transcribe(self, raw_wav: bytes):
         _pcm(raw_wav)
@@ -69,7 +77,7 @@ class LocalVoice:
         try:
             try:
                 proc = subprocess.run(
-                    [sys.executable, "-B", "-m", "beyondprice.local_voice", str(self._directory)],
+                    [sys.executable, "-B", "-m", "beyondprice.local_voice", str(self._directory), self._engine],
                     input=raw_wav, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     timeout=_TIMEOUT_SECONDS, check=False,
                     env={**{key: os.environ[key] for key in _PROCESS_ENV if key in os.environ},
@@ -95,7 +103,7 @@ class LocalVoice:
             _ACTIVE.release()
 
 
-def _recognize(audio, model_dir):
+def _recognize(audio, model_dir, engine):
     import numpy as np
     import sherpa_onnx
 
@@ -104,11 +112,22 @@ def _recognize(audio, model_dir):
     if float(np.max(np.abs(signal))) < 0.00025:
         return ""
     root = Path(model_dir)
-    recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-        model=str(root / "model.int8.onnx"), tokens=str(root / "tokens.txt"),
-        num_threads=2, use_itn=True, language="auto", provider="cpu", debug=False,
-    )
+    if engine == ENGINE:
+        recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+            model=str(root / "model.int8.onnx"), tokens=str(root / "tokens.txt"),
+            num_threads=2, use_itn=True, language="auto", provider="cpu", debug=False,
+        )
+    elif engine == _WHISPER:
+        recognizer = sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=str(root / "tiny-encoder.int8.onnx"), decoder=str(root / "tiny-decoder.int8.onnx"),
+            tokens=str(root / "tiny-tokens.txt"), num_threads=2, language="", task="transcribe", provider="cpu",
+            debug=False,
+        )
+    else:
+        raise VoiceError(503, "VOICE_UNAVAILABLE")
     stream = recognizer.create_stream()
+    if engine == _WHISPER:
+        stream.set_option("language_candidates", "zh,en")
     stream.accept_waveform(SAMPLE_RATE, signal)
     recognizer.decode_stream(stream)
     result = stream.result.text
@@ -118,13 +137,13 @@ def _recognize(audio, model_dir):
 
 
 def _main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 3:
         return 2
     try:
         if sys.platform.startswith("linux"):
             import resource
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        text = _recognize(sys.stdin.buffer.read(MAX_WAV_BYTES + 1), sys.argv[1])
+        text = _recognize(sys.stdin.buffer.read(MAX_WAV_BYTES + 1), sys.argv[1], sys.argv[2])
         if not text:
             return 4
         sys.stdout.write(json.dumps({"text": text}, ensure_ascii=True, separators=(",", ":")))

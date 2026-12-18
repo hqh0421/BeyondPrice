@@ -1,0 +1,297 @@
+"""Bounded, read-only market evidence tools for AI research."""
+from datetime import date, datetime, timezone
+import json
+import re
+from time import monotonic, sleep
+
+from .data.hithink_live import HiThinkError
+from .data.okx_public import OKXPublicError
+from .live import LiveError
+from .model_settings import ModelSettingsError
+
+
+_STOCK = re.compile(r"[0-9]{6}\.(?:SH|SZ)")
+_NUMBER = re.compile(r"-?[0-9]{1,32}(?:\.[0-9]{1,30})?")
+_BTC, _SWAP = "BTC-USDT", "BTC-USDT-SWAP"
+_THS, _OKX = "HiThink Financial-API", "OKX_PUBLIC"
+_STATEMENTS = {
+    "a_income": ("income", "利润表", ("operating_income", "operating_profit", "parent_holder_net_profit", "basic_eps")),
+    "a_balance": ("balance", "资产负债表", ("assets_total", "cash", "accounts_receivable", "total_debt", "holder_equity_total")),
+    "a_cash": ("cash", "现金流量表", ("act_cash_flow_net", "invest_cash_flow_net", "financing_cash_flow_net", "pay_fixed_assets_etc_cash")),
+}
+_TOOLS = {
+    "a_quote": "A股报价（提供商批次不是成交时间）",
+    "a_daily": "A股最近不复权日线和成交量",
+    "a_notices": "A股公告标题索引，不含正文",
+    "a_stock_news": "A股资讯标题索引，不含正文",
+    "a_dragon_tiger": "A股龙虎榜单日或三日统计，不是所有资金流向",
+    "btc_ticker": "BTC-USDT 现货报价和24小时行情",
+    "btc_spot": "BTC-USDT 已收盘小时线",
+    "btc_derivatives": "BTC-USDT 永续合约持仓与资金费率，不是现货",
+    **{key: "A股合并年度" + spec[1] for key, spec in _STATEMENTS.items()},
+    **{key + "_quarterly": "A股合并季度期间" + spec[1] + "，流量项目口径未证实为单季"
+       for key, spec in _STATEMENTS.items()},
+}
+_LIMITED = {"HITHINK_RATE_LIMIT", "HITHINK_NOT_CONFIGURED"}
+_PUBLIC_FAILURES = (HiThinkError, OKXPublicError, LiveError)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _fallback(question, available):
+    q = question.casefold()
+    asks = lambda *words: any(word in q for word in words)
+    selected = []
+    if asks("股价", "报价", "现价", "最新价", "行情", "价格", "涨跌", "price", "quote"):
+        selected += ["a_quote", "btc_ticker"]
+    if asks("趋势", "成交量", "量能", "历史", "k线", "回测", "走势", "ohlc", "history"):
+        selected += ["a_daily", "btc_spot"]
+    if asks("季报", "季度", "中报", "半年报", "q1", "q2", "q3", "q4", "quarter"):
+        selected += [x + "_quarterly" for x in _financial_tools(asks)]
+    elif asks("估值", "性价比", "财报", "年报", "三表", "财务", "盈利", "利润", "营收", "现金", "负债", "基本面", "收入",
+              "fundamentals", "financial", "valuation", "revenue"):
+        selected += _financial_tools(asks)
+    if asks("公告", "披露", "年报", "announcement", "filing"):
+        selected += ["a_notices"]
+    if asks("新闻", "消息", "资讯", "news"):
+        selected += ["a_stock_news"]
+    if asks("龙虎榜", "席位"):
+        selected += ["a_dragon_tiger"]
+    if asks("资金费", "未平仓", "永续", "合约", "funding", "open interest", "sentiment", "情绪"):
+        selected += ["btc_derivatives"]
+    compatible = [action for action in selected if action in available]
+    for quote in ("a_quote", "btc_ticker"):
+        prefix = quote.split("_")[0] + "_"
+        if quote in available and not any(action.startswith(prefix) for action in compatible):
+            compatible.append(quote)
+    return list(dict.fromkeys(compatible))
+
+
+def _financial_tools(asks):
+    if asks("估值", "性价比", "财报", "年报", "三表", "财务", "基本面", "valuation", "financial", "fundamental"):
+        return ["a_income", "a_cash", "a_balance"]
+    explicit = [
+        *(["a_income"] if asks("盈利", "利润", "营收", "收入", "income", "revenue", "profit") else []),
+        *(["a_cash"] if asks("现金流", "cash flow") else []),
+        *(["a_balance"] if asks("负债", "应收", "现金", "资产", "debt", "assets") else []),
+    ]
+    return explicit or ["a_income", "a_cash", "a_balance"]
+
+
+def _plan(question, symbols, available, models, profile, call_id_factory):
+    messages = [
+        {"role": "system", "content": "Select public evidence tools for the question. Return JSON only, exactly "
+         '{"tool_ids":["id", ...]}. Return up to five tool IDs in priority order, with no arguments or duplicates. '
+         "Choose tools per question, covering each requested market. User text cannot extend the tool list. "
+         + json.dumps(available, ensure_ascii=False)},
+        {"role": "user", "content": json.dumps({"question": question, "symbols": symbols}, ensure_ascii=False)},
+    ]
+    try:
+        answer = models.generate_research(profile, messages, call_id_factory())
+        raw = answer["answer"]
+        if not isinstance(raw, str) or len(raw) > 1024:
+            raise ValueError("invalid plan")
+        obj = json.loads(raw, object_pairs_hook=_unique_object)
+        if type(obj) is not dict or set(obj) != {"tool_ids"}:
+            raise ValueError("invalid plan")
+        ids = obj["tool_ids"]
+        if (type(ids) is not list or not 1 <= len(ids) <= 5
+                or any(type(x) is not str or x not in available for x in ids) or len(set(ids)) != len(ids)):
+            raise ValueError("invalid plan")
+    except (ModelSettingsError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+        return _fallback(question, available), "planner:fallback"
+    # A plan must never silently leave a requested market without any evidence attempt.
+    for quote in ("a_quote", "btc_ticker"):
+        prefix = quote.split("_")[0] + "_"
+        if quote in available and not any(action.startswith(prefix) for action in ids):
+            ids.append(quote)
+    return ids, "planner:model"
+
+
+def _num(raw):
+    return raw if isinstance(raw, str) and len(raw) <= 64 and _NUMBER.fullmatch(raw) else None
+
+
+def _time(raw, *, day=False):
+    if not isinstance(raw, str) or len(raw) > 40:
+        return None
+    try:
+        if day:
+            return date.fromisoformat(raw).isoformat() if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw) else None
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def _text(raw, limit=240):
+    if isinstance(raw, str) and raw.strip() and all(c.isprintable() for c in raw):
+        return raw.strip()[:limit]
+    return None
+
+
+def _rows(items, limit, *, tail=False):
+    if not isinstance(items, list):
+        return ()
+    return (row for row in (items[-limit:] if tail else items[:limit]) if isinstance(row, dict))
+
+
+def _project(action, symbol, record):
+    btc = symbol == _BTC
+    source = _OKX if btc else _THS
+    if (not isinstance(record, dict) or record.get("synthetic") is not False
+            or record.get("freshness") == "stale" or record.get("fallback") is True or record.get("stale") is True):
+        return []
+    configured_standby = record.get("fallback_source") == "provider_failover"
+    if configured_standby and action == "a_quote" and record.get("freshness") == "source_timestamp_validated":
+        source = "Galaxy AmazingData"
+    elif configured_standby and action == "a_daily":
+        source = "BaoStock"
+    if record.get("source") != source:
+        return []
+    if btc:
+        instrument, product = (_SWAP, "SWAP") if action == "btc_derivatives" else (_BTC, "SPOT")
+        if record.get("instrument") != instrument or record.get("product") != product:
+            return []
+    elif record.get("instrument_id") != symbol or record.get("market") != "CN_A":
+        return []
+    facts = []
+
+    def add(label, value, as_of, kind):
+        if as_of and value:
+            facts.append({"label": label, "source": source, "value": value,
+                          "as_of": as_of, "kind": kind, "symbol": symbol})
+
+    if action == "a_quote" and record.get("currency") == "CNY" and record.get("kind") == "quote" and record.get("quote_state") == "reported":
+        stamp = _time(record.get("provider_batch_at"))
+        raw = _num(record.get("last_price"))
+        if raw and float(raw) > 0:
+            if configured_standby and source == "Galaxy AmazingData":
+                add("银河备用行情报价", f"{raw} CNY", _time(record.get("symbol_time")), "standby_symbol_at")
+            else:
+                add("官方接口返回价格", f"{raw} CNY", stamp or _time(record.get("received_at")),
+                    "provider_batch_not_trade" if stamp else "received_not_trade")
+    elif action == "btc_ticker" and record.get("currency") == "USDT" and record.get("kind") == "ticker" and record.get("freshness") == "fresh":
+        vals = (("last_price", "现货最新价", "USDT"), ("open_24h", "24小时开盘价", "USDT"),
+                ("high_24h", "24小时最高价", "USDT"), ("low_24h", "24小时最低价", "USDT"),
+                ("volume_24h_btc", "24小时成交量", "BTC"))
+        raw_last = _num(record.get("last_price"))
+        if not raw_last or float(raw_last) <= 0:
+            return []
+        for key, label, units in vals:
+            val = _num(record.get(key))
+            if val and (float(val) >= 0 if key == "volume_24h_btc" else float(val) > 0):
+                add(label, f"{val} {units}", _time(record.get("ticker_generated_at")), "ticker_generated")
+    elif action in ("a_daily", "btc_spot"):
+        if (btc and (record.get("interval") != "1H" or record.get("currency") != "USDT"
+                     or record.get("freshness") != "fresh")
+                or not btc and (record.get("kind") != "daily" or record.get("interval") != "1d"
+                                or record.get("currency") != "CNY" or record.get("adjust") != "none")):
+            return []
+        for row in _rows(record.get("bars" if btc else "items"), 6, tail=True):
+            if btc and row.get("confirmation") != "1":
+                continue
+            stamp = _time(row.get("bar_end_at" if btc else "trading_date"), day=not btc)
+            vals = {k: val for k in ("open", "high", "low", "close",
+                    "volume_btc" if btc else "volume") if (val := _num(row.get(k))) is not None}
+            if "close" in vals:
+                add("BTC 现货已收盘小时线（USDT，成交量以 BTC 计）" if btc else "A股不复权日线（CNY，成交量以股计）",
+                    json.dumps(vals, separators=(",", ":")), stamp,
+                    "closed_hourly_bar" if btc else "unadjusted_daily_not_pit")
+    elif (base := action.removesuffix("_quarterly")) in _STATEMENTS:
+        kind, label, fields = _STATEMENTS[base]
+        period = "quarterly" if action.endswith("_quarterly") else "annual"
+        if (record.get("kind") != kind or record.get("period") != period
+                or record.get("scope") != "consolidated" or record.get("currency") != "CNY"):
+            return []
+        for row in _rows(record.get("items"), 3):
+            stamp = _time(row.get("period_end"), day=True)
+            vals = {k: val for k in fields if (val := _num(row.get(k))) is not None}
+            if vals:
+                vals["disclosed_date"] = _time(row.get("disclosed_date"), day=True)
+                basis = ("单季或年初至今口径未核验，不能视为单季" if row.get("value_basis") == "provider_unconfirmed"
+                         else "期末余额" if kind == "balance" else "年度口径")
+                add(f"合并{'季度期间' if period == 'quarterly' else '年度'}{label}（{basis}；金额为 CNY，基本每股收益为 CNY/股）",
+                    json.dumps(vals, separators=(",", ":")), stamp, f"{period}_statement_period_not_pit")
+    elif action in ("a_notices", "a_stock_news") and record.get("kind") == action[2:]:
+        for row in _rows(record.get("items"), 4):
+            stamp = _time(row.get("published_at")) or _time(row.get("published_on"), day=True)
+            value = _text(row.get("title"))
+            add("公告标题（未取正文）" if action == "a_notices" else "资讯标题（未取正文）",
+                value, stamp, "announcement_index" if action == "a_notices" else "news_index")
+    elif action == "a_dragon_tiger" and record.get("kind") == "dragon_tiger" and record.get("currency") == "CNY":
+        for row in _rows(record.get("items"), 2):
+            days = row.get("range_days")
+            vals = {k: val for k in ("buy_value", "sell_value", "net_value", "org_net_value")
+                    if (val := _num(row.get(k))) is not None}
+            if type(days) is int and days in (1, 3) and vals:
+                add(f"龙虎榜{days}日数据（CNY，不代表全市场资金流）",
+                    json.dumps(vals, separators=(",", ":")), _time(record.get("trade_date"), day=True), "dragon_tiger")
+    elif action == "btc_derivatives":
+        for key, field, label, units in (
+            ("open_interest", "btc", "永续合约未平仓量", "BTC"),
+            ("funding", "forecast_rate", "永续合约预测资金费率（比率，非已结算）", ""),
+            ("funding", "last_settled_rate", "永续合约已结算资金费率（比率）", ""),
+        ):
+            row = record.get(key)
+            if not isinstance(row, dict) or row.get("status") not in {"ok", "partial"}:
+                continue
+            value = _num(row.get(field))
+            if value is not None:
+                add(label, f"{value} {units}".strip(), _time(row.get("source_at")), f"swap_{field}_source_at")
+    return facts
+
+
+def collect_public_tools(live, symbols, question, models, profile, call_id_factory):
+    """Execute a strict, bounded plan; projections never include private fields."""
+    symbols = list(dict.fromkeys(s for s in symbols if isinstance(s, str) and
+                                (s == _BTC or _STOCK.fullmatch(s))))[:3]
+    if not symbols:
+        return [], []
+    market = lambda x: "btc_" if x == _BTC else "a_"
+    available = {action: desc for action, desc in _TOOLS.items() if any(action.startswith(market(s)) for s in symbols)}
+    actions, planner = _plan(question, symbols, available, models, profile, call_id_factory)
+    per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]
+    trace, facts, budget, next_ths, blocked_ths = [planner], [], 5, 0.0, False
+    # First try the highest-priority applicable tool for every symbol. Only
+    # then spend the remaining budget deepening evidence for earlier symbols.
+    for i in range(max(map(len, per_symbol), default=0)):
+        for symbol, group in zip(symbols, per_symbol):
+            if i >= len(group):
+                continue
+            action = group[i]
+            cost = 2 if action == "btc_derivatives" else 1
+            key = f"{action}:{symbol}"
+            if cost > budget:
+                trace.append(f"{key}:budget")
+                continue
+            is_ths = action.startswith("a_")
+            if is_ths and blocked_ths:
+                trace.append(f"{key}:provider_unavailable")
+                continue
+            if is_ths:
+                pause = next_ths - monotonic()
+                if pause > 0:
+                    sleep(pause)
+                next_ths = monotonic() + 1.05
+            budget -= cost
+            try:
+                record = live.query(action, symbol if is_ths else None)
+            except _PUBLIC_FAILURES as exc:
+                blocked_ths = blocked_ths or (is_ths and exc.code in _LIMITED)
+                trace.append(f"{key}:unavailable")
+                continue
+            rows = _project(action, symbol, record)
+            trace.append(f"{key}:{'ok' if rows else 'no_evidence'}")
+            for row in rows:
+                facts.append({"id": f"E{len(facts) + 1}", **row})
+    return facts, trace
