@@ -10,6 +10,7 @@
   const endpoint='/api/v1/models/';
   async function req(path, data){
     const r=await fetch(endpoint+path,{method:data?'POST':'GET',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+      signal:AbortSignal.timeout(data?25000:10000),
       ...(data?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
     if(!r.ok){await r.body?.cancel().catch(()=>{});throw Error(String(r.status));}
     return r.json();
@@ -19,11 +20,14 @@
     root.dataset.modelMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
     const text=(a,b)=>esc(t(a,b));
     const issue={
-      unchecked:t('未验证','Not checked'),available:t('模型 ID 已验证','Model ID verified'),
-      model_not_found:t('服务响应，但未确认这个模型 ID','Service responded; model ID not confirmed'),
+      unchecked:t('未试跑','Not tested'),available:t('已收到模型回复','Model reply received'),
+      model_not_found:t('服务找不到这个模型 ID','The service did not recognize this model ID'),
       auth_failed:t('认证失败，检查密钥或授权','Authentication failed; check key or permissions'),
-      unsupported:t('接口未提供可识别的模型目录','No compatible model metadata interface'),
-      unreachable:t('服务不可达','Could not reach the service'),
+      unsupported:t('回复格式不兼容，检查接口类型','Incompatible reply; check the API type'),
+      unreachable:t('无法连接服务，检查网络或 HTTPS','Could not reach the service; check network or HTTPS'),
+      endpoint_error:t('生成接口不可用，检查基础地址和接口类型','Generation endpoint unavailable; check the base URL and API type'),
+      timeout:t('生成验证超时，模型未返回可用回复','Generation check timed out without a usable reply'),
+      empty_response:t('服务未返回可用的正文','The service returned no usable assistant text'),
       blocked:t('此地址或凭据来源不允许自动检测','Endpoint or credential cannot be probed'),
       missing_key:t('当前没有可用密钥','No usable key configured'),
       rate_limited:t('服务限流，稍后重试','Rate limited; retry later'),
@@ -31,7 +35,7 @@
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('可配置多个模型。保存只检查连通性与模型 ID；实际生成由你在 AI 投研中选择模型后主动发起。','Manage several models. Saving checks reachability and model ID only. Generation starts when you select a profile and submit in AI Research.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('保存或重新验证时，会向所选模型发送一条极短的测试消息。可能消耗少量 Token，不会发送投研问题、附件或账户数据。','Saving or testing sends one short test message to the selected model. This may use a few tokens; it does not send research, attachments or account data.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
       '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
       '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
       label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
@@ -40,7 +44,7 @@
       label('endpoint',text('API 基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
       label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
-      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存并检测','Save and check')+'</button><button type="button" data-model-test>'+text('重新检测','Check again')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
+      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存并验证','Save and test')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
     let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled';
@@ -107,14 +111,13 @@
     async function settings(payload){
       if(busy)return;
       busy=true;controls();
-      if(payload?.action==='save'||payload?.action==='test')setStatus(t('正在检查服务与模型 ID…','Checking service and model ID…'));
+      if(payload?.action==='save'||payload?.action==='test')setStatus(t('正在发送简短测试，等待模型回复…','Sending a short test and waiting for a model reply…'));
       try{
         const out=await req('settings',payload);if(!root.isConnected)return;
         load(out,payload);
         if(payload&&payload.action!=='test')document.dispatchEvent(new Event('bp:model-profiles-changed'));
-        const check=active()?.check;
-        setStatus(!payload?'':payload.action==='save'?t('配置已保存。','Settings saved. ')+checkedLabel(active())+(check?.status==='available'?t('；未验证生成。','; generation not tested.'):''):
-          payload.action==='test'?checkedLabel(active())+(check?.status==='available'?t('；未验证生成。','; generation not tested.'):''):
+        setStatus(!payload?'':payload.action==='save'?t('配置已保存。','Settings saved. ')+checkedLabel(active()):
+          payload.action==='test'?checkedLabel(active()):
           payload.action==='select'?t('已设为默认。','Default model updated.'):t('已移除。历史用量保留。','Model removed. Usage history was kept.'));
       }catch(e){
         setStatus(e.message==='422'?t('配置未保存。请检查地址、模型 ID，或确认没有超过模型配置数量限制。','Not saved. Check endpoint, model ID, or your profile limit.'):t('未能确认操作，请稍后再试。','Could not confirm the operation. Try again.'));

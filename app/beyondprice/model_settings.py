@@ -60,10 +60,12 @@ class _PinnedHTTPS(HTTPSConnection):
 _PROBE_WORKERS = BoundedSemaphore(4)
 _RESEARCH_WORKERS = BoundedSemaphore(2)
 _RESEARCH_TIMEOUT = 15
+_PROBE_TIMEOUT = 15
 _MAX_RESEARCH_RESPONSE = 131072
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
 _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
-                           "unreachable", "blocked", "missing_key", "rate_limited"})
+                           "unreachable", "blocked", "missing_key", "rate_limited",
+                           "endpoint_error", "timeout", "empty_response"})
 
 
 def _pinned_target(profile):
@@ -85,50 +87,50 @@ def _pinned_target(profile):
     return parsed, host, port, str(addresses[0])
 
 
-def _probe(profile, key):
-    deadline = monotonic() + 2
-    target = _pinned_target(profile)
-    if target is None:
-        return "blocked"
-    parsed, host, port, address = target
-    if monotonic() >= deadline:
-        return "unreachable"
-    conn = (_PinnedHTTPS(host, port, address) if parsed.scheme == "https"
-            else HTTPConnection(address, port, timeout=2))
-    ollama = profile["provider"] == "ollama"
-    model = profile["model"]
-    route = "/api/tags" if ollama else "/models"
-    with closing(conn):
-        conn.request("GET", (parsed.path.rstrip("/") + route),
-                     headers={"Accept": "application/json", **({"Authorization": "Bearer " + key} if key else {})})
-        resp = conn.getresponse()
-        if resp.status in (401, 403):
-            return "auth_failed"
-        if resp.status == 429:
-            return "rate_limited"
-        if 300 <= resp.status < 500:
-            return "unsupported"
-        if resp.status != 200:
-            return "unreachable"
-        raw = resp.read(262145)
-        if len(raw) > 262144:
-            return "unsupported"
-        data = json.loads(raw)
-        if not isinstance(data, dict):
-            return "unsupported"
-        if not ollama:
-            if not isinstance(data.get("data"), list):
-                return "unsupported"
-            if any(isinstance(item, dict) and item.get("id") == model for item in data["data"]):
-                return "available"
-            return "unsupported" if data.get("has_more") else "model_not_found"
-        if not isinstance(data.get("models"), list):
-            return "unsupported"
-        return "available" if any(isinstance(item, dict) and model in (item.get("model"), item.get("name"))
-                                  for item in data["models"]) else "model_not_found"
+class _ProbeError(ModelSettingsError):
+    def __init__(self, state):
+        self.state = state
 
 
-def _research_payload(profile, messages):
+def _probe(profile, key, *, reported_usage=None):
+    deadline = monotonic() + _PROBE_TIMEOUT
+    try:
+        body = _research_payload(profile, [{"role": "user", "content": "Reply only: OK."}], probe=True)
+        _, counts = _generate_once(profile, key, body, deadline, probe=True)
+        if reported_usage is not None and any(count is not None for count in counts):
+            reported_usage.extend(counts)
+        return "available"
+    except _ProbeError as exc:
+        return exc.state
+    except TimeoutError:
+        return "timeout"
+    except (OSError, HTTPException):
+        return "timeout" if monotonic() >= deadline else "unreachable"
+    except (ValueError, UnicodeError):
+        return "unsupported"
+
+
+def _probe_http_error(resp, ollama):
+    status = resp.status
+    if status in (401, 403):
+        return "auth_failed"
+    if status == 429:
+        return "rate_limited"
+    if status in (400, 404, 422) and resp.getheader("Content-Encoding", "identity").lower() == "identity":
+        try:
+            error = json.loads(resp.read(8193)).get("error")
+            if isinstance(error, dict) and error.get("code") in ("model_not_found", "model_not_exist", "invalid_model"):
+                return "model_not_found"
+            if ollama and status == 404 and isinstance(error, str) and re.match(r"^model .+ not found", error):
+                return "model_not_found"
+        except (ValueError, AttributeError):
+            pass
+    if status in (400, 422):
+        return "unsupported"
+    return "endpoint_error"
+
+
+def _research_payload(profile, messages, *, probe=False):
     if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 8:
         raise ModelSettingsError()
     for index, message in enumerate(messages):
@@ -140,27 +142,30 @@ def _research_payload(profile, messages):
         raise ModelSettingsError()
     payload = {"model": profile["model"], "messages": messages, "stream": False}
     if profile["provider"] == "ollama":
-        payload["options"] = {"num_predict": 768}
+        payload["options"] = {"num_predict": 32 if probe else 768}
     else:
-        payload["max_tokens"] = 768
+        payload["max_tokens"] = 32 if probe else 768
+        if probe and re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
+            payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(body) > 24576:
         raise ModelSettingsError()
     return body
 
 
-def _provider_reply(data, ollama):
+def _provider_reply(data, ollama, *, probe=False):
     if not isinstance(data, dict):
         raise ModelSettingsError()
     if ollama:
-        if data.get("done") is not True or data.get("done_reason") not in (None, "stop"):
+        allowed_reasons = (None, "stop", "length") if probe else (None, "stop")
+        if data.get("done") is not True or data.get("done_reason") not in allowed_reasons:
             raise ModelSettingsError()
         msg = data.get("message")
         input_count, output_count, total_count = data.get("prompt_eval_count"), data.get("eval_count"), None
     else:
         choices = data.get("choices")
         if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
-                or choices[0].get("finish_reason") != "stop"):
+                or choices[0].get("finish_reason") not in (("stop", "length") if probe else ("stop",))):
             raise ModelSettingsError()
         msg = choices[0].get("message")
         usage = data.get("usage")
@@ -170,6 +175,8 @@ def _provider_reply(data, ollama):
     if not isinstance(msg, dict) or msg.get("role") != "assistant" or msg.get("tool_calls") or msg.get("function_call"):
         raise ModelSettingsError()
     answer = msg.get("content")
+    if probe and (answer is None or isinstance(answer, str) and not answer.strip()):
+        raise _ProbeError("empty_response")
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 12000:
         raise ModelSettingsError()
     answer.encode("utf-8")
@@ -178,10 +185,12 @@ def _provider_reply(data, ollama):
     return answer.strip(), counts
 
 
-def _generate_once(profile, key, body, deadline):
+def _generate_once(profile, key, body, deadline, *, probe=False):
     target = _pinned_target(profile)
     remaining = deadline - monotonic()
     if target is None or remaining <= 0:
+        if probe:
+            raise _ProbeError("timeout" if remaining <= 0 else "blocked")
         raise ModelSettingsError()
     parsed, host, port, address = target
     conn = (_PinnedHTTPS(host, port, address) if parsed.scheme == "https"
@@ -197,6 +206,8 @@ def _generate_once(profile, key, body, deadline):
         sock = conn.sock
         remaining = deadline - monotonic()
         if remaining <= 0 or sock is None:
+            if probe and remaining <= 0:
+                raise _ProbeError("timeout")
             raise ModelSettingsError()
 
         def abort_transport():
@@ -212,13 +223,19 @@ def _generate_once(profile, key, body, deadline):
         try:
             conn.request("POST", parsed.path.rstrip("/") + route, body=body, headers=headers)
             with closing(conn.getresponse()) as resp:
-                if resp.status != 200 or resp.getheader("Content-Encoding", "identity").lower() != "identity":
+                if resp.status != 200:
+                    if probe:
+                        raise _ProbeError(_probe_http_error(resp, ollama))
+                    raise ModelSettingsError()
+                if resp.getheader("Content-Encoding", "identity").lower() != "identity":
                     raise ModelSettingsError()
                 chunks = []
                 size = 0
                 while True:
                     remaining = deadline - monotonic()
                     if remaining <= 0:
+                        if probe:
+                            raise _ProbeError("timeout")
                         raise ModelSettingsError()
                     chunk = resp.read1(min(8192, _MAX_RESEARCH_RESPONSE + 1 - size))
                     if not chunk:
@@ -229,7 +246,10 @@ def _generate_once(profile, key, body, deadline):
                     size += len(chunk)
                     if size > _MAX_RESEARCH_RESPONSE:
                         raise ModelSettingsError()
-                return _provider_reply(json.loads(b"".join(chunks)), ollama)
+                data = json.loads(b"".join(chunks))
+                if probe:
+                    return _provider_reply(data, ollama, probe=True)
+                return _provider_reply(data, ollama)
         finally:
             cutoff.cancel()
 
@@ -335,9 +355,12 @@ class ModelSettings:
 
     def _test(self, profile, key, version):
         result = []
+        counts = []
+        deadline = monotonic() + _PROBE_TIMEOUT
         def run():
             try:
-                result.append(self._probe(profile, key))
+                result.append(_probe(profile, key, reported_usage=counts) if self._probe is _probe
+                              else self._probe(profile, key))
             except (OSError, HTTPException, ValueError):
                 pass
             finally:
@@ -348,9 +371,22 @@ class ModelSettings:
             state = "unreachable"
         else:
             worker = Thread(target=run, daemon=True)
-            worker.start()
-            worker.join(2.5)
-            state = result[0] if result and result[0] in _PROBE_STATES else "unreachable"
+            try:
+                worker.start()
+            except RuntimeError:
+                _PROBE_WORKERS.release()
+                state = "unreachable"
+            else:
+                worker.join(max(0, deadline - monotonic()))
+                state = ("timeout" if worker.is_alive() else
+                         result[0] if result and result[0] in _PROBE_STATES else "unreachable")
+        if state == "available" and len(counts) == 3:
+            try:
+                self.record_reported_usage(call_id="probe:" + uuid4().hex, provider=profile["provider"],
+                                           model=profile["model"], input_tokens=counts[0],
+                                           output_tokens=counts[1], total_tokens=counts[2])
+            except (sqlite3.Error, OSError, ValueError):
+                pass
         with self._lock:
             if self._versions.get(profile["id"]) is version:
                 self._checks[profile["id"]] = {"status": state, "checked_at": datetime.now(timezone.utc).isoformat()}
