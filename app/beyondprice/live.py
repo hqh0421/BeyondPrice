@@ -12,6 +12,7 @@ from threading import Lock, RLock
 from time import monotonic
 
 from .data.baostock_daily import BaoStockDailyError, read_daily
+from .data.exchange_calendar import coverage as exchange_coverage
 from .data.hithink_live import COMPANY_ACTIONS, HiThinkClient, HiThinkError
 from .data.okx_public import OKXPublicMarket, OKXPublicError
 from .data.okx_account import OKXReadAccount, OKXAccountError
@@ -212,6 +213,11 @@ class _LastGood:
                     "fallback_source": "last_good_memory"}
 
 
+def _with_exchange_coverage(daily):
+    # This reference does not replace bars, backfill prices, or infer a suspension.
+    return {**daily, "calendar_coverage": exchange_coverage(daily["venue"], daily.get("items"))}
+
+
 class LiveSources:
     def __init__(self, parent, *, allow_demo=True):
         self._allow_demo = allow_demo
@@ -298,7 +304,7 @@ class LiveSources:
                 self._check_revision(revision)
                 return balances
         if action == "a_baostock_daily":
-            return read_daily(self._baostock_path, symbol)  # Strict local capture only.
+            return _with_exchange_coverage(read_daily(self._baostock_path, symbol))
         if action in COMPANY_ACTIONS:
             if not hithink:
                 raise LiveError("HITHINK_NOT_CONFIGURED")
@@ -324,7 +330,7 @@ class LiveSources:
                 if exc.code in _TRANSIENT[action]:
                     previous = fallback.fallback(key, exc.code)
                     if previous is not None:
-                        return previous
+                        return _with_exchange_coverage(previous) if action == "a_daily" else previous
                 else:
                     fallback.forget(key)
             raise
@@ -334,6 +340,8 @@ class LiveSources:
                 fallback.forget(key)
                 raise LiveError("LIVE_PROVIDER_INVALID" if action == "btc_spot" else "HITHINK_BAD_RESPONSE")
             fallback.remember(key, record)
+            if action == "a_daily":
+                record = _with_exchange_coverage(record)
             if self.tape:
                 try:
                     return {**record, "capture_id": self.tape.capture(action, record)}

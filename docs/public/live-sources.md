@@ -35,6 +35,13 @@ docker compose -f compose.yaml -f compose.live.yaml -f compose.baostock.yaml up 
 | 雪球 | 旧客户端依赖登录/访问会话，不搬 Cookie 或自动续期。 |
 | 巨潮资讯与交易所披露 | 正式公告原件的优先来源。先建立明确标的和披露版本关联，不把公开网页视为获准批量采集或再分发的 API。 |
 
+## 不需额外 Key 的参考来源
+
+- **沪深交易日历**：同花顺与 BaoStock 的日线分别以对应交易所 2025/2026 年公告核对首末日之间的日期。显示计划休市、应开市但无该标的记录的日期（可能停牌）、供应商返回了休市日数据的异常。日历不能推断实时停牌或证实数据丢失，不能覆盖尚未核实的年份，也不会补行情。数据来自 [上交所 2026 年公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)及[深交所 2026 年公告](https://www.szse.cn/disclosure/notice/general/t20251222_618087.html)等官方年报式休市通知，页面按实际标的提供出处；不在线抓取网站。
+- **BaoStock**：其[网站隐私政策](https://www.baostock.com/privacy)列出运营方为阿尔法联合（上海）软件技术有限公司。这并不证明底层行情的原始来源或再分发权。
+- **免费候选的筛选**：[Ashare](https://github.com/mpquant/Ashare)包装腾讯、新浪，不增加独立来源。[AKShare](https://github.com/akfamily/akshare/blob/main/docs/special.md)定位研究使用，与东财同源端点不当作独立互证。[Tushare 日线](https://tushare.pro/document/1?doc_id=27)属于盘后、带积分的试用，不作为已开通源。[Qlib](https://github.com/microsoft/qlib/blob/main/README.md#data-preparation)暂停官方数据包，社区采集包不自动成为授权源。旧雪球抓取依赖会话，[雪球服务协议](https://xueqiu.com/about/terms)对未经授权的抓取和缓存有限制，当前不启用。
+- **宏观**：[世界银行 WDI 中国 GDP 增长率](https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG?locations=CN)是无需 Key 的年度参考，H 本次容器直连超时，未纳入默认。即使连通也应单独标年频、修订和系列许可，不拿它作个股行情。
+
 ## 桌面数据与设置
 
 打开左下角「数据与设置」，可在当前服务进程临时配置同花顺行情 Key、OKX 的专用只读凭据，或开关 OKX 公开行情。录入只校验配置格式，不会自动读取账户。要验证余额，到「账户连接」在 OKX 账户概览主动点「读取只读余额」，权限不符时不会继续查询。

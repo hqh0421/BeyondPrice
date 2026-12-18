@@ -197,16 +197,41 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   }
   return [...seen.values()].sort((a,b)=>Date.parse(a.t)-Date.parse(b.t)).slice(-30);
  }
- function graph(rs,btc){
+ function calendarData(v){
+  const c=v?.calendar_coverage;
+  if(!c||typeof c!=='object'||c.scope!=='scheduled_exchange_sessions_only'||c.venue!==v.venue)return null;
+  const iso=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+  const dates=arr=>Array.isArray(arr)?[...new Set(arr.filter(iso))].sort():[];
+  const sources=Array.isArray(c.source_urls)?[...new Set(c.source_urls.filter(s=>typeof s==='string'&&(
+   /^https:\/\/www\.sse\.com\.cn\/disclosure\/announcement\/general\/c\/c_\d{8}_\d{8}\.shtml$/.test(s)||
+   /^https:\/\/(?:www|investor)\.szse\.cn\/disclosure\/notice\/general\/t\d{8}_\d{6}\.html$/.test(s)
+  )))].slice(0,8):[];
+  const closed=Number.isSafeInteger(c.known_closure_between)&&c.known_closure_between>=0?c.known_closure_between:null;
+  return {complete:c.coverage_complete===true&&sources.length>0,closed,missing:dates(c.candidate_missing_dates),unexpected:dates(c.unexpected_dates),sources};
+ }
+ function calendarLine(c){
+  if(!c)return '';
+  const shortened=xs=>xs.slice(0,6).join('、')+(xs.length>6?' 等 '+xs.length+' 日':'');
+  const links=c.sources.map(url=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+(url.includes('sse.com.cn')?'上交所':'深交所')+'</a>').join(' · ');
+  return '<div class="official-calendar"><p class="sub"><b>交易日历核对</b> · '+(c.complete?'已覆盖该段日期':'部分日期未核实')+
+   (c.closed!==null?' · 已识别 '+c.closed+' 个计划休市或周末日期':'')+'</p>'+
+   (c.missing.length?'<p class="official-warn">候选缺口：'+esc(shortened(c.missing))+'。可能是个股停牌或数据未返回，不画跨缺口连线。</p>':'')+
+   (c.unexpected.length?'<p class="official-warn">计划休市日出现数据：'+esc(shortened(c.unexpected))+'。请核对提供方口径。</p>':'')+
+   '<p class="sub">仅核对首尾记录之间的计划，不代表个股实际开盘或完整性。'+(links?' 公告：'+links:'')+'</p></div>';
+ }
+ function graph(rs,btc,calendar){
   if(rs.length<2)return '';
   const prices=rs.map(r=>Number(r.c)),min=Math.min(...prices),max=Math.max(...prices),span=max-min||1;
   const points=rs.map((r,i)=>[10+620*i/(rs.length-1),116-100*(Number(r.c)-min)/span]);
   const segments=[];
   for(let i=0;i<rs.length;i++){
-   if(!i||(btc&&Date.parse(rs[i].t)-Date.parse(rs[i-1].t)!==3600000))segments.push([]);
+   const previous=rs[i-1]?.t,current=rs[i].t;
+   const split=previous&&(btc?Date.parse(current)-Date.parse(previous)!==3600000:
+    calendar&&(calendar.missing.some(day=>previous<day&&day<current)||calendar.unexpected.includes(previous)||calendar.unexpected.includes(current)));
+   if(!i||split)segments.push([]);
    segments.at(-1).push(points[i]);
   }
-  return '<svg class="official-chart" viewBox="0 0 640 128" role="img" aria-label="最近收盘价，缺失小时不连线"><path class="official-grid" d="M10 16H630M10 66H630M10 116H630"/>'+segments.flatMap(seg=>[
+  return '<svg class="official-chart" viewBox="0 0 640 128" role="img" aria-label="最近收盘价，缺口不连线"><path class="official-grid" d="M10 16H630M10 66H630M10 116H630"/>'+segments.flatMap(seg=>[
    '<polyline fill="none" vector-effect="non-scaling-stroke" points="'+seg.map(p=>p.join(',')).join(' ')+'"/>',
    '<circle r="2.5" cx="'+seg[0][0]+'" cy="'+seg[0][1]+'"/>'
   ]).join('')+'</svg><p class="sub">展示 '+rs.length+' 条收盘记录 · '+esc(rs[0].t)+' 至 '+esc(rs.at(-1).t)+'</p>';
@@ -219,8 +244,9 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  function series(v,rs,btc){
   if(!v)return '';
   const headings=btc?'已闭合 1 小时现货 K 线（USDT）':'不复权日 K 线（CNY）';
+  const cal=btc?null:calendarData(v);
   return '<section class="pro-card"><h2>'+headings+'</h2>'+label(v)+(btc?(v.gaps?.length?'<p class="official-warn">返回序列有缺口，不画跨缺口连线，也不据此给出连续涨跌。</p>':''):'<p class="sub">不含当天；没有历史时点可用性证明，不能直接用作回测证据。</p>')+
-  (rs.length?graph(rs,btc)+'<div class="official-table"><table><thead><tr><th scope="col">'+(btc?'收盘时间':'交易日')+'</th><th scope="col">开</th><th scope="col">高</th><th scope="col">低</th><th scope="col">收</th></tr></thead><tbody>'+rs.slice().reverse().map(r=>'<tr>'+[r.t,r.o,r.h,r.l,r.c].map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>官方接口没有返回可展示的收盘记录。</p>')+'</section>';
+  (rs.length?graph(rs,btc,cal)+calendarLine(cal)+'<div class="official-table"><table><thead><tr><th scope="col">'+(btc?'收盘时间':'交易日')+'</th><th scope="col">开</th><th scope="col">高</th><th scope="col">低</th><th scope="col">收</th></tr></thead><tbody>'+rs.slice().reverse().map(r=>'<tr>'+[r.t,r.o,r.h,r.l,r.c].map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>官方接口没有返回可展示的收盘记录。</p>')+'</section>';
  }
  function paint(){
   const out=body.querySelector('#official-output');if(!out)return;
