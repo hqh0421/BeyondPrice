@@ -2,6 +2,7 @@
 window.MakeAIResearch=function(){
  const t=window.BPDisplay.tr, endpoint='/api/v1/ai-research';
  const ticker=/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/;
+ const unscopedSymbol=symbol=>symbol==='EDUCATION'||symbol==='GENERAL';
  const persistedId=/^[a-f0-9]{32}$/;
  let current=null, profileCache=null, profilePending=null, historyDrawer=null, historySelection=null;
  const states=new Map();
@@ -10,7 +11,7 @@ window.MakeAIResearch=function(){
  const fail=code=>Object.assign(Error('research'),{code});
  const ready=p=>p.key_configured===true||p.credential==='none';
  async function request(url,body){
-  const timeout=body&&url===endpoint?70000:body?12000:10000;
+  const timeout=body&&url===endpoint?70000:url===endpoint+'/intent'?2400:body?12000:10000;
   const init={mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(timeout)};
   if(body)Object.assign(init,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const r=await fetch(url,init);
@@ -36,22 +37,6 @@ window.MakeAIResearch=function(){
   const list=Array.isArray(payload?.symbols)?payload.symbols:[symbol];
   if(!ticker.test(symbol??'')||!list.includes(symbol)||list.length<1||list.length>3||!list.every(code=>ticker.test(code)))throw fail('INVALID_RESPONSE');
   return [...new Set(list)];
- }
- function intentOptions(s,rows,value){
-  s.subjectChoice.replaceChildren();
-  for(const row of (Array.isArray(rows)?rows:[]).slice(0,8)){
-   if(!ticker.test(row?.symbol??''))continue;
-   const label=[typeof row.name==='string'?row.name:'',row.symbol].filter(Boolean).join(' · ');
-   const pick=button(label,'bp-chat-utility');
-   pick.addEventListener('click',()=>{
-    if(current!==s||s.busy||s.question.value.trim()!==value)return;
-    s.subjectOverride={symbol:row.symbol,value,label};
-    s.subjectChoice.replaceChildren();
-    s.status.textContent=t('已选 '+label+'，点击发送开始研究。','Selected '+label+'. Send to start research.');
-    s.question.focus();
-   });
-   s.subjectChoice.append(pick);
-  }
  }
  function message(e){
   const code=e?.code;
@@ -109,7 +94,8 @@ window.MakeAIResearch=function(){
   question.append(el('p',row.question));turn.append(question);
   const d=el('div',null,'bp-research-report');
   const when=typeof row.created_at==='string'?window.BPDisplay.time(row.created_at):'';
-  const scope=row.symbol==='EDUCATION'?t('投资知识 · 不针对标的','Investor education · no instrument'):Array.isArray(row.symbols)?row.symbols.filter(v=>ticker.test(v)).join(' / ')||row.symbol:row.symbol;
+  const scope=row.symbol==='GENERAL'?t('开放研究 · 模型知识，非已核验行情','Open research · model knowledge, not verified market data'):
+   row.symbol==='EDUCATION'?t('投资知识 · 不针对标的','Investor education · no instrument'):Array.isArray(row.symbols)?row.symbols.filter(v=>ticker.test(v)).join(' / ')||row.symbol:row.symbol;
   d.append(el('p',[t('AI 研究员','Research assistant'),scope,row.model,when].filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
   const answer=el('div',null,'bp-research-answer');
   for(const line of row.answer.split(/\r?\n/).slice(0,180))if(line.trim())answer.append(el('p',line));
@@ -156,7 +142,7 @@ window.MakeAIResearch=function(){
   const target=(historySelection?.symbol===s.symbol?earlier.find(row=>row.id===historySelection.id):null)||s.selectedReport;
   if(target&&target.id!==s.latest?.id&&!records.some(row=>row.id===target.id))records.push(target);
   records.reverse();
-  const emptyState=!records.length&&!s.latest&&!s.educationReport&&!s.pendingQuestion;
+  const emptyState=!records.length&&!s.latest&&!s.freeReport&&!s.pendingQuestion;
   s.section.classList.toggle('bp-chat-welcome',emptyState);
   if(emptyState){
    const empty=el('div',null,'bp-chat-empty');
@@ -171,7 +157,7 @@ window.MakeAIResearch=function(){
    s.history.append(archived);
   }
   if(s.latest)s.history.append(report(s,s.latest));
-  if(s.educationReport)s.history.append(report(s,s.educationReport));
+  if(s.freeReport)s.history.append(report(s,s.freeReport));
   if(s.pendingQuestion){
    const pending=el('article',null,'bp-research-turn');
    pending.append(el('p',s.pendingQuestion,'bp-chat-user'),el('p',t('正在读取公开依据并生成…','Fetching public evidence and generating…'),'sub'));
@@ -189,9 +175,9 @@ window.MakeAIResearch=function(){
  }
  function openHistory(s,trigger,savedOnly){
   historyDrawer??=window.MakeResearchHistory?.({onSelect:row=>{
-   if(!row||!(ticker.test(row.symbol)||row.symbol==='EDUCATION')||!normalized(row,row.symbol))return;
-   if(row.symbol==='EDUCATION'&&current){
-    const active=current;active.educationReport=row;history(active);
+   if(!row||!(ticker.test(row.symbol)||unscopedSymbol(row.symbol))||!normalized(row,row.symbol))return;
+   if(unscopedSymbol(row.symbol)&&current){
+    const active=current;active.freeReport=row;history(active);
     const item=[...active.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===row.id);
     item?.focus({preventScroll:true});item?.scrollIntoView({block:'nearest'});
     return;
@@ -257,7 +243,7 @@ window.MakeAIResearch=function(){
   form.id='bp-chat-question-form';
   const qLabel=el('label',t('研究问题','Research question'),'bp-chat-sr'),question=el('textarea');
   qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=2;
-  question.placeholder=t('例如：比较中国平安和工商银行的盈利与现金流','For example: Compare the earnings and cash flow of Ping An and ICBC.');
+  question.placeholder=t('问公司、行业、大盘或宏观，例如：美元走强通常会影响什么？','Ask about companies, industries, markets or the economy. What does a stronger dollar usually affect?');
   const pLabel=el('label',t('使用模型','Model profile'),'bp-chat-sr'),picker=el('select');
   pLabel.htmlFor=picker.id='bp-research-model';
   const modelChoice=el('span',null,'bp-chat-model-choice');
@@ -270,8 +256,7 @@ window.MakeAIResearch=function(){
   const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
   const status=el('p',null,'sub');status.setAttribute('role','status');
   const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar');
-  const subjectChoice=el('div',null,'bp-chat-subject-choice');
-  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,subjectChoice,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
+  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
@@ -281,7 +266,7 @@ window.MakeAIResearch=function(){
   sendActions.append(send);
   bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(el('p',t('发送问题与标的公开证据，不发送附件或账户信息。','Send the question and public instrument evidence, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status,subjectChoice);
+  foot.append(el('p',t('将问题和可用的公开资料发给所选模型，不发送附件或账户信息。','Sends your question and any available public evidence to the selected model, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
   if(s.voice?.preview)entry.append(s.voice.preview);
@@ -301,7 +286,7 @@ window.MakeAIResearch=function(){
   }
 
   section.append(actions,area,composer);
-  question.addEventListener('input',()=>{s.subjectOverride=null;subjectChoice.replaceChildren();status.textContent='';controls(s);});
+  question.addEventListener('input',()=>{status.textContent='';controls(s);});
   picker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
   const canSend=()=>current===s&&section.isConnected&&!s.busy&&s.profileState==='loaded'&&picker.value&&question.value.trim();
@@ -311,35 +296,34 @@ window.MakeAIResearch=function(){
    if(!canSend())return;
    const profile=profileCache?.profiles.find(p=>p.id===picker.value);
    if(!profile||!ready(profile))return;
-   const value=question.value.trim(), override=s.subjectOverride;
-   s.busy=true;question.readOnly=true;subjectChoice.replaceChildren();
-   status.textContent=t('正在识别研究范围…','Identifying research scope…');controls(s);
+   const value=question.value.trim();
+   s.busy=true;question.readOnly=true;
+   status.textContent=t('正在查找可用公开资料…','Checking for available public evidence…');controls(s);
    try{
-    const result=override?.value===value?{status:'resolved',symbol:override.symbol,symbols:[override.symbol]}:
-     await request(endpoint+'/intent',{question:value,hint:ticker.test(s.symbol)?s.symbol:null});
+    const result=await request(endpoint+'/intent',{question:value,hint:ticker.test(s.symbol)?s.symbol:null}).catch(()=>null);
     if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||!profileCache?.profiles.some(p=>p.id===profile.id&&ready(p))){
      status.textContent=t('未发送；研究范围或模型已变更。','Not sent. The research scope or model changed.');return;
     }
-    if(result.status==='ambiguous'){
-     status.textContent=result.reason==='asset_limit'?t('一次最多研究三个标的。如果用了简称，改用准确代码可以减少歧义。','Up to three instruments per question. Exact tickers can avoid ambiguous names.'):
-      t('匹配到多个可能的标的，请选一个再发。','More than one instrument matched. Choose one before sending.');
-     intentOptions(s,result.candidates,value);return;
+    let symbol=result?.status==='education'?'EDUCATION':'GENERAL',symbols=[];
+    if(result?.status==='resolved'){
+     try{symbols=subjects(result,result.symbol);symbol=result.symbol;}catch{/* optional evidence match is not a send requirement */}
     }
-    if(result.status==='unresolved'){
-     status.textContent=t('没识别到标的。请在问题里补上名称或代码再发送。','No instrument matched. Add a name or ticker to your question and send again.');
-     question.focus({preventScroll:true});return;
-    }
-    if(result.status!=='resolved'&&result.status!=='education')throw fail('INVALID_RESPONSE');
-    const symbol=result.status==='education'?'EDUCATION':result.symbol;
-    const symbols=result.status==='education'?[]:subjects(result,symbol);
     s.pendingQuestion=value;
-    status.textContent=symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):t('研究范围：'+symbols.join(' / '),'Scope: '+symbols.join(' / '));
+    status.textContent=symbol==='GENERAL'?t('开放研究 · 交给模型分析','Open research · analyzing with model'):
+     symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):t('研究范围：'+symbols.join(' / '),'Scope: '+symbols.join(' / '));
     history(s);
-    const r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id});
+    let r;
+    try{r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id});}
+    catch(e){
+     if(unscopedSymbol(symbol)||e.code!=='AI_RESEARCH_NO_EVIDENCE'||current!==s||!section.isConnected)throw e;
+     symbol='GENERAL';symbols=[];
+     status.textContent=t('暂无可核验的标的数据，继续做开放研究。','No verified instrument data available. Continuing as open research.');
+     r=await request(endpoint,{symbol,symbols,question:value,profile_id:profile.id});
+    }
     if(!normalized(r?.item,symbol))throw fail('INVALID_RESPONSE');
-    s.pendingQuestion='';question.value='';s.subjectOverride=null;
+    s.pendingQuestion='';question.value='';
     const row={...r.item,symbols:Array.isArray(r.item.symbols)?r.item.symbols:symbols};
-    if(symbol==='EDUCATION')s.educationReport=row;
+    if(unscopedSymbol(symbol))s.freeReport=row;
     else if(symbol===s.symbol){
      if(s.latest&&!s.items.some(x=>x.id===s.latest.id))s.items.unshift(s.latest);
      s.latest=row;void loadHistory(s,true);

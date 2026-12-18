@@ -21,23 +21,34 @@ window.MakeResearchHistory=function({onSelect}){
  const search=el('input',null);search.type='search';search.id=htmlId+'-find';search.maxLength=200;search.autofocus=true;
  search.placeholder=t('例如：比特币、600519 或研究问题','e.g. Bitcoin, 600519 or a research question');
  const label=el('label',t('筛选历史研究','Filter research history'));label.htmlFor=search.id;
- const savedFilter=el('input',null);savedFilter.type='checkbox';savedFilter.id=htmlId+'-saved';
- const savedLabel=el('label',null,'bp-ai-history-saved-filter');savedLabel.htmlFor=savedFilter.id;
- savedLabel.append(savedFilter,document.createTextNode(t('已保存复盘','Saved reviews')));
- filters.append(label,search,savedLabel);
+ const modes=el('div',null,'bp-ai-history-modes');modes.setAttribute('role','group');
+ modes.setAttribute('aria-label',t('历史类型','History type'));
+ const allMode=el('button',t('全部','All')),savedMode=el('button',t('已保存复盘','Saved reviews'));
+ allMode.type=savedMode.type='button';allMode.dataset.historyFilter='all';savedMode.dataset.historyFilter='saved';
+ modes.append(allMode,savedMode);
+ filters.append(label,search,modes);
  const status=makeLabel('', 'bp-ai-history-status sub');status.setAttribute('role','status');
  const retry=el('button',t('重新读取历史','Reload history'),'outline');retry.type='button';retry.hidden=true;
  filters.append(status,retry);
  const rows=el('ul',null,'bp-ai-history-rows');
  node.append(head,filters,rows);
- let items=[], opener=null, request=null, revision=0, view='idle';
+ let items=[], opener=null, request=null, revision=0, view='idle', savedOnly=false;
+ function syncMode(){
+  allMode.setAttribute('aria-pressed',String(!savedOnly));
+  savedMode.setAttribute('aria-pressed',String(savedOnly));
+ }
+ syncMode();
+ function selectMode(next){
+  if(savedOnly===next)return;
+  savedOnly=next;syncMode();void load();
+ }
  const valid=row=>row&&typeof row.id==='string'&&row.id.length>0&&row.id.length<=128
-   &&typeof row.symbol==='string'&&/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT|EDUCATION)$/.test(row.symbol)
+   &&typeof row.symbol==='string'&&/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT|EDUCATION|GENERAL)$/.test(row.symbol)
    &&typeof row.question==='string'&&row.question.trim()&&typeof row.answer==='string'
    &&Array.isArray(row.evidence);
  const safely=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
  const byName=row=>safely(row.name,80)||safely(row.instrument_name,80)||safely(row.label,80)
-  ||(row.symbol==='BTC-USDT'?t('比特币','Bitcoin'):row.symbol==='EDUCATION'?t('投资知识','Investor education'):'');
+  ||(row.symbol==='BTC-USDT'?t('比特币','Bitcoin'):row.symbol==='EDUCATION'?t('投资知识','Investor education'):row.symbol==='GENERAL'?t('开放研究','Open research'):'');
  const normalize=value=>value.normalize('NFKC').toLocaleLowerCase().trim();
  const ordered=list=>list.map((row,i)=>[row,Date.parse(row.created_at),i])
   .sort((a,b)=>(Number.isFinite(b[1])?b[1]:0)-(Number.isFinite(a[1])?a[1]:0)||a[2]-b[2])
@@ -61,7 +72,7 @@ window.MakeResearchHistory=function({onSelect}){
     row.symbol==='BTC-USDT'?'比特币 bitcoin btc usdt':''].join('\n'));
    return terms.every(term=>corpus.includes(term));
   });
-  status.textContent=!items.length?(savedFilter.checked?t('还没有收藏的复盘。','No reviews saved yet.'):t('还没有历史研究报告。','No research reports yet.')):
+  status.textContent=!items.length?(savedOnly?t('还没有保存的复盘。','No reviews saved yet.'):t('还没有历史研究报告。','No research reports yet.')):
    !found.length?t('没有符合筛选条件的报告。','No reports match this search.'):
    t('显示 '+found.length+' 条报告',found.length+' report'+(found.length===1?'':'s'));
   const fragment=document.createDocumentFragment();
@@ -75,7 +86,8 @@ window.MakeResearchHistory=function({onSelect}){
    open.append(line);
    const dt=typeof row.created_at==='string'&&Number.isFinite(Date.parse(row.created_at))
     ? safely(window.BPDisplay.time(row.created_at),100):'';
-   open.append(el('small',[name,row.symbol,safely(row.model,160),dt].filter(Boolean).join(' · ')));
+   const code=/^(?:\d{6}\.(?:SH|SZ)|BTC-USDT)$/.test(row.symbol)?row.symbol:'';
+   open.append(el('small',[name,code,safely(row.model,160),dt].filter(Boolean).join(' · ')));
    open.addEventListener('click',()=>{finish(false);onSelect(row);});
    li.append(open);fragment.append(li);
   }
@@ -83,7 +95,7 @@ window.MakeResearchHistory=function({onSelect}){
  }
  async function load(){
   const serial=++revision;
-  const wantedSaved=savedFilter.checked;
+  const wantedSaved=savedOnly;
   request?.abort();
   const controller=new AbortController();
   request=controller;items=[];view='loading';draw();
@@ -110,16 +122,17 @@ window.MakeResearchHistory=function({onSelect}){
    if(request===controller)request=null;
   }
  }
- function open(from,savedOnly){
+ function open(from,preferSaved){
   if(node.open||!node.isConnected)return;
   opener=from?.focus?from:document.activeElement;
-  if(typeof savedOnly==='boolean')savedFilter.checked=savedOnly;
+  if(typeof preferSaved==='boolean'){savedOnly=preferSaved;syncMode();}
   search.value='';node.showModal();search.focus();
   void load();
  }
  exit.addEventListener('click',()=>finish());
  search.addEventListener('input',draw);
- savedFilter.addEventListener('change',()=>void load());
+ allMode.addEventListener('click',()=>selectMode(false));
+ savedMode.addEventListener('click',()=>selectMode(true));
  retry.addEventListener('click',()=>{search.focus();void load();});
  node.addEventListener('cancel',e=>{e.preventDefault();finish();});
  node.addEventListener('keydown',e=>{

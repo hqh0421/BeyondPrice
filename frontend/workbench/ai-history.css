@@ -18,7 +18,7 @@
 .bp-ai-history-head button { flex:none; }
 .bp-ai-history-filter { display:grid; gap:6px; padding:13px 19px 4px; }
 .bp-ai-history-filter label { font-size:12px; font-weight:600; }
-.bp-ai-history-filter input {
+.bp-ai-history-filter input[type=search] {
  box-sizing:border-box; width:100%; padding:8px 10px; min-height:36px;
  background:#fff; color:inherit; border:1px solid var(--line,#dcdfdb); border-radius:7px; font:inherit;
 }
@@ -37,14 +37,9 @@
  overflow:hidden; overflow-wrap:anywhere; text-wrap:pretty; line-height:1.35; font-size:14px;
 }
 .bp-ai-history-item small { display:block; margin-top:4px; color:var(--soft,#585e59); font-size:11px; overflow-wrap:anywhere; }
-.bp-ai-history-saved-filter {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 8px 0;
-  width: fit-content;
-}
-.bp-ai-history-saved-filter input { accent-color: #252525; }
+.bp-ai-history-modes { display:flex; gap:3px; align-items:center; justify-self:start; margin:6px 0 2px; padding:3px; border:1px solid var(--line,#dcdfdb); border-radius:8px; background:#f2f3f1; }
+.bp-ai-history-modes button { min-height:29px; padding:4px 10px; border-radius:5px; border:1px solid transparent; font-size:12px; color:var(--soft); white-space:nowrap; }
+.bp-ai-history-modes button[aria-pressed=true] { background:var(--paper,#fff); border-color:var(--line,#dcdfdb); color:var(--ink); font-weight:650; }
 .bp-ai-history-item-line {
   display: flex;
   align-items: baseline;

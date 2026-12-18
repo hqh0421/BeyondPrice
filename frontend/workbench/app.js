@@ -48,10 +48,17 @@ function journal(){
  '<section class="pro-card"><h2>'+t('投研复盘','Research reviews')+'</h2><button type="button" class="outline" data-open-saved-reviews>'+t('查看已保存复盘','Open saved reviews')+'</button></section>'+
  '<section class="pro-card"><h2>'+t('本机笔记','Local notes')+'</h2><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):'<p class="sub">'+t('没有旧笔记。','No earlier notes.')+'</p>')+'</div>'+slice.controls+'</section>';
 }
+function layoutSettings(){
+ const option=(key,title,detail)=>'<button type="button" class="bp-layout-option" data-tier="'+key+'"><span class="bp-layout-dot" aria-hidden="true"></span><span><strong>'+title+'</strong><small>'+detail+'</small></span></button>';
+ return '<section class="bp-pref-panel bp-layout-panel" data-tier-settings aria-labelledby="bp-layout-title"><div class="bp-pref-heading"><div><h2 id="bp-layout-title">'+t('工作台布局','Workspace layout')+'</h2><p>'+t('只改变可见工具，不影响数据或已保存偏好。','Changes which tools are shown, without changing data or saved preferences.')+'</p></div></div><div class="bp-layout-options" role="group" aria-labelledby="bp-layout-title">'+
+  option('learn',t('入门','Beginner'),t('行情、自选、AI 投研','Markets, watchlist and AI research'))+
+  option('desk',t('专业','Pro'),t('另含证据对照、回测和策略','Adds evidence comparison, backtests and strategies'))+'</div></section>';
+}
 const prefsSections={
- display:[window.BPDisplay.tr('显示与图表','Display & charts'),'<div class="bp-live-pref"><section class="bp-pref-panel" data-tier-settings><h2>'+t('工作台布局','Workspace layout')+'</h2><p class="sub">'+t('入门保留行情、自选和投研；专业额外显示证据对照、回测和策略。两种布局都在本机运行。','Beginner keeps markets, watchlist and research. Pro also shows evidence comparison, backtesting and strategies. Both run locally.')+'</p><div class="toggle" role="group" aria-label="'+t('工作台布局','Workspace layout')+'"><button type="button" data-tier="learn">'+t('入门','Beginner')+'</button><button type="button" data-tier="desk">'+t('专业','Pro')+'</button></div></section><section class="bp-pref-panel" data-display-settings></section></div>'],
+ display:[t('显示与图表','Display & charts'),'<div class="bp-live-pref">'+layoutSettings()+'<section class="bp-pref-panel" data-display-settings></section></div>'],
  sources:[window.BPDisplay.tr('行情来源','Data sources'),'<section data-live-settings></section>'],
- models:[window.BPDisplay.tr('模型配置','Models'),'<section data-model-settings></section>']
+ models:[window.BPDisplay.tr('模型配置','Models'),'<section data-model-settings></section>'],
+ backup:[t('工作区备份','Workspace backup'),'<div class="bp-live-pref"><section class="bp-pref-panel bp-workspace-tools" data-workspace-settings></section></div>']
 };
 function selectPrefs(key, focus=false){
  const wrap=$('.bp-settings-tabs'),pane=$('#bp-settings-panel');if(!wrap||!pane||!Object.hasOwn(prefsSections,key))return;
@@ -65,6 +72,7 @@ function selectPrefs(key, focus=false){
  pane.dataset.panel=key;
  pane.setAttribute('aria-labelledby','bp-settings-tab-'+key);
  pane.innerHTML=prefsSections[key][1];
+ body.scrollTop=0;
  syncLayoutControls();
 }
 function drawPrefs(){

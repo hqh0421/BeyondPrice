@@ -1,4 +1,4 @@
-"""Single-asset, read-only research with frozen public evidence."""
+"""Read-only, evidence-based and open-ended research conversations."""
 from contextlib import closing
 from datetime import datetime, timezone
 import json
@@ -19,6 +19,7 @@ class ResearchProblem(ValueError):
 
 
 _SYMBOL = re.compile(r"(?:[0-9]{6}\.(?:SH|SZ)|BTC-USDT)")
+_UNSCOPED = {"EDUCATION", "GENERAL"}
 _PROFILE = re.compile(r"(?:legacy|[0-9a-f]{32})")
 _REPORT_ID = re.compile(r"[0-9a-f]{32}")
 _DECIMAL = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,12})?")
@@ -39,10 +40,20 @@ _EDUCATION = (
     "Do not give a current price, claim external verification, make personal investment recommendations or invent citations. "
     "Say when the question needs security-specific or current evidence. Return plain text."
 )
+_GENERAL = (
+    "Answer the user's open-ended research question directly in the user's language; no selected asset is required. "
+    "You can discuss company business models, industry economics, markets and macro mechanisms from general knowledge. "
+    "No source verification or live market data was used. Distinguish established background from analysis and "
+    "assumptions, and do not present unverified numbers, prices, valuation multiples, recent earnings, recent events "
+    "or current market conditions as verified facts. If timely evidence is needed, explain what should be checked "
+    "and provide conditional analysis rather than inventing facts. Do not claim to have searched or cite evidence "
+    "identifiers or invented sources. Do not give personalized investment recommendations; use plain text."
+)
+_GENERAL_NOTICE = "本次回答基于模型知识，未核验行情或外部资料。"
 
 
 def _symbol(v):
-    if not isinstance(v, str) or (v != "EDUCATION" and not _SYMBOL.fullmatch(v)):
+    if not isinstance(v, str) or (v not in _UNSCOPED and not _SYMBOL.fullmatch(v)):
         raise ResearchProblem(422, "AI_RESEARCH_INVALID")
     return v
 
@@ -177,11 +188,11 @@ class AiResearch:
         if not isinstance(data, dict) or not (required <= data.keys() <= required | {"symbols"}):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         symbol, profile, question = _symbol(data["symbol"]), data["profile_id"], data["question"]
-        subjects = data.get("symbols", [] if symbol == "EDUCATION" else [symbol])
+        subjects = data.get("symbols", [] if symbol in _UNSCOPED else [symbol])
         if (not isinstance(subjects, list) or len(subjects) > 3
                 or not all(isinstance(s, str) and _SYMBOL.fullmatch(s) for s in subjects)
                 or len(set(subjects)) != len(subjects)
-                or (bool(subjects) if symbol == "EDUCATION" else not subjects or subjects[0] != symbol)):
+                or (bool(subjects) if symbol in _UNSCOPED else not subjects or subjects[0] != symbol)):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         if not isinstance(profile, str) or not _PROFILE.fullmatch(profile) or not _safe_text(question, 500):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
@@ -193,7 +204,7 @@ class AiResearch:
                 if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
                     raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
             tool_trace = []
-            if symbol == "EDUCATION":
+            if symbol in _UNSCOPED:
                 evidence = []
             elif "symbols" in data:
                 from .ai_public_tools import collect_public_tools
@@ -209,7 +220,7 @@ class AiResearch:
                                 ensure_ascii=False, separators=(",", ":"))
             try:
                 result = self.models.generate_research(profile, [
-                    {"role": "system", "content": _EDUCATION if symbol == "EDUCATION" else _SYSTEM},
+                    {"role": "system", "content": {"EDUCATION": _EDUCATION, "GENERAL": _GENERAL}.get(symbol, _SYSTEM)},
                     {"role": "user", "content": prompt},
                 ], request_id)
             except ModelSettingsError:
@@ -219,8 +230,10 @@ class AiResearch:
                 raise ResearchProblem(502, "AI_RESEARCH_INVALID_RESULT")
             mentions = {"E" + num for num in _CITATION.findall(answer)}
             allowed_mentions = {fact["id"] for fact in evidence}
-            if (bool(mentions) if symbol == "EDUCATION" else not mentions or not mentions <= allowed_mentions):
+            if (bool(mentions) if symbol in _UNSCOPED else not mentions or not mentions <= allowed_mentions):
                 raise ResearchProblem(502, "AI_RESEARCH_INVALID_RESULT")
+            if symbol == "GENERAL":
+                answer = f"{_GENERAL_NOTICE}\n\n{answer.strip()}"
             row = {"id": request_id, "symbol": symbol, "question": question.strip(), "answer": answer.strip(),
                    "model": model, "created_at": datetime.now(timezone.utc).isoformat(), "evidence": evidence,
                    "symbols": subjects, "tool_trace": tool_trace}

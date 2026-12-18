@@ -107,12 +107,21 @@
       f.querySelector('[data-display-status]').textContent=d.tr('显示偏好已保存。','Display preferences saved.');
       f.elements.namedItem('language').focus({preventScroll:true});
     }
-    const restoreBox=document.createElement('section');
-    restoreBox.className='bp-pref-panel bp-workspace-tools';
+    f.addEventListener('change',preview);
+    f.querySelector('[data-display-reset]').addEventListener('click',()=>fill(d.defaults));
+    f.addEventListener('submit',async e=>{
+      e.preventDefault();
+      if(!d.save(values())){f.querySelector('[data-display-status]').textContent=d.tr('当前浏览器无法保存设置。','This browser could not save your preferences.');return;}
+      await window.BPWorkspace.pump();
+      window.location.hash='display-preferences';
+      window.location.reload();
+    });
+  }
+  function mountWorkspace(restoreBox){
+    const d=window.BPDisplay;
     restoreBox.innerHTML='<div class="bp-pref-heading"><div><h2>'+d.tr('本机工作区备份','Local workspace backup')+'</h2><p>'+d.tr('仅包含自选、自己的笔记和显示偏好。备份是明文文件，不包含密钥或账户资产。','Only watchlist, notes and display preferences. The JSON is readable and excludes keys and balances.')+'</p></div></div>'+
       '<div class="bp-pref-actions"><button type="button" data-workspace-export>'+d.tr('导出备份','Export backup')+'</button><button type="button" data-workspace-import>'+d.tr('选择备份…','Choose backup…')+'</button><input type="file" accept=".json,application/json" hidden data-workspace-file><button type="button" data-workspace-retry>'+d.tr('重试保存','Retry sync')+'</button></div>'+
       '<div data-workspace-review hidden><p>'+d.tr('恢复会替换本机的自选、笔记和偏好。建议先导出当前备份。','Restore replaces the local watchlist, notes and preferences. Export the current copy first.')+'</p><div class="bp-pref-actions"><button type="button" data-workspace-confirm>'+d.tr('确认恢复','Restore')+'</button><button type="button" data-workspace-cancel>'+d.tr('取消','Cancel')+'</button></div></div><p class="sub" role="status" data-workspace-message></p>';
-    root.appendChild(restoreBox);
     const w=window.BPWorkspace, wq=s=>restoreBox.querySelector(s);
     const file=wq('[data-workspace-file]'), review=wq('[data-workspace-review]'), msg=wq('[data-workspace-message]'), confirm=wq('[data-workspace-confirm]');
     let restorePlan=null;
@@ -148,17 +157,9 @@
       restorePlan=null;review.hidden=true;
      }finally{confirm.disabled=false;}
     };
-    f.addEventListener('change',preview);
-    f.querySelector('[data-display-reset]').addEventListener('click',()=>fill(d.defaults));
-    f.addEventListener('submit',async e=>{
-      e.preventDefault();
-      if(!d.save(values())){f.querySelector('[data-display-status]').textContent=d.tr('当前浏览器无法保存设置。','This browser could not save your preferences.');return;}
-      await window.BPWorkspace.pump();
-      window.location.hash='display-preferences';
-      window.location.reload();
-    });
   }
   const main=document.getElementById('body');if(!main)return;
-  const find=()=>{main.querySelectorAll('[data-live-settings]:not([data-pref-mounted])').forEach(mount);main.querySelectorAll('[data-display-settings]:not([data-pref-mounted])').forEach(root=>{root.dataset.prefMounted='true';mountDisplay(root);});};
+  const mountOnce=(attribute,render)=>main.querySelectorAll('['+attribute+']:not([data-pref-mounted])').forEach(root=>{root.dataset.prefMounted='true';render(root);});
+  const find=()=>{mountOnce('data-live-settings',mount);mountOnce('data-display-settings',mountDisplay);mountOnce('data-workspace-settings',mountWorkspace);};
   new MutationObserver(find).observe(main,{childList:true,subtree:true});find();
 })();
