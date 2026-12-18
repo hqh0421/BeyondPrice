@@ -57,7 +57,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "inline-market.js", "app.js",
+        "display-preferences.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )
 )
 

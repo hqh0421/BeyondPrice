@@ -47,3 +47,5 @@
 !frontend/workbench/market-chart.js
 !app/beyondprice/data/index_quotes.py
 !frontend/workbench/index-quotes.js
+!frontend/workbench/market-board.js
+!frontend/workbench/market-board.css
