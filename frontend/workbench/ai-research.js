@@ -90,7 +90,7 @@ window.MakeAIResearch=function(){
    a_valuation:['估值快照','Valuation snapshot'],a_minute:['1分钟分时','1-min intraday'],
    a_money_flow:['主力资金流','Money flow'],a_dividend:['分红送转','Dividend history'],
    a_events:['业绩预告与解禁','Forecasts & unlocks'],a_sectors:['行业板块强弱','Sector strength'],
-   cross_check:['双源报价核验','Cross-source quote check'],quant_engine:['确定性量化引擎','Quant engine'],
+   cross_check:['双源报价核验','Cross-source quote check'],quant_engine:['量化指标测算','Quant metrics'],
    a_income:['年度利润表','Annual income'],a_balance:['年度资产负债表','Annual balance sheet'],a_cash:['年度现金流量表','Annual cash flow'],
    a_income_quarterly:['季度利润表','Quarterly income'],a_balance_quarterly:['季度资产负债表','Quarterly balance sheet'],a_cash_quarterly:['季度现金流量表','Quarterly cash flow'],
    a_notices:['公告索引','Filing index'],a_notice_detail:['公告详情（供应商解读）','Filing details (provider interpretation)'],a_stock_news:['资讯标题','News titles'],a_dragon_tiger:['龙虎榜','Trading billboard'],
@@ -166,9 +166,11 @@ window.MakeAIResearch=function(){
   const val=pack.valuation_scenarios;
   if(val&&Array.isArray(val.methods)&&val.methods.length){
    const block=el('div',null,'bp-ap-block');
-   block.append(el('h3',t('确定性三档情景估值测算（非单一目标价）','Deterministic Scenario Valuation (Not a Target Price)'),'bp-ap-title'));
+   block.append(el('h3',t('三档情景估值测算（非单一目标价）','Scenario Valuation (Not a Target Price)'),'bp-ap-title'));
    if(val.current_price_cny)block.append(el('p',t('基准现价：','Base price: ')+val.current_price_cny+' CNY'+(val.pe_used?' · PE '+val.pe_used:'')+(val.pb_used?' · PB '+val.pb_used:'')+(val.total_market_cap_yi?t(' · 总市值 ',' · Mkt Cap ')+val.total_market_cap_yi+t(' 亿元',' ×100M CNY'):''),'sub'));
+   const tablesRow=el('div',null,'bp-ap-tables');
    for(const m of val.methods){
+    const tblBox=el('div',null,'bp-ap-table-box');
     const tbl=el('table',null,'bp-ap-table');
     const thead=el('thead'),hr=el('tr');
     for(const col of [m.method,t('情景倍数','Multiple'),t('隐含估值 (CNY)','Implied (CNY)'),t('相对现价','vs Spot')])hr.append(el('th',col));
@@ -179,9 +181,11 @@ window.MakeAIResearch=function(){
      tr.append(el('td',r.scenario),el('td',r.multiple_assumption+'×'),el('td',r.implied_value_cny),el('td',(Number(r.vs_current_pct)>0?'+':'')+r.vs_current_pct+'%'));
      tbody.append(tr);
     }
-    tbl.append(tbody);block.append(tbl);
-    if(m.basis_note)block.append(el('small',m.formula+' · '+m.basis_note,'sub bp-ap-note'));
+    tbl.append(tbody);tblBox.append(tbl);
+    if(m.basis_note)tblBox.append(el('small',m.formula+' · '+m.basis_note,'sub bp-ap-note'));
+    tablesRow.append(tblBox);
    }
+   block.append(tablesRow);
    wrap.append(block);
   }
   const kpis=[];
@@ -228,7 +232,7 @@ window.MakeAIResearch=function(){
   }
   const val=row.analyst_pack?.valuation_scenarios;
   if(val?.methods?.length){
-   lines.push('## 确定性三档情景估值测算（非目标价）','');
+   lines.push('## 三档情景估值测算（非目标价）','');
    for(const m of val.methods){
     lines.push('### '+m.method+'（基准现价 '+val.current_price_cny+' CNY）','');
     lines.push('| 情景 | 假设倍数 | 隐含估值 (CNY) | 相对现价 |','| --- | --- | --- | --- |');
@@ -247,7 +251,7 @@ window.MakeAIResearch=function(){
    for(const e of row.evidence)lines.push('| '+e.id+' | '+String(e.label||'').replace(/\|/g,'/')+' | '+String(e.source||'').replace(/\|/g,'/')+' | '+String(e.as_of||'')+' | '+String(e.value||'').replace(/[\r\n|]/g,' ').slice(0,220)+' |');
    lines.push('');
   }
-  lines.push('---','','*免责声明：本报告基于公开数据与确定性公式测算生成，仅供研究参考，不构成单一目标价或个性化投资建议。*');
+  lines.push('---','','*免责声明：本报告基于公开数据与公式测算生成，仅供研究参考，不构成单一目标价或个性化投资建议。*');
   return lines.join('\n');
  }
  function downloadMarkdown(row){
@@ -272,7 +276,7 @@ window.MakeAIResearch=function(){
   const packNode=renderAnalystPack(row.analyst_pack);
   if(packNode)body.append(packNode);
   const ans=el('div');renderAnswer(ans,row.answer);body.append(ans);
-  body.append(el('p','免责声明：本报告基于公开数据与确定性公式测算生成，仅供研究参考，不构成单一目标价或个性化投资建议。','foot'));
+  body.append(el('p','免责声明：本报告基于公开数据与公式测算生成，仅供研究参考，不构成单一目标价或个性化投资建议。','foot'));
   win.focus();setTimeout(()=>win.print(),250);
  }
  function report(s,row){
