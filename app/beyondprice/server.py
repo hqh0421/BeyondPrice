@@ -33,6 +33,7 @@ from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .ai_research import AiResearch, ResearchProblem
+from .factor_pool import FactorPool, FactorError
 from .ai_intent import resolve_intent
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
@@ -67,6 +68,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "ai-research.js", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
+        "factor-pool.js",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
@@ -100,6 +102,7 @@ def make_handler(
     models = ModelSettings(repo.path)
     global_context = GlobalContext()
     ai_research = AiResearch(repo.path.parent, live, models, global_context=global_context if desktop_only else None)
+    factor_pool = FactorPool(repo.path.parent)
     ai_attachments = AiAttachments()
     local_voice = LocalVoice()
     online_voice = OnlineVoice()
@@ -326,7 +329,7 @@ def make_handler(
                     return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -496,6 +499,44 @@ def make_handler(
                 finally:
                     self.connection.settimeout(timeout)
                     ai_attachments.ingest.release()
+            if tail[0] == "factors" and desktop_only:
+                try:
+                    if tail == ["factors"] and method == "GET":
+                        return 200, factor_pool.list_factors()
+                    if method != "POST" or qs:
+                        raise Problem(405, "METHOD_NOT_ALLOWED", "不支持此因子操作。")
+                    host = self.headers.get("Host", "")
+                    if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                        raise Problem(403, "CROSS_ORIGIN", "请从本机策略页面发起操作。")
+                    body = self._read_json(strict=True, max_bytes=8192)
+                    if tail == ["factors"]:
+                        return 200, factor_pool.create_single(body)
+                    if tail == ["factors", "composite"]:
+                        return 200, factor_pool.create_composite(body)
+                    if tail == ["factors", "validate"]:
+                        return 200, factor_pool.validate_factor(
+                            str(body.get("code") or ""),
+                            str(body.get("symbol") or "600000.SH"),
+                            horizon=int(body.get("horizon") or 5),
+                        )
+                    if tail == ["factors", "correlate"]:
+                        return 200, factor_pool.correlation_matrix(
+                            body.get("codes") or [],
+                            str(body.get("symbol") or "600000.SH"),
+                        )
+                    if tail == ["factors", "delete"]:
+                        return 200, factor_pool.delete_factor(str(body.get("code") or ""))
+                    if tail == ["factors", "mine"]:
+                        return 200, factor_pool.mine_with_ai(
+                            prompt=str(body.get("prompt") or ""),
+                            symbol=str(body.get("symbol") or "600000.SH"),
+                            models=models,
+                            profile_id=body.get("profile_id"),
+                            horizon=int(body.get("horizon") or 5),
+                        )
+                    raise Problem(404, "NOT_FOUND", "没有此因子接口。")
+                except FactorError as exc:
+                    raise Problem(exc.status, exc.code, str(exc)) from None
             if tail == ["ai-research"] and desktop_only:
                 try:
                     if method == "GET":

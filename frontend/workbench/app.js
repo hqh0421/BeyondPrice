@@ -93,6 +93,11 @@ function render(){
   body.innerHTML=heading(page,window.BPDisplay.tr('查看本机使用情况。这里只展示统计，不更改配置。','Review local usage. This view never changes settings.'))+'<section data-model-usage-panel></section>';return;
  }
  if(page==='journal'){body.innerHTML=journal();return;}
+ if(page==='strategy'&&window.MakeFactorPool){
+  body.innerHTML=heading(page,window.BPDisplay.tr('AI 因子挖掘、单因子验证与多因子组合池（仅研究，不自动下单）。','AI factor mining, single-factor validation and composite factor pool (research only).'));
+  const mount=document.createElement('section');body.append(mount);
+  window.MakeFactorPool.mount(mount);return;
+ }
  const [status,detail]=info[page];
  body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+'</section>';
 }

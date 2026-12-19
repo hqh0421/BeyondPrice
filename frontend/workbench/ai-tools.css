@@ -183,3 +183,19 @@
 .bp-report-h3 { font-size: .92rem; margin: 10px 0 4px; font-weight: 650; }
 .bp-report-h4 { font-size: .86rem; margin: 8px 0 3px; font-weight: 600; }
 .bp-report-ul { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 3px; }
+.bp-fp-wrap { display: grid; gap: 14px; }
+.bp-fp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-top: 8px; }
+.bp-fp-field { display: grid; gap: 4px; font-size: .8rem; }
+.bp-fp-field input, .bp-fp-field select, .bp-fp-field textarea {
+  padding: 6px 8px; border: 1px solid var(--line, #dcdcdc); border-radius: 7px; font-size: .85rem; background: #fff; color: inherit;
+}
+.bp-fp-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.bp-fp-table { width: 100%; border-collapse: collapse; font-size: .82rem; margin-top: 8px; }
+.bp-fp-table th, .bp-fp-table td { border: 1px solid var(--line, #e2e2e2); padding: 7px 8px; text-align: left; vertical-align: top; }
+.bp-fp-table th { background: #f5f5f5; font-weight: 600; }
+.bp-fp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; color: var(--soft, #555); word-break: break-all; }
+.bp-fp-badge { display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: .72rem; background: #f0f0f0; color: #333; margin-right: 4px; }
+.bp-fp-badge-good { background: #e8f5e9; color: #1b5e20; }
+.bp-fp-badge-warn { background: #fff8e1; color: #8a5a00; }
+.bp-fp-badge-bad { background: #ffebee; color: #b71c1c; }
+.bp-fp-corr-high { background: #fff3e0; font-weight: 600; }

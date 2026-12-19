@@ -456,12 +456,13 @@ class ASharePublicFallback:
 
     # ---- Individual stock unadjusted daily bars ----
 
-    def daily(self, symbol: str) -> dict:
+    def daily(self, symbol: str, *, window_days: int | None = None) -> dict:
         venue = _validate_stock(symbol)
+        span = max(30, min(400, int(window_days))) if window_days is not None else _DAILY_WINDOW_DAYS
         return self._try_order(DAILY_ORDER, {
-            SOURCE_TENCENT: lambda: self._tencent_daily(symbol, venue, is_index=False),
-            SOURCE_SINA: lambda: self._sina_daily(symbol, venue, is_index=False),
-            SOURCE_EASTMONEY: lambda: self._eastmoney_daily(symbol, venue, is_index=False),
+            SOURCE_TENCENT: lambda: self._tencent_daily(symbol, venue, is_index=False, window_days=span),
+            SOURCE_SINA: lambda: self._sina_daily(symbol, venue, is_index=False, window_days=span),
+            SOURCE_EASTMONEY: lambda: self._eastmoney_daily(symbol, venue, is_index=False, window_days=span),
         })
 
     # ---- Representative A-share index quotes & daily bars ----
@@ -576,15 +577,16 @@ class ASharePublicFallback:
             }
         return _make_index_snapshot(SOURCE_SINA, matching, None, now)
 
-    def _tencent_daily(self, symbol: str, venue: str, *, is_index: bool) -> dict:
+    def _tencent_daily(self, symbol: str, venue: str, *, is_index: bool, window_days: int | None = None) -> dict:
         pref = _prefix_symbol(symbol)
+        span = int(window_days) if window_days is not None else _DAILY_WINDOW_DAYS
         # Trailing empty adjustment flag requests raw unadjusted bars ("day").
-        query = urlencode({"param": f"{pref},day,,,{_DAILY_WINDOW_DAYS},"})
+        query = urlencode({"param": f"{pref},day,,,{span},"})
         raw = self._transport("web.ifzq.gtimg.cn", f"/appstock/app/fqkline/get?{query}",
                               {"Referer": "https://gu.qq.com/"})
         now = self._clock()
         today = now.astimezone(CST).date()
-        start = today - timedelta(days=_DAILY_WINDOW_DAYS)
+        start = today - timedelta(days=span * 2)
         body = _json_loads(raw)
         node = ((body.get("data") or {}).get(pref) or {}) if isinstance(body, dict) else {}
         bars = node.get("day") if isinstance(node, dict) else None
@@ -615,9 +617,10 @@ class ASharePublicFallback:
         return (_make_index_daily_record(SOURCE_TENCENT, symbol, rows, now) if is_index
                 else _make_daily_record(SOURCE_TENCENT, symbol, venue, rows, now))
 
-    def _sina_daily(self, symbol: str, venue: str, *, is_index: bool) -> dict:
+    def _sina_daily(self, symbol: str, venue: str, *, is_index: bool, window_days: int | None = None) -> dict:
         pref = _prefix_symbol(symbol)
-        query = urlencode({"symbol": pref, "scale": "240", "ma": "no", "datalen": str(_DAILY_WINDOW_DAYS)})
+        span = int(window_days) if window_days is not None else _DAILY_WINDOW_DAYS
+        query = urlencode({"symbol": pref, "scale": "240", "ma": "no", "datalen": str(span)})
         raw = self._transport(
             "money.finance.sina.com.cn",
             f"/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?{query}",
@@ -625,7 +628,7 @@ class ASharePublicFallback:
         )
         now = self._clock()
         today = now.astimezone(CST).date()
-        start = today - timedelta(days=_DAILY_WINDOW_DAYS)
+        start = today - timedelta(days=span * 2)
         bars = _json_loads(raw)
         if not isinstance(bars, list):
             raise PublicAShareError("PUBLIC_ASHARE_BAD_RESPONSE")
@@ -653,12 +656,13 @@ class ASharePublicFallback:
         return (_make_index_daily_record(SOURCE_SINA, symbol, rows, now) if is_index
                 else _make_daily_record(SOURCE_SINA, symbol, venue, rows, now))
 
-    def _eastmoney_daily(self, symbol: str, venue: str, *, is_index: bool) -> dict:
+    def _eastmoney_daily(self, symbol: str, venue: str, *, is_index: bool, window_days: int | None = None) -> dict:
+        span = int(window_days) if window_days is not None else _DAILY_WINDOW_DAYS
         query = urlencode({
             "secid": _secid(symbol),
             "klt": "101",
             "fqt": "0",  # strictly unadjusted
-            "lmt": str(_DAILY_WINDOW_DAYS),
+            "lmt": str(span),
             "end": "20500101",
             "fields1": "f1,f2,f3,f4,f5,f6",
             "fields2": "f51,f52,f53,f54,f55,f56,f57",
@@ -667,7 +671,7 @@ class ASharePublicFallback:
                               {"Referer": "https://quote.eastmoney.com/"})
         now = self._clock()
         today = now.astimezone(CST).date()
-        start = today - timedelta(days=_DAILY_WINDOW_DAYS)
+        start = today - timedelta(days=span * 2)
         body = _json_loads(raw)
         data = body.get("data") if isinstance(body, dict) else None
         klines = data.get("klines") if isinstance(data, dict) else None
