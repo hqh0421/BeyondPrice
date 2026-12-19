@@ -9,6 +9,7 @@ import sqlite3
 from threading import BoundedSemaphore, Lock
 from uuid import uuid4
 
+from .data.ashare_public import PUBLIC_SOURCES as _PUBLIC_ASHARE_SOURCES
 from .live import HiThinkError, LiveError, OKXPublicError
 from .model_settings import ModelSettingsError
 
@@ -105,16 +106,25 @@ def _facts(live, symbol):
         fields = (("last_price", "现货最新价"), ("open_24h", "24 小时开盘价"),
                   ("high_24h", "24 小时最高价"), ("low_24h", "24 小时最低价"))
     else:
+        standby_ok = (
+            record.get("fallback_source") == "provider_failover"
+            and record.get("source") in _PUBLIC_ASHARE_SOURCES | {"Galaxy AmazingData"}
+        )
+        src = record.get("source")
         valid = (record.get("instrument_id") == symbol and record.get("market") == "CN_A"
-                 and record.get("source") == "HiThink Financial-API" and record.get("currency") == "CNY"
+                 and (src == "HiThink Financial-API" or standby_ok)
+                 and record.get("currency") == "CNY"
                  and record.get("kind") == "quote" and record.get("quote_state") == "reported"
                  and not record.get("fallback"))
-        as_of = _stamp(record.get("provider_batch_at"))
-        kind = "provider_batch_not_trade"
+        as_of = _stamp(record.get("symbol_time")) if standby_ok else None
+        kind = "standby_symbol_at"
+        if not as_of:
+            as_of = _stamp(record.get("provider_batch_at"))
+            kind = "provider_batch_not_trade"
         if not as_of:
             as_of, kind = _stamp(record.get("received_at")), "received_not_trade"
-        source, currency = "HiThink Financial-API", "CNY"
-        fields = (("last_price", "行情快照所报价格"),)
+        source, currency = src, "CNY"
+        fields = (("last_price", "公开备用行情报价" if standby_ok else "行情快照所报价格"),)
     if not valid or not as_of:
         raise ResearchProblem(503, "AI_RESEARCH_NO_EVIDENCE")
     result = []

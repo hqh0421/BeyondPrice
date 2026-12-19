@@ -5,7 +5,9 @@ from decimal import Decimal
 import re
 
 from .data.global_context import _META as _GLOBAL_META
+from .data.ashare_public import PUBLIC_SOURCES as _PUBLIC_ASHARE_SOURCES
 from .data.hithink_live import HiThinkError, SOURCE as _INDEX_SOURCE
+_ALLOWED_INDEX_SOURCES = frozenset((_INDEX_SOURCE, *_PUBLIC_ASHARE_SOURCES))
 from .data.index_quotes import INDEX_SYMBOLS
 from .live import LiveError
 
@@ -119,14 +121,17 @@ def _project_macro(payload, selected, now):
 
 
 def _project_indices(payload, selected, now):
+    source = payload.get("source") if isinstance(payload, dict) else None
     if (not isinstance(payload, dict) or payload.get("market") != "CN_A_INDEX"
-            or payload.get("kind") != "index_snapshot" or payload.get("source") != _INDEX_SOURCE
+            or payload.get("kind") != "index_snapshot" or source not in _ALLOWED_INDEX_SOURCES
             or payload.get("synthetic") is not False or payload.get("freshness") not in ("unverified", "fresh")
             or payload.get("stale") is True or payload.get("fallback") is True):
         return []
     batch, received = (_stamp(payload.get(key)) for key in ("provider_batch_at", "received_at"))
-    if (not batch or not received or not now - timedelta(days=1) <= received <= now + timedelta(minutes=2)
-            or not received - timedelta(days=7) <= batch <= received + timedelta(minutes=2)):
+    if (not received or not now - timedelta(days=1) <= received <= now + timedelta(minutes=2)
+            or (batch is not None and not received - timedelta(days=7) <= batch <= received + timedelta(minutes=2))):
+        return []
+    if source == _INDEX_SOURCE and not batch:
         return []
     items = payload.get("items")
     if not isinstance(items, list) or len(items) > len(INDEX_SYMBOLS):
@@ -142,7 +147,8 @@ def _project_indices(payload, selected, now):
         if key in found:
             duplicate.add(key)
         found[key] = raw
-    stamp = batch.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    stamp_dt = batch or received
+    stamp = stamp_dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     facts = []
     for key, (ident, label, _, venue) in INDEX_SYMBOLS.items():
         if key not in found or key in duplicate:
@@ -153,12 +159,15 @@ def _project_indices(payload, selected, now):
         price = _numeric(raw.get("last_price"), positive=True)
         if not price:
             continue
-        facts.append(_row(label + " 点位（提供商批次，非成交时间）", _INDEX_SOURCE,
-                          f"{price} 点", stamp, "provider_batch_not_trade", key))
+        suffix = " 点位（提供商批次，非成交时间）" if batch else " 点位（本机接收时间，非成交时间）"
+        kind = "provider_batch_not_trade" if batch else "received_not_trade"
+        facts.append(_row(label + suffix, source,
+                          f"{price} 点", stamp, kind, key))
         change = _numeric(raw.get("price_change_ratio_pct"))
         if change:
-            facts.append(_row(label + " 涨跌幅（提供商批次，非成交时间）", _INDEX_SOURCE,
-                              f"{change} %", stamp, "provider_batch_not_trade", key))
+            chg_suffix = " 涨跌幅（提供商批次，非成交时间）" if batch else " 涨跌幅（本机接收时间，非成交时间）"
+            facts.append(_row(label + chg_suffix, source,
+                              f"{change} %", stamp, kind, key))
     return facts
 
 

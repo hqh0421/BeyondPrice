@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from .credential_vault import CredentialVault, VaultError
 from .data.ashare_failover import AShareStandby
+from .data.ashare_public import ASharePublicFallback, source_order as ashare_source_order
 from .data.baostock_daily import BaoStockDailyError, read_daily
 from .data.exchange_calendar import coverage as exchange_coverage
 from .data.index_quotes import index_daily, index_snapshot
@@ -229,7 +230,13 @@ class LiveSources:
         self._allow_demo = allow_demo
         self._baostock_path = os.getenv("BP_BAOSTOCK_DAILY_FILE")
         self._galaxy_dir = os.getenv("BP_GALAXY_QUOTE_DIR")
-        self._ashare_standby = AShareStandby(galaxy_dir=self._galaxy_dir, baostock_path=self._baostock_path)
+        self._public_ashare_enabled = os.getenv("BP_ENABLE_PUBLIC_ASHARE_STANDBY") == "1"
+        self._public_ashare = ASharePublicFallback() if self._public_ashare_enabled else None
+        self._ashare_standby = AShareStandby(
+            galaxy_dir=self._galaxy_dir,
+            baostock_path=self._baostock_path,
+            public_fallback=self._public_ashare,
+        )
         self.hithink = _market_key(os.getenv("BP_HITHINK_KEY_FILE"))
         self.okx = OKXPublicMarket() if os.getenv("BP_ENABLE_OKX_PUBLIC") == "1" else None
         self.account = _account_key(os.getenv("BP_OKX_READ_KEY_FILE"), allow_demo=allow_demo)
@@ -239,7 +246,12 @@ class LiveSources:
         self._account_lock, self._account_next = Lock(), 0
         self._last_good = _LastGood()
         self._config_lock, self._config_revision = RLock(), 0
-        self._managed = {"hithink": self.hithink, "okx_public": self.okx, "okx_read": self.account}
+        self._managed = {
+            "hithink": self.hithink,
+            "okx_public": self.okx,
+            "okx_read": self.account,
+            "public_ashare": self._public_ashare,
+        }
         self._session_override = set()
         self._okx_accounts = {}
         self._default_account_version = uuid4().hex
@@ -271,7 +283,10 @@ class LiveSources:
                     "okx_public": self.okx is not None, "okx_read_account": self.account is not None,
                     "market_capture": self.tape is not None,
                     "galaxy_quote_standby_configured": bool(self._galaxy_dir and Path(self._galaxy_dir).is_dir()),
-                    "baostock_daily": bool(self._baostock_path and Path(self._baostock_path).is_file())}
+                    "baostock_daily": bool(self._baostock_path and Path(self._baostock_path).is_file()),
+                    "public_ashare_standby": self._public_ashare is not None,
+                    "public_ashare_order": ashare_source_order(),
+                    "public_ashare_health": self._public_ashare.health() if self._public_ashare is not None else {}}
 
     def accounts(self):
         with self._config_lock:
@@ -361,12 +376,19 @@ class LiveSources:
             "set_hithink": {"key"},
             "set_okx_read": {"region", "api_key", "api_secret", "passphrase", "simulated"},
             "set_okx_public": {"enabled"},
+            "set_public_ashare": {"enabled"},
             "reset_hithink": set(), "reset_okx_read": set(), "reset_okx_public": set(),
+            "reset_public_ashare": set(),
         }
         action = body.get("action")
         if not isinstance(action, str) or action not in fields or set(body) != {"action"} | fields[action]:
             raise LiveError("LIVE_SETTINGS_INVALID")
-        parts = {"hithink": "hithink", "okx_read": "account", "okx_public": "okx"}
+        parts = {
+            "hithink": "hithink",
+            "okx_read": "account",
+            "okx_public": "okx",
+            "public_ashare": "_public_ashare",
+        }
         operation, name = action.split("_", 1)
         try:
             if operation == "reset":
@@ -377,14 +399,23 @@ class LiveSources:
                 if not self._allow_demo and body["simulated"] is not False:
                     raise LiveError("LIVE_SETTINGS_INVALID")
                 new = OKXReadAccount(**{key: body[key] for key in fields[action]})
-            elif type(body["enabled"]) is bool:
+            elif name == "okx_public" and type(body["enabled"]) is bool:
                 new = OKXPublicMarket() if body["enabled"] else None
+            elif name == "public_ashare" and type(body["enabled"]) is bool:
+                new = ASharePublicFallback() if body["enabled"] else None
             else:
                 raise LiveError("LIVE_SETTINGS_INVALID")
         except (HiThinkError, OKXAccountError, ValueError, TypeError):
             raise LiveError("LIVE_SETTINGS_INVALID") from None
         with self._config_lock:
             setattr(self, parts[name], new)
+            if name == "public_ashare":
+                self._public_ashare_enabled = new is not None
+                self._ashare_standby = AShareStandby(
+                    galaxy_dir=self._galaxy_dir,
+                    baostock_path=self._baostock_path,
+                    public_fallback=new,
+                )
             if name == "okx_read":
                 self._default_account_version = uuid4().hex
             if operation == "reset":
@@ -404,10 +435,24 @@ class LiveSources:
 
     def index_quotes(self, symbol):
         with self._config_lock:
-            revision, provider = self._config_revision, self.hithink
+            revision, provider, standby = self._config_revision, self.hithink, self._ashare_standby
         if not provider:
+            alternate = standby.read_index(symbol, "HITHINK_NOT_CONFIGURED")
+            if alternate is not None:
+                with self._config_lock:
+                    self._check_revision(revision)
+                return alternate
             raise LiveError("HITHINK_NOT_CONFIGURED")
-        result = index_snapshot(provider) if symbol is None else index_daily(provider, symbol)
+        try:
+            result = index_snapshot(provider) if symbol is None else index_daily(provider, symbol)
+        except HiThinkError as exc:
+            if exc.code in {"HITHINK_RATE_LIMIT", "HITHINK_UNAVAILABLE"}:
+                alternate = standby.read_index(symbol, exc.code)
+                if alternate is not None:
+                    with self._config_lock:
+                        self._check_revision(revision)
+                    return alternate
+            raise
         with self._config_lock:
             self._check_revision(revision)
         return result
@@ -439,6 +484,8 @@ class LiveSources:
         with self._config_lock:
             revision = self._config_revision
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
+            standby = self._ashare_standby
+            public_ashare_enabled = self._public_ashare is not None
             account_version = self._default_account_version
             if action == "okx_balance" and account_id not in (None, "default"):
                 selected = self._okx_accounts.get(account_id) if isinstance(account_id, str) else None
@@ -498,8 +545,13 @@ class LiveSources:
             # Do not rotate on suspended/no-quote, market scope, credential,
             # rejected requests, or bad schema. Independent opt-in evidence is
             # tried before an old primary result. Never tape a standby payload.
-            if exc.code in _TRANSIENT[action] and action in {"a_quote", "a_daily"}:
-                alternate = self._ashare_standby.read(action, symbol, key[2], exc.code)
+            allow_standby = (
+                action in {"a_quote", "a_daily"}
+                and (exc.code in _TRANSIENT[action]
+                     or (exc.code == "HITHINK_NOT_CONFIGURED" and public_ashare_enabled))
+            )
+            if allow_standby:
+                alternate = standby.read(action, symbol, key[2], exc.code)
                 if alternate is not None:
                     with self._config_lock:
                         self._check_revision(revision)

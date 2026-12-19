@@ -31,6 +31,7 @@
 !app/beyondprice/data/hithink_events.py
 !app/beyondprice/data/hithink_statements.py
 !app/beyondprice/data/baostock_daily.py
+!app/beyondprice/data/ashare_public.py
 !app/beyondprice/data/ashare_failover.py
 !app/beyondprice/data/exchange_calendar.py
 !frontend/workbench/inline-settings.js

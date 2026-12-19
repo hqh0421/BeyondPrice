@@ -161,11 +161,14 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   if(action==='btc_spot')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.interval==='1H'&&Array.isArray(v.bars);
   if(action==='a_baostock_daily')return v.source==='BaoStock'&&v.instrument_id===target&&v.market==='CN_A'&&
    v.venue===(target.endsWith('.SH')?'XSHG':'XSHE')&&v.currency==='CNY'&&v.kind==='daily'&&v.interval==='1d'&&v.adjust==='none'&&Array.isArray(v.items);
-  const standby=v.fallback_source==='provider_failover'&&['HITHINK_UNAVAILABLE','HITHINK_RATE_LIMIT'].includes(v.fallback_reason);
+  const publicSources=new Set(['Tencent Quote','Sina Finance','Eastmoney']);
+  const sourceLabels={'Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'};
+  const standby=v.fallback_source==='provider_failover'&&['HITHINK_UNAVAILABLE','HITHINK_RATE_LIMIT','HITHINK_NOT_CONFIGURED'].includes(v.fallback_reason);
   const galaxy=standby&&action==='a_quote'&&v.source==='Galaxy AmazingData'&&v.quote_state==='reported'&&
    v.freshness==='source_timestamp_validated'&&typeof v.symbol_time==='string'&&usable(v.last_price);
   const bao=standby&&action==='a_daily'&&v.source==='BaoStock';
-  if((v.source!=='HiThink Financial-API'&&!galaxy&&!bao)||v.instrument_id!==target||v.market!=='CN_A'||v.venue!==(target.endsWith('.SH')?'XSHG':'XSHE'))return false;
+  const pub=standby&&publicSources.has(v.source)&&(action==='a_quote'||action==='a_daily');
+  if((v.source!=='HiThink Financial-API'&&!galaxy&&!bao&&!pub)||v.instrument_id!==target||v.market!=='CN_A'||v.venue!==(target.endsWith('.SH')?'XSHG':'XSHE'))return false;
   if(action==='a_dragon_tiger')return v.kind==='dragon_tiger'&&v.board_type==='all'&&v.amount_unit==='CNY'&&Array.isArray(v.items);
   if(action==='a_stock_news')return v.kind==='stock_news'&&Array.isArray(v.items);
   if(Object.hasOwn(corporate,action))return Array.isArray(v.items)&&v.kind===corpKinds[action]&&(action==='a_notices'||v.currency==='CNY'&&v.period===(Object.hasOwn(quarterly,action)?'quarterly':'annual')&&v.scope==='consolidated'&&v.historical_as_of_verified===false);
@@ -410,8 +413,13 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  function stale(v){return v?.stale===true||v?.freshness==='stale';}
  function label(v){
   const galaxy=v.source==='Galaxy AmazingData';
-  return window.BPDisplay.copy('<p class="sub">来源：')+(v.product==='SPOT'?window.BPDisplay.copy('OKX 官方公开行情'):v.source==='BaoStock'?'BaoStock':galaxy?window.BPDisplay.copy('银河 · AmazingData'):window.BPDisplay.copy('同花顺 Financial-API'))+(v.source==='BaoStock'?window.BPDisplay.copy(' · 本机文件取数时间 '):window.BPDisplay.copy(' · 获取于 '))+esc(stamp(v.received_at??v.retrieved_at))+(galaxy?window.BPDisplay.copy(' · 行情时间 ')+esc(stamp(v.symbol_time)):v.provider_batch_at?window.BPDisplay.copy(' · 提供商批次 ')+esc(stamp(v.provider_batch_at)):'')+'</p>'+
-   (v.fallback_source==='provider_failover'?'<p class="official-warn" role="status">'+(v.fallback_reason==='HITHINK_RATE_LIMIT'?window.BPDisplay.copy('主源限流'):window.BPDisplay.copy('主源暂不可用'))+window.BPDisplay.copy('，已切到')+(galaxy?window.BPDisplay.copy('银河同标的盘中快照'):window.BPDisplay.copy(' BaoStock 同标的不复权历史日线'))+'。</p>':'')+
+  const pubNames={'Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'};
+  const pub=Object.hasOwn(pubNames,v.source);
+  const sourceText=v.product==='SPOT'?window.BPDisplay.copy('OKX 官方公开行情'):v.source==='BaoStock'?'BaoStock':galaxy?window.BPDisplay.copy('银河 · AmazingData'):pub?window.BPDisplay.copy(pubNames[v.source]):window.BPDisplay.copy('同花顺 Financial-API');
+  const reasonText=v.fallback_reason==='HITHINK_RATE_LIMIT'?window.BPDisplay.copy('主源限流'):v.fallback_reason==='HITHINK_NOT_CONFIGURED'?window.BPDisplay.copy('主源未配置'):window.BPDisplay.copy('主源暂不可用');
+  const targetText=galaxy?window.BPDisplay.copy('银河同标的盘中快照'):pub?window.BPDisplay.copy(pubNames[v.source])+'（公开备源）':window.BPDisplay.copy(' BaoStock 同标的不复权历史日线');
+  return window.BPDisplay.copy('<p class="sub">来源：')+sourceText+(v.source==='BaoStock'?window.BPDisplay.copy(' · 本机文件取数时间 '):window.BPDisplay.copy(' · 获取于 '))+esc(stamp(v.received_at??v.retrieved_at))+(galaxy||pub&&v.symbol_time?window.BPDisplay.copy(' · 行情时间 ')+esc(stamp(v.symbol_time)):v.provider_batch_at?window.BPDisplay.copy(' · 提供商批次 ')+esc(stamp(v.provider_batch_at)):'')+'</p>'+
+   (v.fallback_source==='provider_failover'?'<p class="official-warn" role="status">'+reasonText+window.BPDisplay.copy('，已切到')+targetText+'。</p>':'')+
    (stale(v)?'<p class="official-warn">'+(v.fallback_source==='last_good_memory'?window.BPDisplay.copy('同一标的的上次官方数据，非实时'):window.BPDisplay.copy('最近闭合 K 线已偏旧，非实时'))+'</p>':'');
  }
  function series(v,rs,btc){
@@ -459,11 +467,12 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const spot=ticker?'<section class="pro-card bp-quote bp-spot-ticker"><h2>'+t('BTC/USDT 现货最新快照','BTC/USDT latest spot snapshot')+'</h2><p><strong>'+esc(ticker.last_price)+' USDT</strong></p><p class="sub">'+t('OKX · 快照生成于 ','OKX · Snapshot generated at ')+esc(stamp(ticker.ticker_generated_at))+' · '+t('获取于 ','Retrieved at ')+esc(stamp(ticker.retrieved_at))+'</p><p class="sub">'+(stale(ticker)?t('此快照已过期。','This snapshot is stale.'):t('公开快照，非逐笔行情；不替代已闭合 K 线。','Public snapshot, not tick trades or a closed candle.'))+'</p>'+
    (window.BPDisplay.prefs.volume?'<p>'+t('近 24 小时成交量：','24-hour volume: ')+esc(ticker.volume_24h_btc)+' BTC</p>':'')+
    (window.BPDisplay.prefs.turnover?'<p>'+t('近 24 小时成交额：','24-hour turnover: ')+esc(ticker.turnover_24h_usdt)+' USDT</p>':'')+'</section>':'';
-  const summary=report?(q?.quote_state==='reported'&&usable(q.last_price)?window.BPDisplay.copy('<p>官方返回的最近报价：')+esc(q.last_price)+' '+currency()+'。'+(stale(q)?window.BPDisplay.copy('这是先前取得的报价。'):q.source==='Galaxy AmazingData'?window.BPDisplay.copy('银河行情时间：')+esc(stamp(q.symbol_time))+'。':window.BPDisplay.copy('没有可验证的单标的时间戳。'))+'</p>':'')+
+  const hasSymbolTime=q&&(q.source==='Galaxy AmazingData'||['Tencent Quote','Sina Finance','Eastmoney'].includes(q.source)&&typeof q.symbol_time==='string');
+  const summary=report?(q?.quote_state==='reported'&&usable(q.last_price)?window.BPDisplay.copy('<p>官方返回的最近报价：')+esc(q.last_price)+' '+currency()+'。'+(stale(q)?window.BPDisplay.copy('这是先前取得的报价。'):hasSymbolTime?window.BPDisplay.copy('源端行情时间：')+esc(stamp(q.symbol_time))+'。':window.BPDisplay.copy('没有可验证的单标的时间戳。'))+'</p>':'')+
    (rs.length?window.BPDisplay.copy('<p>官方返回 ')+rs.length+window.BPDisplay.copy(' 条可展示的收盘记录；最后一条为 ')+esc(stamp(rs.at(-1).t))+window.BPDisplay.copy('，收盘价 ')+esc(rs.at(-1).c)+' '+currency()+'。'+(stale(v)?window.BPDisplay.copy('该序列已经偏旧。'):'')+'</p>':'')+
    (!rs.length&&!(q?.quote_state==='reported'&&usable(q.last_price))?window.BPDisplay.copy('<p>缺少可用官方数据，不能给出摘要。</p>'):''):'';
   out.innerHTML='<p role="status" class="sub">'+esc(validation||(loading?window.BPDisplay.copy('正在读取官方数据…'):!valid?(page()==='market'?'':window.BPDisplay.copy('输入实际 A 股代码后读取。')):''))+'</p>'+errors+spot+
-   (q?window.BPDisplay.copy('<section class="pro-card bp-quote"><h2>官方报价</h2>')+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':window.BPDisplay.copy('<p>该代码暂无有效报价，不推断停牌或休市。</p>'))+label(q)+(q.source==='Galaxy AmazingData'?window.BPDisplay.copy('<p class="sub">盘中快照，不是逐笔流式行情。</p>'):window.BPDisplay.copy('<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>'))+'</section>':'')+
+   (q?window.BPDisplay.copy('<section class="pro-card bp-quote"><h2>官方报价</h2>')+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':window.BPDisplay.copy('<p>该代码暂无有效报价，不推断停牌或休市。</p>'))+label(q)+(hasSymbolTime?window.BPDisplay.copy('<p class="sub">行情快照（非交易时段显示最近收盘数据，非实时）。</p>'):window.BPDisplay.copy('<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>'))+'</section>':'')+
    (page()==='chat'&&valid?window.BPDisplay.copy('<section class="pro-card"><h2>行情研究摘要</h2><p class="sub">只根据当前官方报价和已收 K 线生成固定格式摘要。不包含财报研判、模型投资建议或历史会话保存。</p><button type="button" class="outline" data-official="report" ')+(loading?'disabled':'')+window.BPDisplay.copy('>生成行情摘要</button>')+summary+'</section>':'')+
    series(v,rs,btc);
   paintCorporate();paintBao();paintDerivatives();paintFiling();paintStockSearch();

@@ -13,6 +13,7 @@ from .model_settings import ModelSettingsError
 _STOCK = re.compile(r"[0-9]{6}\.(?:SH|SZ)")
 _NUMBER = re.compile(r"-?[0-9]{1,32}(?:\.[0-9]{1,30})?")
 _BTC, _SWAP = "BTC-USDT", "BTC-USDT-SWAP"
+_PUBLIC_ASHARE = frozenset(("Tencent Quote", "Sina Finance", "Eastmoney"))
 _THS, _OKX = "HiThink Financial-API", "OKX_PUBLIC"
 _STATEMENTS = {
     "a_income": ("income", "利润表", ("operating_income", "operating_profit", "parent_holder_net_profit", "basic_eps")),
@@ -207,7 +208,9 @@ def _project(action, symbol, record, *, question=""):
             or record.get("freshness") == "stale" or record.get("fallback") is True or record.get("stale") is True):
         return []
     configured_standby = record.get("fallback_source") == "provider_failover"
-    if configured_standby and action == "a_quote" and record.get("freshness") == "source_timestamp_validated":
+    if configured_standby and record.get("source") in _PUBLIC_ASHARE and action in ("a_quote", "a_daily"):
+        source = record["source"]
+    elif configured_standby and action == "a_quote" and record.get("freshness") == "source_timestamp_validated":
         source = "Galaxy AmazingData"
     elif configured_standby and action == "a_daily":
         source = "BaoStock"
@@ -232,6 +235,10 @@ def _project(action, symbol, record, *, question=""):
         if raw and float(raw) > 0:
             if configured_standby and source == "Galaxy AmazingData":
                 add("银河备用行情报价", f"{raw} CNY", _time(record.get("symbol_time")), "standby_symbol_at")
+            elif configured_standby and source in _PUBLIC_ASHARE:
+                sym_at = _time(record.get("symbol_time"))
+                add("公开备用行情报价", f"{raw} CNY", sym_at or _time(record.get("received_at")),
+                    "standby_symbol_at" if sym_at else "received_not_trade")
             else:
                 add("官方接口返回价格", f"{raw} CNY", stamp or _time(record.get("received_at")),
                     "provider_batch_not_trade" if stamp else "received_not_trade")
@@ -323,6 +330,7 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
         actions = ["a_notices", *(action for action in actions if action != "a_notices")]
     per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]
     trace, facts, budget, next_ths, blocked_ths = [planner], [], 5, 0.0, False
+    public_standby = bool(getattr(live, "status", lambda: {})().get("public_ashare_standby"))
     detail_candidates = []
     detail_done = False
 
@@ -387,16 +395,18 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
                 trace.append(f"{key}:budget")
                 continue
             is_ths = action.startswith("a_")
-            if is_ths and blocked_ths:
+            can_standby = public_standby and action in ("a_quote", "a_daily")
+            if is_ths and blocked_ths and not can_standby:
                 trace.append(f"{key}:provider_unavailable")
                 continue
-            if is_ths:
+            if is_ths and not (blocked_ths and can_standby):
                 wait_hithink()
             budget -= cost
             try:
                 record = live.query(action, symbol if is_ths else None)
             except _PUBLIC_FAILURES as exc:
-                blocked_ths = blocked_ths or (is_ths and exc.code in _LIMITED)
+                if is_ths and exc.code in _LIMITED and not can_standby:
+                    blocked_ths = True
                 trace.append(f"{key}:unavailable")
                 continue
             rows = _project(action, symbol, record, question=question)
