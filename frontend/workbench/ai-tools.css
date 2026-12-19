@@ -147,6 +147,13 @@
   background: #fafafa;
 }
 .bp-ap-title { margin: 0 0 6px; font-size: .88rem; font-weight: 650; }
+.bp-ap-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.bp-ap-table-box { min-width: 0; }
 .bp-ap-table {
   width: 100%;
   border-collapse: collapse;
@@ -183,8 +190,41 @@
 .bp-report-h3 { font-size: .92rem; margin: 10px 0 4px; font-weight: 650; }
 .bp-report-h4 { font-size: .86rem; margin: 8px 0 3px; font-weight: 600; }
 .bp-report-ul { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 3px; }
-.bp-fp-wrap { display: grid; gap: 14px; }
-.bp-fp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-top: 8px; }
+.bp-fp-wrap { display: grid; gap: 12px; }
+.bp-fp-top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.bp-fp-card { min-width: 0; display: flex; flex-direction: column; }
+.bp-fp-card h2 { margin: 0 0 4px; font-size: 1rem; }
+.bp-fp-inline-grid { display: grid; grid-template-columns: 1fr 0.7fr 1.3fr; gap: 8px; margin-top: 8px; }
+.bp-fp-inline-grid-4 { display: grid; grid-template-columns: 1fr 1fr 0.9fr 0.8fr; gap: 8px; margin-top: 8px; }
+.bp-fp-inline-grid-2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 8px; margin-top: 8px; }
+.bp-fp-headbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.bp-fp-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.bp-fp-compact-input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line, #dcdcdc);
+  border-radius: 7px;
+  font-size: .82rem;
+  background: #fff;
+  color: inherit;
+}
+.bp-fp-ophelp { margin: 6px 0 0; font-size: .74rem; line-height: 1.4; }
+.bp-fp-corr-wrap { margin-top: 12px; }
+@media (max-width: 820px) {
+  .bp-fp-inline-grid, .bp-fp-inline-grid-4, .bp-fp-inline-grid-2 { grid-template-columns: 1fr 1fr; }
+  .bp-fp-toolbar { flex-wrap: wrap; }
+}
 .bp-fp-field { display: grid; gap: 4px; font-size: .8rem; }
 .bp-fp-field input, .bp-fp-field select, .bp-fp-field textarea {
   padding: 6px 8px; border: 1px solid var(--line, #dcdcdc); border-radius: 7px; font-size: .85rem; background: #fff; color: inherit;
