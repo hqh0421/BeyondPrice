@@ -244,11 +244,22 @@ class LiveSources:
         self._okx_accounts = {}
         self._default_account_version = uuid4().hex
         self._vault = CredentialVault(parent)
+        self._saved_sources = set()
         self._vault_accounts = set()
         self._vault_unavailable_accounts = 0
         if self._vault.state == "ready":
             try:
                 with closing(self._vault.connect()) as db:
+                    db.execute("CREATE TABLE IF NOT EXISTS vault_live_sources (name TEXT PRIMARY KEY, sealed BLOB NOT NULL)")
+                    for name, sealed in db.execute("SELECT name,sealed FROM vault_live_sources"):
+                        secret = self._vault.unseal(("live", name), sealed)
+                        if name == "hithink":
+                            self.hithink = HiThinkClient(secret["key"])
+                        elif name == "okx_read" and secret["simulated"] is False:
+                            self.account = OKXReadAccount(**secret)
+                        else:
+                            raise VaultError("invalid source")
+                        self._saved_sources.add(name)
                     stored = db.execute("SELECT id,label,region,version,sealed FROM vault_okx_accounts ORDER BY rowid LIMIT 10").fetchall()
                 for key, label, region, version, sealed in stored:
                     if not all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{32}", v) for v in (key, version)):
@@ -262,7 +273,10 @@ class LiveSources:
                         continue
                     self._okx_accounts[key] = (label, region, client, version)
                     self._vault_accounts.add(key)
-            except sqlite3.Error:
+            except (sqlite3.Error, VaultError, KeyError, TypeError, ValueError, HiThinkError, OKXAccountError):
+                self._saved_sources.clear()
+                self.hithink = self._managed["hithink"]
+                self.account = self._managed["okx_read"]
                 self._vault.state = "locked"
 
     def status(self):
@@ -280,7 +294,8 @@ class LiveSources:
                      for key, value in self._okx_accounts.items()]
             if self.account is not None:
                 items.insert(0, {"id": "default", "label": "现有只读账户",
-                                 "region": None, "managed": True, "version": self._default_account_version})
+                                 "region": None, "managed": True, "version": self._default_account_version,
+                                 "storage": self.settings()["origins"]["okx_read"]})
             return {"accounts": items, "volatile": not self._vault_accounts or len(self._okx_accounts) > len(self._vault_accounts), "vault_state": self._vault.state,
                     "vault_unavailable_accounts": self._vault_unavailable_accounts}
 
@@ -294,7 +309,7 @@ class LiveSources:
         required = {"action"} | fields[action]
         if set(body) != required and (action not in ("add", "replace") or set(body) != required | {"storage"}):
             raise LiveError("LIVE_SETTINGS_INVALID")
-        storage = body.get("storage", "session")
+        storage = body.get("storage", "vault" if action == "add" else "session")
         if storage not in ("session", "vault") or (storage == "vault" and self._vault.state != "ready"):
             raise LiveError("LIVE_SETTINGS_INVALID")
         key = body.get("id")
@@ -351,8 +366,9 @@ class LiveSources:
 
     def settings(self):
         with self._config_lock:
-            return {**self.status(), "volatile": True,
+            return {**self.status(), "volatile": bool(self._session_override), "vault_state": self._vault.state,
                     "origins": {name: ("session" if name in self._session_override else
+                                       "vault" if name in self._saved_sources else
                                        "managed" if value is not None else "none")
                                 for name, value in self._managed.items()}}
 
@@ -364,6 +380,12 @@ class LiveSources:
             "reset_hithink": set(), "reset_okx_read": set(), "reset_okx_public": set(),
         }
         action = body.get("action")
+        storage = "session"
+        if action in ("set_hithink", "set_okx_read"):
+            body = dict(body)
+            storage = body.pop("storage", "vault")
+            if storage not in ("vault", "session") or (storage == "vault" and body.get("simulated")):
+                raise LiveError("LIVE_SETTINGS_INVALID")
         if not isinstance(action, str) or action not in fields or set(body) != {"action"} | fields[action]:
             raise LiveError("LIVE_SETTINGS_INVALID")
         parts = {"hithink": "hithink", "okx_read": "account", "okx_public": "okx"}
@@ -384,10 +406,31 @@ class LiveSources:
         except (HiThinkError, OKXAccountError, ValueError, TypeError):
             raise LiveError("LIVE_SETTINGS_INVALID") from None
         with self._config_lock:
+            if operation == "reset" and name in ("hithink", "okx_read") and self._vault.state == "locked":
+                raise LiveError("LIVE_SETTINGS_INVALID")
+            if storage == "vault" or (operation == "reset" and name in self._saved_sources):
+                if self._vault.state != "ready":
+                    raise LiveError("LIVE_SETTINGS_INVALID")
+                try:
+                    with closing(self._vault.connect()) as db, db:
+                        if operation == "reset":
+                            db.execute("DELETE FROM vault_live_sources WHERE name=?", (name,))
+                        else:
+                            secret = {k: body[k] for k in fields[action]}
+                            sealed = self._vault.seal(("live", name), secret)
+                            if self._vault.unseal(("live", name), sealed) != secret:
+                                raise VaultError("verification failed")
+                            db.execute("INSERT OR REPLACE INTO vault_live_sources VALUES (?,?)", (name, sealed))
+                except (VaultError, sqlite3.Error):
+                    raise LiveError("LIVE_SETTINGS_INVALID") from None
+                if operation == "reset":
+                    self._saved_sources.discard(name)
+                else:
+                    self._saved_sources.add(name)
             setattr(self, parts[name], new)
             if name == "okx_read":
                 self._default_account_version = uuid4().hex
-            if operation == "reset":
+            if operation == "reset" or storage == "vault":
                 self._session_override.discard(name)
             else:
                 self._session_override.add(name)

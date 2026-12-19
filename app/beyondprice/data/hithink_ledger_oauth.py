@@ -215,6 +215,22 @@ class LedgerOAuth:
         finally:
             self._operation.release()
 
+    def disconnect(self, clear_snapshot):
+        """Serialize local removal with token exchange and refresh."""
+        if self._vault.state != "ready":
+            raise LedgerError("LEDGER_AUTH_REQUIRED")
+        if not self._operation.acquire(blocking=False):
+            raise LedgerError("LEDGER_LIMITED")
+        try:
+            with self._state_lock:
+                clear_snapshot(_TABLE)
+                self._pending = None
+                self._last_error = False
+        except (sqlite3.Error, VaultError):
+            raise LedgerError("LEDGER_UNAVAILABLE") from None
+        finally:
+            self._operation.release()
+
     def access_key(self):
         """Renew for a manual read or a previously selected ledger."""
         item = self._load()

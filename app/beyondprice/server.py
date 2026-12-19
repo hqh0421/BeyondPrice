@@ -601,7 +601,7 @@ def make_handler(
                         return 200, ledger_oauth.start()
                     if cache and isinstance(body, dict) and body.get("action") in ("open", "switch", "report", "resume"):
                         return 200, cache.ledger_action(body)
-                    if cache and body == {"action": "forget"}:
+                    if cache and body in ({"action": "forget"}, {"action": "disconnect"}):
                         cache.choose(body)
                         return 200, ledger.status()
                     if cache and isinstance(body, dict) and body.get("action") == "positions":

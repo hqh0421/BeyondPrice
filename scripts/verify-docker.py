@@ -82,7 +82,9 @@ def exercise(port, recreate, read_operational):
             "api_secret": "dummy-secret", "passphrase": "dummy-passphrase", "simulated": True}
     request("/api/v1/live/settings", body=demo, headers=headers, status=422)
     require(not request("/api/v1/live/status")["okx_read_account"], "demo account was accepted")
-    result = request("/api/v1/live/settings", body={"action": "set_hithink", "key": sentinel}, headers=headers)
+    request("/api/v1/live/settings", body={"action": "set_hithink", "key": sentinel}, headers=headers, status=422)
+    require(not request("/api/v1/live/status")["hithink_market"], "failed save silently fell back to session")
+    result = request("/api/v1/live/settings", body={"action": "set_hithink", "storage": "session", "key": sentinel}, headers=headers)
     require(result["origins"]["hithink"] == "session" and sentinel not in json.dumps(result),
             "session key was not masked/configured correctly")
     recreate()
