@@ -13,9 +13,9 @@ window.MakeResearchTools=function({question}={}){
   const n=el('button',null,'bp-ai-tool');n.type='button';n.title=label;n.setAttribute('aria-label',label);n.append(svg(paths));return n;
  }
  const attach=button(t('添加附件，也可复制粘贴或拖入输入框','Add attachments, or paste or drop files into the composer'),['M20 10.5l-8.8 8.8a5 5 0 0 1-7.1-7.1L14.4 2a3.5 3.5 0 0 1 5 5L9.1 17.2a2 2 0 0 1-2.8-2.8l8.4-8.4']);
- const at=button(t('选择 MCP 或 Skill 引用','Choose an MCP or Skill reference'),['M16 8v5a2 2 0 0 0 4 0v-1a8 8 0 1 0-4.4 7.2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0z']);
+ const at=button(t('选择 MCP 或技能引用','Choose an MCP or Skill reference'),['M16 8v5a2 2 0 0 0 4 0v-1a8 8 0 1 0-4.4 7.2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0z']);
  const picker=el('input');picker.type='file';picker.accept='.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.pdf';picker.multiple=true;picker.hidden=true;
- const popup=el('div',null,'bp-ai-tools-popup');popup.hidden=true;popup.setAttribute('role','group');popup.setAttribute('aria-label',t('MCP 和 Skill 草稿引用','MCP and Skill draft references'));at.setAttribute('aria-expanded','false');
+ const popup=el('div',null,'bp-ai-tools-popup');popup.hidden=true;popup.setAttribute('role','group');popup.setAttribute('aria-label',t('MCP 和技能草稿引用','MCP and Skill draft references'));at.setAttribute('aria-expanded','false');
  node.append(attach,picker,at,popup);
  function say(s){notice=s;live.textContent=s;tray.hidden=!files.size&&!contexts.size&&!pending&&!s;}
  function redraw(){
@@ -117,7 +117,7 @@ window.MakeResearchTools=function({question}={}){
  popup.append(el('p',t('@ 本机草稿引用','@ Local draft references'),'bp-ai-tools-popup-title'));
  let group='';
  for(const [category,id,label,note] of options){
-  if(category!==group){group=category;popup.append(el('p',group,'bp-ai-tools-group'));}
+  if(category!==group){group=category;popup.append(el('p',group==='Skill'?t('技能','Skill'):group,'bp-ai-tools-group'));}
   const pick=el('button',null,'bp-ai-tools-option');pick.type='button';pick.append(el('strong',label),el('small',note));popup.append(pick);
   pick.addEventListener('click',()=>{
    contexts.set(id,{id,label});redraw();say(t('已添加草稿标签，不执行，也不会发送给模型。','Draft label added; it is not executed or sent to the model.'));toggle(false);

@@ -18,7 +18,7 @@
     const q=s=>root.querySelector(s);
     const row=(key)=>{
       const [name,desc,mark]=providers[key];
-      const fields=key==='hithink'?field('key',window.BPDisplay.copy('行情 API Key')):window.BPDisplay.copy('<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 BTC/USDT 公共行情</label>');
+      const fields=key==='hithink'?field('key',window.BPDisplay.tr('行情接口密钥','Market data API key')):window.BPDisplay.copy('<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 BTC/USDT 公共行情</label>');
       const help=key==='hithink'?window.BPDisplay.copy('行情密钥不授予券商账户权限。'):window.BPDisplay.copy('无需账户或密钥。关闭后不再通过这一来源取行情。');
       return '<article class="bp-pref-source"><button type="button" class="bp-pref-row" data-pref-open="'+key+'" aria-expanded="false" aria-controls="pref-'+key+'"><span class="bp-pref-mark" aria-hidden="true">'+mark+'</span><span class="bp-pref-identity"><strong>'+name+'</strong><small>'+desc+'</small></span><span class="bp-pref-tag" data-pref-origin="'+key+window.BPDisplay.copy('">状态待查</span><span class="bp-pref-chevron" aria-hidden="true">›</span></button><form hidden id="pref-')+key+'" data-pref-form="'+key+'" autocomplete="off"><p class="bp-pref-help">'+help+'</p><div class="bp-pref-fields">'+fields+window.BPDisplay.copy('</div><div class="bp-pref-actions"><button type="submit">保存')+(key==='hithink'?window.BPDisplay.copy('行情密钥'):key==='okx_public'?window.BPDisplay.copy('行情开关'):window.BPDisplay.copy('只读配置'))+window.BPDisplay.copy('</button><button type="button" data-pref-close>取消</button><button type="button" class="bp-pref-reset" data-pref-reset="')+key+window.BPDisplay.copy('">恢复启动配置</button></div><p class="bp-pref-help" data-pref-scope="')+key+'"></p></form></article>';
     };
