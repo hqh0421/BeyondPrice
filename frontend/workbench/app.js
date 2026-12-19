@@ -25,7 +25,7 @@ function syncLayoutControls(){
 function rail(){
  document.body.classList.toggle('rail-fold',fold);document.body.classList.toggle('rail-mobile-open',mobile);
  const isShown=mq.matches?mobile:!fold;
- $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><div class="rail-tier"><div class="toggle" aria-label="布局切换"><button type="button" data-tier="learn" aria-pressed="')+(tier==='learn')+window.BPDisplay.copy('">入门</button><button type="button" data-tier="desk" aria-pressed="')+(tier==='desk')+window.BPDisplay.copy('">专业</button></div></div><nav class="rail-nav" aria-label="工作台">')+
+ $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><nav class="rail-nav" aria-label="工作台">')+
   navGroup(t('盯盘','Markets'),['market','watch'])+navGroup(t('研究','Research'),['chat','journal'])+(tier==='desk'?navGroup(t('专业工具','Professional tools'),pro):'')+
   '</nav><div class="rail-foot">'+menu('portfolio')+'<div class="rail-system">'+menu('preferences')+menu('usage',true)+'</div>'+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
  $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right"><span class="sub bp-workspace-sync" data-workspace-status aria-live="polite"></span><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
@@ -105,12 +105,10 @@ document.addEventListener('click',e=>{
   if(mq.matches)mobile=!mobile;else fold=!fold;
   rail();(mobile&&mq.matches?$('#rail .mobile-close'):$('#brandbar .rail-toggle'))?.focus();return;
  }
- if(button.dataset.tier){
-  const inSettings=!!button.closest('[data-tier-settings]');
+ if(button.matches('[data-tier-settings] [data-tier]')){
   const next=button.dataset.tier==='desk'?'desk':'learn';
   if(!workspace.save('layout',{tier:next}))return;tier=next;
-  if(tier==='learn'&&pro.includes(page)){go('chat');return;}
-  rail();(inSettings?button:document.querySelector('#rail [data-tier="'+tier+'"]'))?.focus({preventScroll:true});return;
+  rail();button.focus({preventScroll:true});return;
  }
  if(button.dataset.settingsTab&&page==='preferences'){selectPrefs(button.dataset.settingsTab,true);return;}
  if(button.hasAttribute('data-open-saved-reviews')&&page==='journal'){go('chat');document.dispatchEvent(new Event('bp:research-open-saved-reviews'));return;}

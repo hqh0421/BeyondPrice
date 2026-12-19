@@ -30,7 +30,6 @@
  "价格之外": "BeyondPrice",
  "收起侧栏": "Collapse sidebar",
  "展开侧栏": "Expand sidebar",
- "布局切换": "Workspace layout",
  "入门": "Essentials",
  "专业": "Pro",
  "专业工具": "Professional tools",

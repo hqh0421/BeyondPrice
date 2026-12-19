@@ -24,7 +24,6 @@ window.MakeSidebar=function(ctx){
  document.body.classList.toggle('rail-fold',!!s.railFold);
  document.body.classList.toggle('rail-mobile-open',!!s.railMobile);
  $('#rail').innerHTML=`<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button class="square mobile-close" data-action="railfold" aria-label="收起侧栏">${icon('close',16)}</button></div>
- <div class="rail-tier" title="专业显示更多工具，不需付费或账号">${controls('布局切换','tier',[['learn','入门'],['desk','专业']],s.tier)}</div>
  <nav class="rail-nav" aria-label="工作台">
  ${groupHead('工作区')}${shared.map(([id,l,i])=>menu(id,id==='chat'&&desk?'AI 投研':l,i)).join('')}
 
