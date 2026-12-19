@@ -62,7 +62,7 @@
       q('[data-pref-galaxy]').textContent=d.galaxy_quote_standby_configured===true?window.BPDisplay.copy('已配置本机目录；须校验快照时间'):window.BPDisplay.copy('未启用');
       q('[data-pref-bao]').textContent=d.baostock_daily===true?window.BPDisplay.copy('已配置本机档案；须校验标的和日期'):window.BPDisplay.copy('未配置本机档案');
       const order=d.public_ashare_order?.a_daily;
-      q('[data-pref-public-order]').textContent=Array.isArray(order)?order.map(v=>window.BPDisplay.copy(({'Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'})[v]||window.BPDisplay.tr('未知','Unknown'))).join(' → '):window.BPDisplay.tr('腾讯 → 新浪 → 东方财富','Tencent → Sina → Eastmoney');
+      q('[data-pref-public-order]').textContent=Array.isArray(order)?order.map(v=>window.BPDisplay.copy(({'HiThink Financial-API':window.BPDisplay.tr('同花顺金融数据','HiThink Financial-API'),'Galaxy AmazingData':window.BPDisplay.tr('银河行情','Galaxy AmazingData'),'BaoStock':'BaoStock','Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'})[v]||window.BPDisplay.tr('未知','Unknown'))).join(' → '):window.BPDisplay.tr('腾讯 → 新浪 → 东方财富','Tencent → Sina → Eastmoney');
       q('[data-pref-capture]').textContent=d.market_capture?window.BPDisplay.copy('部署端已启用'):window.BPDisplay.copy('未启用');
     }
     async function update(payload){
