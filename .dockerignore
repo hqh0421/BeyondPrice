@@ -25,6 +25,7 @@
 !frontend/workbench/brand/mark-mono.svg
 !app/beyondprice/live.py
 !app/beyondprice/data/source_normalize.py
+!app/beyondprice/data/ttl_cache.py
 !app/beyondprice/data/okx_public.py
 !app/beyondprice/data/okx_derivatives.py
 !app/beyondprice/data/hithink_live.py

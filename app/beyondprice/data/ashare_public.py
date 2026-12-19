@@ -23,6 +23,7 @@ from urllib.parse import urlencode
 
 from .exchange_calendar import coverage, market_day
 from .source_normalize import CST, UTC
+from .ttl_cache import PUBLIC_DATA_CACHE, ttl_for
 
 SOURCE_TENCENT = "Tencent Quote"
 SOURCE_SINA = "Sina Finance"
@@ -351,13 +352,24 @@ class ASharePublicFallback:
 
     def __init__(self, *, transport=_default_transport,
                  clock=lambda: datetime.now(UTC), mono=monotonic,
-                 cooldown_sec: float = _COOLDOWN_SEC):
+                 cooldown_sec: float = _COOLDOWN_SEC, cache=None):
         self._transport = transport
         self._clock = clock
         self._mono = mono
         self._cooldown_sec = cooldown_sec
+        self._cache = cache if cache is not None else (PUBLIC_DATA_CACHE if transport is _default_transport else None)
         self._cooldown_until: dict[str, float] = {}
         self._lock = Lock()
+
+    def _cached(self, key: tuple, category: str, loader):
+        if self._cache is not None:
+            hit = self._cache.get(key)
+            if hit is not None:
+                return dict(hit)
+        value = loader()
+        if self._cache is not None and isinstance(value, dict):
+            self._cache.set(key, value, ttl_for(category, self._clock()))
+        return value
 
     def _is_cooling(self, source: str) -> bool:
         with self._lock:
@@ -401,11 +413,11 @@ class ASharePublicFallback:
 
     def quote(self, symbol: str) -> dict:
         venue = _validate_stock(symbol)
-        return self._try_order(QUOTE_ORDER, {
+        return self._cached(("pub", "quote", symbol), "quote", lambda: self._try_order(QUOTE_ORDER, {
             SOURCE_TENCENT: lambda: self._tencent_quote(symbol, venue),
             SOURCE_SINA: lambda: self._sina_quote(symbol, venue),
             SOURCE_EASTMONEY: lambda: self._eastmoney_quote(symbol, venue),
-        })
+        }))
 
     def _tencent_quote(self, symbol: str, venue: str) -> dict:
         pref = _prefix_symbol(symbol)
@@ -459,28 +471,28 @@ class ASharePublicFallback:
     def daily(self, symbol: str, *, window_days: int | None = None) -> dict:
         venue = _validate_stock(symbol)
         span = max(30, min(400, int(window_days))) if window_days is not None else _DAILY_WINDOW_DAYS
-        return self._try_order(DAILY_ORDER, {
+        return self._cached(("pub", "daily", symbol, span), "daily", lambda: self._try_order(DAILY_ORDER, {
             SOURCE_TENCENT: lambda: self._tencent_daily(symbol, venue, is_index=False, window_days=span),
             SOURCE_SINA: lambda: self._sina_daily(symbol, venue, is_index=False, window_days=span),
             SOURCE_EASTMONEY: lambda: self._eastmoney_daily(symbol, venue, is_index=False, window_days=span),
-        })
+        }))
 
     # ---- Representative A-share index quotes & daily bars ----
 
     def index_snapshot(self) -> dict:
-        return self._try_order(INDEX_SNAPSHOT_ORDER, {
+        return self._cached(("pub", "index_snapshot"), "index_snapshot", lambda: self._try_order(INDEX_SNAPSHOT_ORDER, {
             SOURCE_TENCENT: self._tencent_index_snapshot,
             SOURCE_EASTMONEY: self._eastmoney_index_snapshot,
             SOURCE_SINA: self._sina_index_snapshot,
-        })
+        }))
 
     def index_daily(self, symbol: str) -> dict:
         _, _, _, venue = _validate_index(symbol)
-        return self._try_order(INDEX_DAILY_ORDER, {
+        return self._cached(("pub", "index_daily", symbol), "index_daily", lambda: self._try_order(INDEX_DAILY_ORDER, {
             SOURCE_TENCENT: lambda: self._tencent_daily(symbol, venue, is_index=True),
             SOURCE_SINA: lambda: self._sina_daily(symbol, venue, is_index=True),
             SOURCE_EASTMONEY: lambda: self._eastmoney_daily(symbol, venue, is_index=True),
-        })
+        }))
 
     def _tencent_index_snapshot(self) -> dict:
         prefs = {s: _prefix_symbol(s) for s in INDEX_META}

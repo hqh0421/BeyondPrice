@@ -37,6 +37,7 @@ from .ashare_public import (
     _validate_stock,
 )
 from .source_normalize import CST, UTC
+from .ttl_cache import PUBLIC_DATA_CACHE, ttl_for
 
 _ALLOWED_HOSTS = frozenset((
     "qt.gtimg.cn",
@@ -180,10 +181,11 @@ class ASharePublicResearch:
     """Zero-dependency public research data provider for BeyondPrice."""
 
     def __init__(self, *, transport=_default_transport,
-                 clock=lambda: datetime.now(UTC), mono=monotonic):
+                 clock=lambda: datetime.now(UTC), mono=monotonic, cache=None):
         self._transport = transport
         self._clock = clock
         self._mono = mono
+        self._cache = cache if cache is not None else (PUBLIC_DATA_CACHE if transport is _default_transport else None)
         self._cooldown_until: dict[str, float] = {}
         self._lock = Lock()
 
@@ -691,23 +693,48 @@ class ASharePublicResearch:
         }
 
     def query(self, action: str, symbol: str | None = None) -> dict:
+        cache_category = {
+            "a_valuation": "valuation",
+            "a_minute": "minute",
+            "a_money_flow": "money_flow",
+            "a_dividend": "dividend",
+            "a_events": "events",
+            "a_sectors": "sectors",
+            "a_income": "statement",
+            "a_balance": "statement",
+            "a_cash": "statement",
+            "a_income_quarterly": "statement",
+            "a_balance_quarterly": "statement",
+            "a_cash_quarterly": "statement",
+            "a_notices": "notices",
+            "a_dragon_tiger": "dragon_tiger",
+        }.get(action)
+        key = ("res", action, symbol or "")
+        if self._cache is not None and cache_category is not None:
+            hit = self._cache.get(key)
+            if hit is not None:
+                return dict(hit)
         if action == "a_valuation":
-            return self.valuation(symbol or "")
-        if action == "a_minute":
-            return self.minute(symbol or "")
-        if action == "a_money_flow":
-            return self.money_flow(symbol or "")
-        if action == "a_dividend":
-            return self.dividend(symbol or "")
-        if action == "a_events":
-            return self.events(symbol or "")
-        if action == "a_sectors":
-            return self.sectors()
-        if action in ("a_income", "a_balance", "a_cash",
-                      "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly"):
-            return self.statement(action, symbol or "")
-        if action == "a_notices":
-            return self.notices(symbol or "")
-        if action == "a_dragon_tiger":
-            return self.dragon_tiger(symbol or "")
-        raise PublicResearchError("PUBLIC_ASHARE_INVALID_SCOPE")
+            result = self.valuation(symbol or "")
+        elif action == "a_minute":
+            result = self.minute(symbol or "")
+        elif action == "a_money_flow":
+            result = self.money_flow(symbol or "")
+        elif action == "a_dividend":
+            result = self.dividend(symbol or "")
+        elif action == "a_events":
+            result = self.events(symbol or "")
+        elif action == "a_sectors":
+            result = self.sectors()
+        elif action in ("a_income", "a_balance", "a_cash",
+                        "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly"):
+            result = self.statement(action, symbol or "")
+        elif action == "a_notices":
+            result = self.notices(symbol or "")
+        elif action == "a_dragon_tiger":
+            result = self.dragon_tiger(symbol or "")
+        else:
+            raise PublicResearchError("PUBLIC_ASHARE_INVALID_SCOPE")
+        if self._cache is not None and cache_category is not None and isinstance(result, dict):
+            self._cache.set(key, result, ttl_for(cache_category, self._clock()))
+        return result

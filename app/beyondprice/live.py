@@ -24,6 +24,7 @@ from .data.hithink_live import COMPANY_ACTIONS, HiThinkClient, HiThinkError
 from .data.okx_derivatives import OkxDerivativesClient
 from .data.okx_public import OKXPublicMarket, OKXPublicError
 from .data.okx_account import OKXReadAccount, OKXAccountError
+from .data.ttl_cache import LEDGER_REPORT_CACHE, PUBLIC_DATA_CACHE
 
 
 class LiveError(ValueError):
@@ -302,7 +303,11 @@ class LiveSources:
                     "baostock_daily": bool(self._baostock_path and Path(self._baostock_path).is_file()),
                     "public_ashare_standby": self._public_ashare is not None,
                     "public_ashare_order": ashare_source_order(),
-                    "public_ashare_health": self._public_ashare.health() if self._public_ashare is not None else {}}
+                    "public_ashare_health": self._public_ashare.health() if self._public_ashare is not None else {},
+                    "cache_stats": {
+                        "public_market": PUBLIC_DATA_CACHE.stats(),
+                        "ledger_reports": LEDGER_REPORT_CACHE.stats(),
+                    }}
 
     def accounts(self):
         with self._config_lock:

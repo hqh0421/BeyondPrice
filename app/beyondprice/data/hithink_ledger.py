@@ -3,6 +3,7 @@ from contextlib import closing
 from calendar import monthrange
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
+from .ttl_cache import LEDGER_REPORT_CACHE, ttl_for
 from http.client import HTTPSConnection, HTTPException
 import json
 import os
@@ -228,9 +229,21 @@ class LedgerAccounts:
                 args.update(page=str(page), count="20")
             else:
                 args.update(fundId="", custId="")
+        cache_key = (
+            "ledger_report",
+            sha256(f"{arg}:{upstream}".encode("utf-8")).hexdigest()[:16],
+            section,
+            page,
+            str(start),
+            str(end),
+        )
+        cached = LEDGER_REPORT_CACHE.get(cache_key)
+        if cached is not None:
+            return {**self.status(), **cached}
         raw = self._rpc(self._key()).tool(_REPORTS[section], args)
-        return {**self.status(), "start": str(start), "end": str(end),
-                "entries": _entries(raw), "page": page}
+        payload = {"start": str(start), "end": str(end), "entries": _entries(raw), "page": page}
+        LEDGER_REPORT_CACHE.set(cache_key, payload, ttl_for("ledger_report"))
+        return {**self.status(), **payload}
 
     def read(self, body, *, selection=False):
         action = body.get("action")
