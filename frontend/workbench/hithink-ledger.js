@@ -82,8 +82,13 @@
   const pctFields=new Set([
    'totalReturnRate','dailyReturnRate','profitRate','profitLossRate','returnRate',
    'stockRate','fundRate','positionRatio',
-   ...Object.keys(indexNames)
+   '1A0001','399001','1B0300','1B0905','1B0016','399006','399101','HSI',
   ]);
+  const fmtLevel=v=>{
+   const n=Number(v);
+   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
+   return n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  };
   const fmtDate=v=>{
    const s=String(v??'').trim();
    return /^\d{8}$/.test(s)?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:s;
@@ -215,23 +220,29 @@
    const latest=[...merged.values()].sort((a,b)=>b.time.localeCompare(a.time))[0];
    if(latest?.totalAsset!==undefined)cards.push([t('最新总资产','Total Assets'),fmtMoney(latest.totalAsset)]);
    if(latest?.netAsset!==undefined)cards.push([t('最新净资产','Net Assets'),fmtMoney(latest.netAsset)]);
-   if(latest?.positionRatio!==undefined)cards.push([t('最新仓位占比','Position %'),fmtPct(latest.positionRatio)]);
+   if(latest?.positionRatio!==undefined)cards.push([t('最新仓位占比','Position %'),(Number(latest.positionRatio)*100).toFixed(2)+'%']);
    const grid=summaryGrid(cards);
    if(grid)extra.append(grid);
    const rows=[...merged.values()].sort((a,b)=>b.time.localeCompare(a.time));
    if(!rows.length){extra.append(el('p',t('该区间未返回净值走势记录。','No return trend records for this period.')));return;}
+   // Put position % and nav cleanly; remove redundant leading '+' on 99.89%
+   const fmtPosPct=v=>{
+    const n=Number(v);
+    if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
+    return (n*100).toFixed(2)+'%';
+   };
    const displayCols=[
     ['time',t('日期','Date'),fmtDate],
     ['dailyProfitLoss',t('当日盈亏（元）','Daily P&L'),fmtMoney],
     ['dailyReturnRate',t('当日收益率','Daily %'),fmtPct],
     ['totalAsset',t('总资产（元）','Total Assets'),fmtMoney],
     ['netAsset',t('净资产（元）','Net Assets'),fmtMoney],
-    ['positionRatio',t('仓位占比','Position %'),fmtPct],
+    ['positionRatio',t('仓位占比','Position %'),fmtPosPct],
     ['totalReturnRate',t('累计收益率','Total %'),fmtPct],
-    ['netValueIndex',t('单位净值','Unit NAV'),v=>String(v??'—')],
-    ['shIndex',indexNames.shIndex,fmtPct],
-    ['hs300',indexNames.hs300,fmtPct],
-    ['chinextIndex',indexNames.chinextIndex,fmtPct],
+    ['netValueIndex',t('净值指数','NAV Index'),v=>Number.isFinite(Number(v))?Number(v).toFixed(4):String(v??'—')],
+    ['shIndex',indexNames.shIndex+t('（点）',' (pts)'),fmtLevel],
+    ['hs300',indexNames.hs300+t('（点）',' (pts)'),fmtLevel],
+    ['chinextIndex',indexNames.chinextIndex+t('（点）',' (pts)'),fmtLevel],
    ].filter(([k])=>rows.some(r=>r[k]!==undefined&&r[k]!==null&&r[k]!==''));
    const scroller=el('div',undefined,'conn-scroll'),table=el('table'),header=table.createTHead().insertRow(),body=table.createTBody();
    for(const [,label] of displayCols)header.append(el('th',label));
