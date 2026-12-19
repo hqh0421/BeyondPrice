@@ -28,8 +28,12 @@ _DECIMAL = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,12})?")
 _CITATION = re.compile(r"\[E([0-9]{1,3})\]")
 _SYSTEM = (
     "You analyze only the explicitly resolved instruments and use only supplied public observations. "
-    "Answer clearly in the question's language. Label each numerical or market claim with its evidence identifier, "
-    "for example [E1]. Differentiate quote reception or provider-batch time from a trade time. "
+    "Answer clearly in the question's language using a tight, decision-grade structure: "
+    "(1) Core takeaway with inline [E*] citations, (2) Key facts & units/dates, "
+    "(3) Risks, counter-evidence, and boundary checks (act as an independent risk critic without inventing facts), "
+    "(4) Missing data & what still needs verification. "
+    "Label each numerical or market claim with its evidence identifier, for example [E1]. "
+    "Differentiate quote reception or provider-batch time from a trade time, and note closed-market last-session data when applicable. "
     "If supplied data cannot answer the question, state what is missing and cite the limited observation; "
     "do not invent prices, events, or sources. When comparing securities, attribute each fact to its own symbol "
     "and distinguish units and observation time; never infer values for missing symbols. "
@@ -333,7 +337,9 @@ class AiResearch:
             if symbol == "GENERAL" and turn_id is not None and self.global_context is not None:
                 from .ai_macro_tools import collect_macro_evidence
                 evidence, macro_trace = collect_macro_evidence(
-                    question, global_context=self.global_context, index_quotes=lambda: self.live.index_quotes(None),
+                    question, global_context=self.global_context,
+                    index_quotes=lambda: self.live.index_quotes(None),
+                    sector_quotes=lambda: self.live.query("a_sectors", None),
                 )
                 tool_trace.extend(macro_trace)
             system = (_PUBLIC_CONTEXT if symbol == "GENERAL" and evidence else
@@ -372,9 +378,16 @@ class AiResearch:
                 raise ResearchProblem(502, "AI_RESEARCH_INVALID_RESULT")
             if symbol == "GENERAL" and not evidence:
                 answer = f"{_GENERAL_NOTICE}\n\n{answer.strip()}"
+            quality_meta = {
+                "mode": "bounded_plan_execute_replan" if use_tools and symbol not in _UNSCOPED else "single_pass",
+                "replanned": any(t in ("ledger:replan", "ledger:fallback_gap") for t in tool_trace),
+                "cited_evidence": len(mentions),
+                "total_evidence": len(evidence),
+                "sources": sorted({f.get("source") for f in evidence if isinstance(f.get("source"), str)}),
+            }
             row = {"id": request_id, "symbol": symbol, "question": question.strip(), "answer": answer.strip(),
                    "model": model, "created_at": datetime.now(timezone.utc).isoformat(), "evidence": evidence,
-                   "symbols": subjects, "tool_trace": tool_trace,
+                   "symbols": subjects, "tool_trace": tool_trace, "quality_meta": quality_meta,
                    **({"incomplete": True} if incomplete else {})}
             with closing(self._db()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")

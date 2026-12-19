@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import json
 import re
 
 from .data.global_context import _META as _GLOBAL_META
@@ -171,11 +172,14 @@ def _project_indices(payload, selected, now):
     return facts
 
 
-def collect_macro_evidence(question, *, global_context, index_quotes, utcnow=lambda: datetime.now(timezone.utc)):
+def collect_macro_evidence(question, *, global_context, index_quotes, sector_quotes=None,
+                           utcnow=lambda: datetime.now(timezone.utc)):
     """Reuse fixed public services; only explicit topic matches can issue reads."""
     if type(question) is not str:
         return [], []
     indices, macro = _route(question)
+    q = question.casefold()
+    wants_sectors = any(w in q for w in ("板块", "行业", "轮动", "主线", "领涨", "领跌", "热点", "强弱", "大盘", "a股", "sector"))
     facts, trace = [], []
     for name, selected, service, project in (
         ("index_snapshot:CN_A_INDEX", indices, index_quotes, _project_indices),
@@ -194,4 +198,28 @@ def collect_macro_evidence(question, *, global_context, index_quotes, utcnow=lam
         rows = project(result, selected, utcnow())
         trace.append(f"{name}:{'ok' if rows else 'no_evidence'}")
         facts.extend(rows)
+    if wants_sectors and callable(sector_quotes):
+        name = "sector_strength:CN_A"
+        try:
+            payload = sector_quotes()
+        except (HiThinkError, LiveError, OSError, ValueError):
+            trace.append(f"{name}:unavailable")
+        else:
+            leaders = payload.get("leaders") if isinstance(payload, dict) else None
+            laggards = payload.get("laggards") if isinstance(payload, dict) else None
+            stamp = _stamp(payload.get("received_at")) if isinstance(payload, dict) else None
+            source = payload.get("source") if isinstance(payload, dict) else None
+            if (isinstance(leaders, list) or isinstance(laggards, list)) and stamp and source in _ALLOWED_INDEX_SOURCES:
+                facts.append(_row(
+                    "行业板块强弱榜前五/后五（涨跌幅%，主力净流入 CNY）",
+                    source,
+                    json.dumps({"leaders": (leaders or [])[:5], "laggards": (laggards or [])[:5]},
+                               ensure_ascii=False, separators=(",", ":")),
+                    stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    "sector_strength_snapshot",
+                    "CN_A_SECTOR",
+                ))
+                trace.append(f"{name}:ok")
+            else:
+                trace.append(f"{name}:no_evidence")
     return [{"id": f"E{i}", **row} for i, row in enumerate(facts, 1)], trace
