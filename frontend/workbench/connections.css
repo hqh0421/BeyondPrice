@@ -6,3 +6,22 @@
 
 [data-hithink-ledger] [hidden]{display:none!important}
 [data-hithink-ledger] :is(label,select){max-width:100%}
+
+.bp-record-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+.bp-record-filter :is(input,select,button),.conn-results [data-product]{box-sizing:border-box;max-width:100%;min-height:34px;border:1px solid #bdc9c3;border-radius:7px;background:#fff;color:inherit;padding:6px 10px;font:inherit;font-size:13px}
+.bp-record-filter input{width:155px;min-width:0}
+.bp-record-filter button{cursor:pointer}
+.bp-record-filter small{color:var(--c-sub);margin-inline-start:auto}
+.conn-results .conn-scroll{margin-top:10px}
+.conn-scroll :is(td,th){white-space:nowrap}
+.conn-scroll tr[hidden]{display:none}
+.conn-stage:has([data-records]),.conn-results,.conn-portfolio-grid{min-width:0}
+.conn-portfolio-grid{grid-template-columns:minmax(0,1fr)}
+@media(max-width:650px){
+ .bp-record-filter>*{flex:1 1 115px}
+ .bp-record-filter small{flex-basis:100%}
+ .conn-meta{flex-wrap:wrap}
+ .conn-main{padding:12px}
+ .conn-stage{padding:10px}
+ .conn-main .conn-meta h2{font-size:20px}
+}

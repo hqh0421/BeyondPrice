@@ -8,19 +8,19 @@ window.MakeResearchConnections=function({body}){
   "OKX rejected the site or environment. Use the region where the key was issued and a live key for a live connection."
  ],
  "OKX_ACCOUNT_IP": [
-  "IP 未获此 Key 授权。检查 OKX 的绑定设置和本机实际出网 IP。",
+  "IP 未获此密钥 授权。检查 OKX 的绑定设置和本机实际出网 IP。",
   "The outgoing IP is not allowed by this key."
  ],
  "OKX_ACCOUNT_PASSPHRASE": [
-  "OKX 拒绝了 Passphrase。请核对创建 API Key 时设置的 Passphrase。",
+  "OKX 拒绝了 密钥口令。请检查创建接口密钥时设置的口令。",
   "OKX rejected the API passphrase."
  ],
  "OKX_ACCOUNT_KEY": [
-  "OKX 不识别此 API Key，或密钥已失效。请核对站点和密钥状态。",
+  "OKX 不识别此接口密钥，或密钥已失效。请核对站点和密钥状态。",
   "OKX did not recognize this key. Check site and key status."
  ],
  "OKX_ACCOUNT_SIGNATURE": [
-  "OKX 拒绝了签名。请核对 API Key 与 Secret Key 是否配对。",
+  "OKX 拒绝了签名。请核对接口密钥与签名密钥 是否配对。",
   "OKX rejected the signature. Check that the key and secret match."
  ],
  "OKX_ACCOUNT_CLOCK": [
@@ -32,7 +32,7 @@ window.MakeResearchConnections=function({body}){
   "OKX denied authentication without a recognized subtype. Check the site, IP binding and credentials."
  ],
  "OKX_ACCOUNT_READ_PERMISSION_REQUIRED": [
-  "OKX 没有为此 Key 返回 Read 权限，未读取余额。",
+  "OKX 没有为此密钥 返回只读权限，未读取余额。",
   "OKX did not report Read permission, so no balance was retrieved."
  ],
  "OKX_ACCOUNT_RATE_LIMIT": [
@@ -48,8 +48,8 @@ window.MakeResearchConnections=function({body}){
   "The OKX response could not be verified; no balance was shown."
  ]
 };
- const explain=(code)=>Object.hasOwn(okxErrors,code)?t(...okxErrors[code]):t('未能读取，核对站点、Read 权限和网络。','Could not read balance. Check region, Read permissions and connectivity.');
- const permissionLabels={read_only:'Read',trade:'Trade',withdraw:'Withdraw'};
+ const explain=(code)=>Object.hasOwn(okxErrors,code)?t(...okxErrors[code]):t('未能读取，核对站点、只读权限和网络。','Could not read balance. Check region, Read permissions and connectivity.');
+ const permissionLabels={read_only:t('只读','Read'),trade:t('交易','Trade'),withdraw:t('提现','Withdraw')};
  const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  let list=[], selected='', editing='', notice='', balance=null, busy=null, provider='okx', ready=false, vaultState='disabled', vaultUnavailable=0;
  const slot=()=>body.querySelector('[data-account-live]');
@@ -74,7 +74,15 @@ window.MakeResearchConnections=function({body}){
    }
    if(!active())selected=list[0]?.id||'';
    balance=currentReceipt(active());
-   if(changed||!ready){ready=true;paint();}
+   if(changed||!ready){
+    const field=document.activeElement,key=field?.dataset.filter,id=field?.closest('[data-records]')?.dataset.records;
+    const selection=key&&field.type==='search'?[field.selectionStart,field.selectionEnd]:null;
+    ready=true;paint();
+    if(key&&id){
+     const input=current.querySelector('[data-records="'+CSS.escape(id)+'"] [data-filter="'+CSS.escape(key)+'"]');
+     input?.focus({preventScroll:true});if(input&&selection)input.setSelectionRange(...selection);
+    }
+   }
   }catch{if(current===slot()&&!editing&&!busy&&overview()){notice=t('本机连接中断，显示的结果可能已过期。','Local connection lost. Results may be stale.');paint();}}
   finally{polling=false;}
  }
@@ -83,40 +91,79 @@ window.MakeResearchConnections=function({body}){
  const overview=()=>!!slot()?.hasAttribute('data-portfolio-live');
  const validAccount=a=>a&&typeof a.label==='string'&&typeof a.id==='string'&&/^[a-f0-9]{32}$/.test(a.version);
  const currentReceipt=a=>{const v=balances.get(a?.id);return v?.account_version===a?.version?v:null;};
- const tabs={balance:'余额',positions:'持仓',pending:'当前委托',orders:'历史订单',fills:'历史成交'};
+ const tabs={balance:t('余额','Balances'),positions:t('持仓','Positions'),pending:t('当前委托','Open orders'),orders:t('历史订单','Order history'),fills:t('历史成交','Fills')};
  const fields={
-  positions:{instType:'产品',instId:'合约 / 标的',posSide:'方向',pos:'持仓量',lever:'杠杆',avgPx:'均价',markPx:'标记价格',upl:'未实现盈亏',ccy:'保证金币种',uTime:'更新时间'},
-  pending:{instId:'标的',ordId:'订单号',state:'状态',ordType:'类型',side:'方向',posSide:'持仓方向',px:'委托价',sz:'委托量',tgtCcy:'数量口径',accFillSz:'累计成交',cTime:'下单时间',uTime:'更新时间'},
-  fills:{instId:'标的',ordId:'订单号',tradeId:'成交号',side:'方向',posSide:'持仓方向',fillPx:'成交价',fillSz:'成交量',fee:'手续费',feeCcy:'手续费币种',fillPnl:'已实现盈亏',fillTime:'成交时间',ts:'记录时间'}
+  positions:'instType instId posSide pos lever avgPx markPx upl ccy uTime',
+  pending:'instId ordId state ordType side posSide px sz tgtCcy accFillSz cTime uTime',
+  fills:'instId ordId tradeId side posSide fillPx fillSz fee feeCcy fillPnl fillTime ts'
  };
- fields.orders={...fields.pending,avgPx:'成交均价'};
- fields.ordersArchive=fields.orders;fields.fillsArchive=fields.fills;
- const labels={partially_filled:'部分成交（仍挂单）',live:'未成交挂单',filled:'已成交',canceled:'已撤销',buy:'买入',sell:'卖出',long:'多',short:'空',net:'净持仓',limit:'限价',market:'市价'};
+ fields.orders=fields.pending+' avgPx';
+ const headers={
+  instType:t('产品','Product'),instId:t('交易对 / 合约','Pair / contract'),posSide:t('持仓方向','Position side'),pos:t('持仓量','Position size'),
+  lever:t('杠杆','Leverage'),avgPx:t('均价','Average price'),markPx:t('标记价格','Mark price'),upl:t('未实现盈亏','Unrealized P&L'),
+  ccy:t('保证金币种','Margin currency'),uTime:t('更新时间','Updated'),ordId:t('订单号','Order ID'),state:t('状态','Status'),
+  ordType:t('委托类型','Order type'),side:t('方向','Side'),px:t('委托价','Order price'),sz:t('委托量','Order size'),
+  tgtCcy:t('数量口径','Size unit'),accFillSz:t('累计成交','Filled size'),cTime:t('下单时间','Order time'),tradeId:t('成交号','Trade ID'),
+  fillPx:t('成交价','Fill price'),fillSz:t('成交量','Fill size'),fee:t('手续费','Fee'),feeCcy:t('手续费币种','Fee currency'),
+  fillPnl:t('已实现盈亏','Realized P&L'),fillTime:t('成交时间','Fill time'),ts:t('记录时间','Recorded')
+ };
+ const products={SPOT:t('现货','Spot'),MARGIN:t('杠杆交易','Margin'),SWAP:t('永续合约','Perpetual swaps'),FUTURES:t('交割合约','Futures'),OPTION:t('期权','Options')};
+ const labels={...products,partially_filled:t('部分成交（仍挂单）','Partially filled (open)'),live:t('未成交挂单','Open'),filled:t('已成交','Filled'),
+  canceled:t('已撤销','Canceled'),mmp_canceled:t('做市商保护撤单','Canceled by market maker protection'),buy:t('买入','Buy'),sell:t('卖出','Sell'),
+  long:t('多头','Long'),short:t('空头','Short'),net:t('净持仓','Net'),limit:t('限价','Limit'),market:t('市价','Market'),
+  post_only:t('只挂单','Post only'),fok:t('全部成交或取消','Fill or kill'),ioc:t('立即成交并取消剩余','Immediate or cancel'),
+  optimal_limit_ioc:t('最优限价立即成交','Optimal limit IOC'),mmp:t('做市商保护','Market maker protection'),mmp_and_post_only:t('做市商保护只挂单','MMP post only'),
+  base_ccy:t('基础币','Base currency'),quote_ccy:t('计价币','Quote currency')};
+ function value(k,v){
+  if(v==null||v==='')return '—';
+  if(['side','state','posSide','ordType','instType','tgtCcy'].includes(k))return Object.hasOwn(labels,v)?labels[v]:t('未知','Unknown');
+  return ['fillTime','ts','uTime','cTime'].includes(k)?window.BPDisplay.time(v):v;
+ }
+ const notes={
+  ordersArchive:t('近 3 个月已结束订单，不含零成交撤单。','Closed orders from the last 3 months, excluding cancellations without fills.'),
+  fillsArchive:t('近 3 个月成交。','Fills from the last 3 months.'),
+  positions:t('当前交易账户持仓，净持仓正多负空。','Trading positions. Positive net size is long, negative is short.'),
+  pending:t('未完成普通订单，部分成交仍可能挂单。','Open orders include partially filled orders.'),
+  orders:t('近 7 天已结束订单，零成交撤单仅保留约 2 小时。','Closed orders from the last 7 days. Unfilled cancellations remain for about 2 hours.'),
+  fills:t('近 3 天成交。','Fills from the last 3 days.')
+ };
  const detailState=new Map();
  function details(a){
-  const state=detailState.get(a.version)||{section:'balance',product:'SPOT'};
-  const {section,product,data}=state;
-  let html='<section class="conn-results" data-records="'+esc(a.id)+'"><div class="conn-actions">'+Object.entries(tabs).map(([k,v])=>'<button type="button" data-record="'+k+'" aria-pressed="'+(section.replace("Archive","")===k)+'" class="'+(section.replace("Archive","")===k?'primary':'')+'">'+v+'</button>').join('')+'</div>';
+  if(!detailState.has(a.version))detailState.set(a.version,{section:'balance',product:'SPOT',filters:{}});
+  const state=detailState.get(a.version);
+  const {section,product,data}=state,short=section.replace('Archive','');
+  let html='<section class="conn-results" data-records="'+esc(a.id)+'"><div class="conn-actions">'+Object.entries(tabs).map(([k,v])=>'<button type="button" data-record="'+k+'" aria-pressed="'+(short===k)+'" class="'+(short===k?'primary':'')+'">'+v+'</button>').join('')+'</div>';
   if(section==='balance')return html+(currentReceipt(a)?balanceTable(currentReceipt(a)):'')+'</section>';
-  if(section.startsWith('orders')||section.startsWith('fills')){
-   const short=section.replace('Archive','');
-   html+='<div class="conn-actions"><button type="button" data-record="'+(section===short?short+'Archive':short)+'">'+(section===short?'较早记录 · 近 3 个月':'返回近期记录')+'</button></div>';
-  }
-  if(section!=='positions')html+='<label>产品类型 <select data-product>'+['SPOT','MARGIN','SWAP','FUTURES','OPTION'].map(x=>'<option '+(product===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>';
-  html+='<p class="conn-subtext">'+({ordersArchive:'近 3 个月已结束订单，不包含零成交撤单。',fillsArchive:'近 3 个月成交。费用负为扣费、正为返佣，盈亏单列。',positions:'当前交易账户持仓，净持仓正多负空。',pending:'未完成普通订单，部分成交仍可能挂单。',orders:'近 7 天已结束订单，零成交撤单仅保留约 2 小时。',fills:'近 3 天成交。手续费按原符号展示，负为扣费、正为返佣，盈亏单列。'})[section]+(section==='positions'?'':' 每页最多 50 条，非全量历史。')+' 时间为 UTC。衍生品数量为张，现货成交为基础币，市价委托按数量口径。</p>';
-  if(state.loading)html+='<p role="status">读取中…</p>';
-  if(state.failed||data?.stale)html+='<p role="status">本项更新失败，已有记录可能过期。请稍后重试或检查读取权限。</p>';
+  html+='<div class="conn-actions">';
+  if(section!=='positions')html+='<label>'+t('产品类型','Product')+' <select data-product>'+Object.entries(products).map(([k,v])=>'<option value="'+k+'" '+(product===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
+  if(['orders','fills'].includes(short))html+='<button type="button" data-record="'+(section===short?short+'Archive':short)+'">'+(section===short?t('较早记录 · 近 3 个月','Archive · 3 months'):t('返回近期记录','Recent records'))+'</button>';
+  html+='</div><p class="conn-subtext">'+notes[section]+(short==='fills'?t('费用负为扣费、正为返佣。',' Negative fees are charges, positive fees are rebates.'):'')+(section==='positions'?'':t('每页至多 50 条。',' Up to 50 rows per page.'))+t('衍生品按张，现货成交按基础币。',' Derivatives use contracts, spot fills use base currency.')+'</p>';
+  if(state.loading)html+='<p role="status">'+t('读取中…','Loading…')+'</p>';
+  if(state.failed||data?.stale)html+='<p role="status">'+t('本项更新失败，记录可能过期。请检查读取权限。','Update failed. Records may be stale. Check read permissions.')+'</p>';
   if(data){
-   html+='<small>读取于 '+esc(data.retrieved_at)+'</small>';
-   const columns=Object.entries(fields[section]).filter(([k])=>data.rows.some(r=>r[k]!=null));
-   html+=data.rows.length?'<div class="conn-scroll"><table><thead><tr>'+columns.map(([,v])=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(r=>'<tr>'+columns.map(([k])=>'<td>'+esc((['side','state','posSide','ordType'].includes(k)&&Object.hasOwn(labels,r[k])?labels[r[k]]:r[k])??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>本页没有记录。</p>';
+   html+='<small>'+t('读取于 ','Retrieved ')+esc(window.BPDisplay.time(data.retrieved_at))+'</small>';
+   const columns=fields[short].split(' ').filter(k=>data.rows.some(r=>r[k]!=null));
+   html+=data.rows.length?'<div class="conn-scroll"><table><thead><tr>'+columns.map(k=>'<th data-column="'+k+'">'+headers[k]+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(r=>'<tr>'+columns.map(k=>'<td>'+esc(value(k,r[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>'+t('本页没有记录。','No records on this page.')+'</p>';
   }
-  return html+'<div class="conn-actions"><button type="button" data-record="'+section+'">刷新首页</button>'+(data?.after?'<button type="button" data-older>更早记录</button>':'')+'</div></section>';
+  return html+'<div class="conn-actions"><button type="button" data-record="'+section+'">'+t('刷新首页','Refresh first page')+'</button>'+(data?.after?'<button type="button" data-older>'+t('更早记录','Older records')+'</button>':'')+'</div></section>';
+ }
+ function filters(out){
+  for(const node of out.querySelectorAll('[data-records]')){
+   const a=list.find(x=>x.id===node.dataset.records),state=detailState.get(a?.version);
+   const table=node.querySelector('table');
+   if(!table||!state)continue;
+   if(state.section==='balance'){
+    if(table.rows.length>3)window.BPDisplay.filterTable(table,[[0,t('币种','Currency'),'search','currency']],state.filters);
+    continue;
+   }
+   const columns=Array.from(table.querySelectorAll('th'),h=>h.dataset.column);
+   window.BPDisplay.filterTable(table,['instId','side','posSide','state'].map(k=>[columns.indexOf(k),headers[k],k==='instId'?'search':'select',k]),state.filters);
+  }
  }
  async function showRecords(node,section,product,after=''){
   const a=list.find(x=>x.id===node.dataset.records);if(!a)return;
   const old=detailState.get(a.version);
-  const state={section,product,loading:section!=='balance',data:old?.section===section&&old.product===product?old.data:null};
+  const state={section,product,filters:old?.section===section&&old.product===product?old.filters:{},loading:section!=='balance',data:old?.section===section&&old.product===product?old.data:null};
   detailState.set(a.version,state);
   const draw=()=>{if(!editing&&slot()&&detailState.get(a.version)===state&&list.some(x=>x.version===a.version))paint();};
   draw();if(!state.loading)return;
@@ -141,10 +188,10 @@ window.MakeResearchConnections=function({body}){
   else if(!list.length)html+='<div class="conn-stage"><p>'+t('尚未配置 OKX 账户。','No OKX accounts configured.')+'</p></div>';
   else html+='<div class="conn-portfolio-grid">'+list.map(a=>{
    const v=currentReceipt(a), caption=warning(a)+(v?t('上次读取：','Last read: ')+window.BPDisplay.time(v.retrieved_at):a.storage==='vault'?t('等待自动更新','Awaiting refresh'):t('仅本次服务，重启需重新连接','Session only. Reconnect after restart.'));
-   return '<article class="conn-stage conn-portfolio-card" data-balance-account="'+esc(a.id)+'"><div class="conn-meta"><div><h3>'+esc(a.label)+'</h3><p>'+esc(caption)+'</p></div><div class="conn-actions"><button type="button" data-portfolio-read="'+esc(a.id)+'"'+(busy?' disabled':'')+'>'+ (v?t('刷新余额','Refresh balance'):t('读取余额','Read balance'))+'</button></div></div>'+details(a)+'</article>';
+   return '<article class="conn-stage conn-portfolio-card" data-balance-account="'+esc(a.id)+'"><div class="conn-meta"><div><h3>'+esc(a.managed?t('启动配置账户','Deployment account'):a.label)+'</h3><p>'+esc(caption)+'</p></div><div class="conn-actions"><button type="button" data-portfolio-read="'+esc(a.id)+'"'+(busy?' disabled':'')+'>'+ (v?t('刷新余额','Refresh balance'):t('读取余额','Read balance'))+'</button></div></div>'+details(a)+'</article>';
   }).join('')+'</div>';
   out.innerHTML=html+'<p class="conn-status conn-subtext" role="status">'+esc(notice)+'</p>';
-  if(focus)out.querySelector(focus)?.focus({preventScroll:true});
+  filters(out);if(focus)out.querySelector(focus)?.focus({preventScroll:true});
  }
  const active=()=>list.find(a=>a.id===selected);
  const button=(action,label,primary=false)=>'<button type="button" data-conn-action="'+action+'"'+(primary?' class="primary"':'')+(busy?' disabled':'')+'>'+label+'</button>';
@@ -157,21 +204,21 @@ window.MakeResearchConnections=function({body}){
   }
   const account=active();
   balance=currentReceipt(account);
-  const rows=list.map(a=>'<button type="button" class="conn-account" data-conn-id="'+esc(a.id)+'" aria-pressed="'+(a.id===selected)+'"'+(busy?' disabled':'')+'><b>'+esc(a.label)+'</b><small>'+esc(regions[a.region]||(a.managed?window.BPDisplay.copy('启动配置'):'—'))+(a.storage==='vault'?t(' · 加密保存',' · Encrypted locally'):a.storage==='session'?t(' · 仅本次服务',' · Session only'):'')+((balance&&balance.account_id===a.id)?' · '+esc(balance.key_permissions.map(p=>permissionLabels[p]).join(' / ')):t(' · 权限待验证',' · Permissions unverified'))+'</small></button>').join('');
+  const rows=list.map(a=>'<button type="button" class="conn-account" data-conn-id="'+esc(a.id)+'" aria-pressed="'+(a.id===selected)+'"'+(busy?' disabled':'')+'><b>'+esc(a.managed?t('启动配置账户','Deployment account'):a.label)+'</b><small>'+esc(regions[a.region]||(a.managed?window.BPDisplay.copy('启动配置'):'—'))+(a.storage==='vault'?t(' · 加密保存',' · Encrypted locally'):a.storage==='session'?t(' · 仅本次服务',' · Session only'):'')+((balance&&balance.account_id===a.id)?' · '+esc(balance.key_permissions.map(p=>permissionLabels[p]).join(' / ')):t(' · 权限待验证',' · Permissions unverified'))+'</small></button>').join('');
   let html=window.BPDisplay.copy('<div class="conn-meta"><h2>OKX 账户</h2><div class="conn-actions">')+(ready?button('add',window.BPDisplay.copy('＋ 添加账户'),true):button('reload',window.BPDisplay.copy('重新读取')))+window.BPDisplay.copy('</div></div>')+'<p class="conn-subtext">'+(vaultState==='ready'?t('可选仅本次服务或加密保存。加密保存的连接可在重启后恢复。','Choose session only or encrypted local storage. Encrypted connections return after restart.'):vaultState==='locked'?t('加密库当前锁定，无法加载或保存加密连接。可继续使用本次服务模式。','The vault is locked. Encrypted connections cannot be loaded or saved. Session mode is available.'):t('默认仅本次服务，重启后需重新录入。部署端可启用加密保存。','Session only by default; re-enter keys after restart. Encrypted storage can be enabled at deployment.'))+(vaultUnavailable?t(' 部分加密连接校验失败，未加载。',' Some encrypted connections did not verify and were not loaded.'):'')+'</p>';
-  html+=rows?window.BPDisplay.copy('<div class="conn-accounts" aria-label="已配置账户">')+rows+'</div>':(!editing?'<div class="conn-stage"><h3>'+(busy?window.BPDisplay.copy('正在读取账户列表…'):window.BPDisplay.copy('没有可显示的账户'))+'</h3><p>'+t('添加有 Read 权限的 OKX Key，分别读取账户余额。','Add an OKX key with Read permission to query each account.')+'</p></div>':'');
+  html+=rows?window.BPDisplay.copy('<div class="conn-accounts" aria-label="已配置账户">')+rows+'</div>':(!editing?'<div class="conn-stage"><h3>'+(busy?window.BPDisplay.copy('正在读取账户列表…'):window.BPDisplay.copy('没有可显示的账户'))+'</h3><p>'+t('添加有只读权限的 OKX 密钥，分别读取账户余额。','Add an OKX key with Read permission to query each account.')+'</p></div>':'');
   if(editing==='add'||editing==='replace'||editing==='rename'){
    const current=editing==='add'?null:account;
-   html+='<form class="conn-stage conn-editor" data-conn-editor autocomplete="off"><h3>'+({add:t('添加账户','Add account'),replace:t('替换 API 密钥','Replace API key'),rename:window.BPDisplay.copy('重命名账户')}[editing])+window.BPDisplay.copy('</h3><label>账户名称<input name="label" maxlength="40" required value="')+esc(current?.label||'')+'"></label>';
-   if(editing!=='rename')html+=window.BPDisplay.copy('<label>注册站点<select name="region">')+Object.entries(regions).map(([key,value])=>'<option value="'+key+'"'+(key===current?.region?' selected':'')+'>'+value+'</option>').join('')+'</select></label>'+[['api_key','API Key'],['api_secret','Secret Key'],['passphrase','Passphrase']].map(([key,label])=>'<label>'+label+'<input type="password" autocomplete="new-password" name="'+key+'" maxlength="256" required spellcheck="false"></label>').join('')+'<p>'+t('查询余额需要 Read。交易所返回的权限据实显示；此页面不会执行交易、划转或提现。','Balance reads require Read. Permissions come from OKX; this page never trades, transfers, or withdraws.')+'</p>';
+   html+='<form class="conn-stage conn-editor" data-conn-editor autocomplete="off"><h3>'+({add:t('添加账户','Add account'),replace:t('替换接口密钥','Replace API key'),rename:window.BPDisplay.copy('重命名账户')}[editing])+window.BPDisplay.copy('</h3><label>账户名称<input name="label" maxlength="40" required value="')+esc(current?.label||'')+'"></label>';
+   if(editing!=='rename')html+=window.BPDisplay.copy('<label>注册站点<select name="region">')+Object.entries(regions).map(([key,value])=>'<option value="'+key+'"'+(key===current?.region?' selected':'')+'>'+value+'</option>').join('')+'</select></label>'+[['api_key',t('接口密钥','API key')],['api_secret',t('签名密钥','Secret key')],['passphrase',t('密钥口令','Passphrase')]].map(([key,label])=>'<label>'+label+'<input type="password" autocomplete="new-password" name="'+key+'" maxlength="256" required spellcheck="false"></label>').join('')+'<p>'+t('查询余额需要只读权限。交易所返回的权限据实显示；此页面不会执行交易、划转或提现。','Balance reads require Read. Permissions come from OKX; this page never trades, transfers, or withdraws.')+'</p>';
    if(editing!=='rename'&&vaultState==='ready')html+='<label>'+t('密钥保管方式','Credential storage')+'<select name="storage"><option value="session">'+t('仅本次服务（重启需重录）','Until restart')+'</option><option value="vault"'+(current?.storage==='vault'?' selected':'')+'>'+t('加密保存到本机','Save encrypted on this device')+'</option></select></label>';
    html+='<div class="conn-actions"><button type="submit" class="primary"'+(busy?' disabled':'')+window.BPDisplay.copy('>保存</button>')+button('cancel',window.BPDisplay.copy('取消'))+'</div></form>';
   }else if(account){
-   html+='<div class="conn-stage"><h3>'+esc(account.label)+'</h3><p>'+(editing==='remove'?window.BPDisplay.copy('只移除本机连接，不影响交易所账户或密钥。'):warning(account)+(account.storage==='vault'?t('每 5 分钟只读更新交易余额。','Trading balances refresh every 5 minutes.'):t('手动读取交易余额。','Read balances manually.')))+'</p><div class="conn-actions">'+(editing==='remove'?button('confirm',window.BPDisplay.copy('确认移除'),true)+button('cancel',window.BPDisplay.copy('取消')):button('read',t('读取余额','Read balance'),true)+(account.managed?'':button('rename',window.BPDisplay.copy('重命名'))+button('replace',window.BPDisplay.copy('替换密钥'))+button('remove',window.BPDisplay.copy('移除'))) )+'</div></div>';
+   html+='<div class="conn-stage"><h3>'+esc(account.managed?t('启动配置账户','Deployment account'):account.label)+'</h3><p>'+(editing==='remove'?window.BPDisplay.copy('只移除本机连接，不影响交易所账户或密钥。'):warning(account)+(account.storage==='vault'?t('每 5 分钟只读更新交易余额。','Trading balances refresh every 5 minutes.'):t('手动读取交易余额。','Read balances manually.')))+'</p><div class="conn-actions">'+(editing==='remove'?button('confirm',window.BPDisplay.copy('确认移除'),true)+button('cancel',window.BPDisplay.copy('取消')):button('read',t('读取余额','Read balance'),true)+(account.managed?'':button('rename',window.BPDisplay.copy('重命名'))+button('replace',window.BPDisplay.copy('替换密钥'))+button('remove',window.BPDisplay.copy('移除'))) )+'</div></div>';
   }
   if(account&&!editing)html+=details(account);
   html+='<p class="conn-status conn-subtext" role="status" aria-live="polite">'+esc(notice)+'</p>';
-  out.innerHTML=html;if(focus)out.querySelector(focus)?.focus({preventScroll:true});
+  out.innerHTML=html;filters(out);if(focus)out.querySelector(focus)?.focus({preventScroll:true});
  }
  async function call(path,payload){
   if(busy)return;
@@ -232,6 +279,10 @@ window.MakeResearchConnections=function({body}){
   else if(action==='add'||(['replace','rename','remove'].includes(action)&&active()&&!active().managed)){editing=action;balance=null;notice='';paint(action==='remove'?'[data-conn-action="cancel"]':'[name="label"]');}
  });
  body.addEventListener('keydown',e=>{if(e.key==='Escape'&&slot()&&editing&&!busy){e.preventDefault();editing='';paint('[data-conn-action="add"]');}});
+ body.addEventListener('invalid',e=>{
+  if(e.target.closest('[data-conn-editor]')&&e.target.validity.valueMissing)e.target.setCustomValidity(t('请填写此项。','Please fill in this field.'));
+ },true);
+ body.addEventListener('input',e=>{if(e.target.matches('[data-conn-editor] input'))e.target.setCustomValidity('');});
  body.addEventListener('submit',e=>{
   const f=e.target.closest('[data-conn-editor]');if(!f)return;e.preventDefault();
   if(busy||!['add','replace','rename'].includes(editing))return;

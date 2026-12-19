@@ -377,5 +377,45 @@
  document.title=tr('价格之外 · 投研工作台','BeyondPrice · Research Workspace');
  document.querySelector('.skip').textContent=tr('跳到当前工作区','Skip to workspace');
  document.querySelector('#rail').setAttribute('aria-label',tr('工作台侧栏','Workspace sidebar'));
- window.BPDisplay=Object.freeze({prefs,defaults,zones,select,preview:d=>time(new Date().toISOString(),formatter(select(d))),time,save,tr,copy});
+ // Account filters live only in this browser view. Never persist provider data.
+ function filterTable(table, specs, values={}){
+  if(!table?.tBodies.length)return;
+  const rows=Array.from(table.tBodies[0].rows);
+  const box=document.createElement('div');
+  box.className='bp-record-filter';
+  const controls=[];
+  for(const [index,label,kind,key] of specs){
+   if(index<0)continue;
+   const strings=rows.map(row=>row.cells[index]?.textContent.trim()||'');
+   if(!strings.some(v=>v&&v!=='—'))continue;
+   const field=document.createElement(kind==='select'?'select':'input');
+   field.dataset.filter=key;field.setAttribute('aria-label',label);
+   if(kind==='select'){
+    field.add(new Option(label+' · '+tr('全部','All'),''));
+    for(const v of new Set(strings))if(v&&v!=='—')field.add(new Option(v,v));
+    if(values[key]&&!strings.includes(values[key]))field.add(new Option(values[key],values[key]));
+   }else{field.type='search';field.placeholder=label;field.autocomplete='off';}
+   field.value=values[key]||'';
+   controls.push([field,strings,kind]);box.append(field);
+  }
+  if(!controls.length)return;
+  const clear=document.createElement('button'),status=document.createElement('small');
+  clear.type='button';clear.textContent=tr('清除筛选','Clear filters');
+  status.setAttribute('role','status');box.append(clear,status);
+  const apply=()=>{
+   let count=0;
+   rows.forEach((row,i)=>{
+    row.hidden=!controls.every(([field,strings,kind])=>{
+     const value=field.value.trim();
+     return !value||(kind==='select'?strings[i]===value:strings[i].toLowerCase().includes(value.toLowerCase()));
+    });
+    if(!row.hidden)count++;
+   });
+   status.textContent=tr('仅筛选已加载记录','Loaded records only')+' · '+(count?count+' / '+rows.length:tr('无匹配记录','No matches'));
+  };
+  for(const [field] of controls)field.addEventListener('input',()=>{values[field.dataset.filter]=field.value;apply();});
+  clear.onclick=()=>{for(const [field] of controls){field.value='';delete values[field.dataset.filter];}apply();};
+  table.closest('.conn-scroll').before(box);apply();
+ }
+ window.BPDisplay=Object.freeze({filterTable,prefs,defaults,zones,select,preview:d=>time(new Date().toISOString(),formatter(select(d))),time,save,tr,copy});
 })();

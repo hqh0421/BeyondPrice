@@ -6,7 +6,7 @@
   const t=(a,b)=>zh()?a:b;
   const esc=x=>String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const nb=n=>Number.isSafeInteger(n)&&n>=0?new Intl.NumberFormat(zh()?'zh-CN':'en-US').format(n):'—';
-  const names={openai_compatible:'OpenAI-compatible',ollama:'Ollama'};
+  const names={openai_compatible:t('兼容 OpenAI 接口','OpenAI-compatible'),ollama:'Ollama'};
   const endpoint='/api/v1/models/';
   async function req(path, data){
     const r=await fetch(endpoint+path,{method:data?'POST':'GET',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
@@ -35,13 +35,13 @@
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('保存或重新验证时，会向所选模型发送一条极短的测试消息。可能消耗少量 Token，不会发送投研问题、附件或账户数据。','Saving or testing sends one short test message to the selected model. This may use a few tokens; it does not send research, attachments or account data.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('保存或重新验证时，会向所选模型发送一条极短的测试消息。可能消耗少量词元，不会发送投研问题、附件或账户数据。','Saving or testing sends one short test message to the selected model. This may use a few tokens; it does not send research, attachments or account data.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
       '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
       '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
       label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
       label('provider',text('接口类型','API type'),select('provider',Object.entries(names)))+
       label('model',text('模型 ID','Model ID'),'<input name="model" required maxlength="160" autocomplete="off" spellcheck="false"'+required('model')+'>')+
-      label('endpoint',text('API 基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
+      label('endpoint',text('接口基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
       label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
       '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存并验证','Save and test')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
@@ -157,7 +157,7 @@
   function mountUsage(root){
     root.dataset.usageMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+t('Token 用量','Token usage')+'</h2><p>'+t('最近 30 个 UTC 自然日，仅统计提供商实际回传的数据。','Last 30 UTC calendar days. Only provider-reported counts are included.')+'</p></div><button type="button" data-model-refresh>'+t('刷新','Refresh')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+t('词元用量','Token usage')+'</h2><p>'+t('最近 30 个 UTC 自然日，仅统计提供商实际回传的数据。','Last 30 UTC calendar days. Only provider-reported counts are included.')+'</p></div><button type="button" data-model-refresh>'+t('刷新','Refresh')+'</button></div>'+
       '<div data-model-usage class="bp-model-usage" aria-live="polite"></div></section>';
     const q=s=>root.querySelector(s);
     let refreshing=false;
@@ -175,16 +175,16 @@
         const view=await req('usage');if(!root.isConnected)return;
         if(view?.source!=='provider_reported'||!view.totals||!Array.isArray(view.daily)||!Array.isArray(view.models))throw Error();
         const {totals,daily,models}=view;
-        const calls=t('有用量回执的调用','Calls with usage'), input=t('输入 Token','Input tokens'), output=t('输出 Token','Output tokens'), total=t('总 Token','Total tokens');
+        const calls=t('有用量回执的调用','Calls with usage'), input=t('输入词元','Input tokens'), output=t('输出词元','Output tokens'), total=t('总词元','Total tokens');
         if(totals.calls===0){pane.innerHTML='<p class="bp-model-empty">'+t('暂无用量记录。投研目前未接入模型。','No usage recorded. Research is not connected to a model yet.')+'</p>';return;}
         const selected=pane.querySelector('[data-section-tab][aria-selected="true"]')?.dataset.sectionTab;
         pane.innerHTML='<div class="bp-model-metrics">'+metric('calls',calls,totals)+metric('input_tokens',input,totals)+metric('output_tokens',output,totals)+metric('total_tokens',total,totals)+'</div>'+
           '<p>'+t('字段回传次数（输入 / 输出 / 总量）：','Calls reporting each field (input / output / total): ')+' '+[totals.input_reported,totals.output_reported,totals.total_reported].map(nb).join(' / ')+'. '+t('缺失字段不记为零，也不推算总量。','Missing values are not counted as zero or used to estimate a total.')+'</p>'+
           window.BPPageSections.render('usage',t('用量明细分类','Usage breakdown'),[
            ['daily',t('按日','By day'),table(daily,[t('日期（UTC）','Date (UTC)'),calls,input,output,total],d=>d.day_utc)],
-           ['models',t('按模型','By model'),'<p class="sub">'+t('最多显示 12 项。','Shows up to 12 models.')+'</p>'+table(models,[t('模型','Model'),calls,input,output,total],d=>(names[d.provider]??d.provider)+' · '+d.model)],
+           ['models',t('按模型','By model'),'<p class="sub">'+t('最多显示 12 项。','Shows up to 12 models.')+'</p>'+table(models,[t('模型','Model'),calls,input,output,total],d=>(Object.hasOwn(names,d.provider)?names[d.provider]:t('未知','Unknown'))+' · '+d.model)],
           ],selected);
-      }catch{pane.textContent=t('Token 用量暂不可读。','Token usage is temporarily unavailable.');}
+      }catch{pane.textContent=t('词元用量暂不可读。','Token usage is temporarily unavailable.');}
       finally{refreshing=false;control.disabled=false;pane.removeAttribute('aria-busy');}
     }
     q('[data-model-refresh]').addEventListener('click',usage);
