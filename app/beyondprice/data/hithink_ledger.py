@@ -198,7 +198,7 @@ class LedgerAccounts:
             _fail("LEDGER_AUTH_REQUIRED")
         return token
 
-    def read(self, body):
+    def read(self, body, *, selection=False):
         action = body.get("action")
         if action not in ("accounts", "positions") or set(body) != ({"action"} if action == "accounts" else {"action", "id"}):
             _fail("LEDGER_INVALID")
@@ -239,6 +239,7 @@ class LedgerAccounts:
                         ids[public_id] = (digest, arg, upstream_id, sync)
                         rows.append({"id": public_id, "name": _text(item.get("name")),
                                      "kind": group, "last_sync_at": sync})
+                self._names = {r["id"]: r["name"] for r in rows}
                 self._ids, self._expires = ids, self._clock() + 600
                 return {**self.status(), "accounts": rows}
             _, arg, upstream_id, sync = args_record
@@ -256,9 +257,11 @@ class LedgerAccounts:
                              "cost": _amount(holding.get("costPrice")),
                              "last_price": _amount(holding.get("currentPrice")),
                              "market_value": _amount(holding.get("marketValue"))})
-            return {**self.status(), "id": body["id"], "last_sync_at": sync,
+            result = {**self.status(), "id": body["id"], "last_sync_at": sync,
                     "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "assets": _amount(data.get("totalAsset")), "liabilities": _amount(data.get("totalLiability")),
                     "holdings": rows}
+            result["ledger_name"] = self._names.get(body["id"])
+            return (result, [arg, upstream_id]) if selection else result
         finally:
             self._lock.release()

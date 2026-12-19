@@ -9,7 +9,7 @@ RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/beyondprice /var/log/beyondpri
 
 COPY LICENSE docker/entrypoint.py ./
 COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py app/beyondprice/operations.py app/beyondprice/live.py app/beyondprice/model_settings.py app/beyondprice/workspace.py ./app/beyondprice/
-COPY app/beyondprice/credential_vault.py ./app/beyondprice/
+COPY app/beyondprice/account_cache.py app/beyondprice/credential_vault.py ./app/beyondprice/
 COPY app/beyondprice/ai_research.py ./app/beyondprice/
 COPY app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py app/beyondprice/ai_macro_tools.py ./app/beyondprice/
 COPY app/beyondprice/ai_attachments.py ./app/beyondprice/

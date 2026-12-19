@@ -70,4 +70,5 @@
 !frontend/workbench/index-quotes.js
 !frontend/workbench/market-board.js
 !frontend/workbench/market-board.css
+!app/beyondprice/account_cache.py
 !app/beyondprice/credential_vault.py
