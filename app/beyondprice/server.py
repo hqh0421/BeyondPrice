@@ -27,6 +27,7 @@ from .data.disclosure_versions import filing_version
 from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
 from .data.global_context import GlobalContext
+from .data.ashare_research import STANDALONE_ACTIONS as RESEARCH_ACTIONS
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
@@ -673,8 +674,9 @@ def make_handler(
                     raise Problem(400, "UNEXPECTED_QUERY", "实时接口不接受查询参数。")
                 body = self._read_json(strict=True)
                 action = body.get("action")
+                symbol_actions = {"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS | (RESEARCH_ACTIONS - {"a_sectors"})
                 if (not isinstance(action, str) or set(body) !=
-                        ({"action", "symbol"} if action in ({"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS) else {"action", "account_id"} if action == "okx_balance" and "account_id" in body
+                        ({"action", "symbol"} if action in symbol_actions else {"action", "account_id"} if action == "okx_balance" and "account_id" in body
                          else {"action"})):
                     raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
                 account_id = body.get("account_id")
@@ -684,7 +686,7 @@ def make_handler(
                         raise Problem(403, "CROSS_ORIGIN", "请在本机账户连接页操作。")
                     if not isinstance(account_id, str) or len(account_id) > 32 or not account_id:
                         raise Problem(422, "LIVE_INVALID_ACTION", "账户标识无效。")
-                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
+                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS | RESEARCH_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:

@@ -7,6 +7,7 @@
 | A 股盘中报价 | ① 同花顺主源 → ② 银河同标的本机盘中快照（若挂载且有效）→ ③ 腾讯行情（`qt.gtimg.cn`）→ ④ 新浪财经（`hq.sinajs.cn`）→ ⑤ 东方财富（`push2.eastmoney.com`）→ ⑥ 标为旧的同源内存缓存（≤30 分钟） | 银河备源需显式挂载只读目录；③–⑤ 须显式启用 `BP_ENABLE_PUBLIC_ASHARE_STANDBY=1`（或在「数据与设置」开启「A 股公开备源」），默认关闭以保持零默认外连 |
 | A 股不复权日线 | ① 同花顺主源 → ② 本机 BaoStock 同标的档案（若挂载且覆盖最新官方交易日）→ ③ 腾讯不复权日线（`day`，手×100→股）→ ④ 新浪不复权日线（原生股）→ ⑤ 东财不复权日线（`fqt=0`，手×100→股，带成交额）→ ⑥ 标为旧的同源内存缓存（≤3 天）；不拼接任何两家序列 | BaoStock 仍是本地档案；③–⑤ 由 `BP_ENABLE_PUBLIC_ASHARE_STANDBY=1` 控制，默认关闭 |
 | A 股代表指数 | 快照：① 同花顺 → ② 腾讯 → ③ 东财 → ④ 新浪（创业板指新浪简化接口量额口径差异大，故量额置空）；日线：① 同花顺 → ② 腾讯 → ③ 新浪 → ④ 东财 | 公开指数备源随 `BP_ENABLE_PUBLIC_ASHARE_STANDBY=1` 启用，不替代个股财报/公告 |
+| A 股投研数据（独立免 Key） | 估值快照（腾讯 → 东财）、1 分钟分时（腾讯）、资金流（东财估算分类）、分红送转（东财）、业绩预告与解禁（东财）、行业板块强弱（东财）；三大财报/公告/龙虎榜优先同花顺，未配置或限流时自动切东财公开数据（`ashare_research.py`） | 纯标准库内化，不依赖外部 MCP/sidecar；仅 `a_stock_news` 暂未接免 Key 备源 |
 | 交易日历与公告 | [上交所休市公告](https://www.sse.com.cn/disclosure/dealinstruc/closed/list/)、[巨潮披露](https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice) 等官方原文作为独立事实来源 | 不是 OHLC 或盘中替代接口；接入原文需核验稳定接口、权利、版本和适用时间 |
 | OKX BTC/USDT 现货小时线 | 官方近期行情；该入口暂时不可用时尝试同官方域名、同所/品种/周期的 `history-candles`。不会在拒绝、限流、返回数据校验失败时转接口绕行；只接受近期已确认数据，不拼接两个接口的蜡烛；再按规则显示同范围旧数据 | [同所历史归档](https://www.okx.com/historical-data)用于离线候选回填；[Binance 官方数据](https://github.com/binance/binance-public-data)只做独立市场对照，不补 OKX |
 | 账户 | OKX 独立只读凭据，无缓存、无跨账号替代。A 股实际持仓须由开户券商授权 | 现有同花顺行情 Key 不是券商持仓权限；账户为空或失效不拿样例账号替代 |

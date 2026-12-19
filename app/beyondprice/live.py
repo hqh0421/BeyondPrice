@@ -16,6 +16,7 @@ from uuid import uuid4
 from .credential_vault import CredentialVault, VaultError
 from .data.ashare_failover import AShareStandby
 from .data.ashare_public import ASharePublicFallback, source_order as ashare_source_order
+from .data.ashare_research import ASharePublicResearch, PublicResearchError, STANDALONE_ACTIONS as RESEARCH_ACTIONS
 from .data.baostock_daily import BaoStockDailyError, read_daily
 from .data.exchange_calendar import coverage as exchange_coverage
 from .data.index_quotes import index_daily, index_snapshot
@@ -232,6 +233,7 @@ class LiveSources:
         self._galaxy_dir = os.getenv("BP_GALAXY_QUOTE_DIR")
         self._public_ashare_enabled = os.getenv("BP_ENABLE_PUBLIC_ASHARE_STANDBY") == "1"
         self._public_ashare = ASharePublicFallback() if self._public_ashare_enabled else None
+        self._public_research = ASharePublicResearch() if self._public_ashare_enabled else None
         self._ashare_standby = AShareStandby(
             galaxy_dir=self._galaxy_dir,
             baostock_path=self._baostock_path,
@@ -411,6 +413,7 @@ class LiveSources:
             setattr(self, parts[name], new)
             if name == "public_ashare":
                 self._public_ashare_enabled = new is not None
+                self._public_research = ASharePublicResearch() if new is not None else None
                 self._ashare_standby = AShareStandby(
                     galaxy_dir=self._galaxy_dir,
                     baostock_path=self._baostock_path,
@@ -486,6 +489,7 @@ class LiveSources:
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
             standby = self._ashare_standby
             public_ashare_enabled = self._public_ashare is not None
+            public_research = self._public_research
             account_version = self._default_account_version
             if action == "okx_balance" and account_id not in (None, "default"):
                 selected = self._okx_accounts.get(account_id) if isinstance(account_id, str) else None
@@ -522,13 +526,45 @@ class LiveSources:
                 return report  # Independent observation, never a spot fallback or market tape.
         if action == "a_baostock_daily":
             return _with_exchange_coverage(read_daily(self._baostock_path, symbol))
-        if action in COMPANY_ACTIONS:
-            if not hithink:
-                raise LiveError("HITHINK_NOT_CONFIGURED")
-            candidate = hithink.company(action, symbol)
+        if action in RESEARCH_ACTIONS:
+            if public_research is None:
+                raise LiveError("PUBLIC_ASHARE_NOT_ENABLED")
+            if action == "a_sectors":
+                if symbol is not None:
+                    raise LiveError("LIVE_INVALID_ACTION")
+            elif not isinstance(symbol, str) or not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ)", symbol):
+                raise LiveError("HITHINK_INVALID_SCOPE")
+            try:
+                result = public_research.query(action, None if action == "a_sectors" else symbol)
+            except PublicResearchError as exc:
+                raise LiveError(exc.code) from None
             with self._config_lock:
                 self._check_revision(revision)
-            return candidate  # No quote fallback/capture for company disclosures.
+            return result
+        if action in COMPANY_ACTIONS:
+            fallback_reason = None
+            if not hithink:
+                fallback_reason = "HITHINK_NOT_CONFIGURED"
+            else:
+                try:
+                    candidate = hithink.company(action, symbol)
+                    with self._config_lock:
+                        self._check_revision(revision)
+                    return candidate  # No quote fallback/capture for company disclosures.
+                except HiThinkError as exc:
+                    if exc.code in {"HITHINK_RATE_LIMIT", "HITHINK_UNAVAILABLE"} and public_research is not None:
+                        fallback_reason = exc.code
+                    else:
+                        raise
+            if fallback_reason and public_research is not None and action != "a_stock_news":
+                try:
+                    alt = public_research.query(action, symbol)
+                    with self._config_lock:
+                        self._check_revision(revision)
+                    return {**alt, "fallback_source": "provider_failover", "fallback_reason": fallback_reason}
+                except PublicResearchError:
+                    pass
+            raise LiveError(fallback_reason or "HITHINK_UNAVAILABLE")
         if action not in _FALLBACK_AGES:
             raise LiveError("LIVE_INVALID_ACTION")
         key = _market_scope(action, symbol)

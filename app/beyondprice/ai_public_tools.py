@@ -22,7 +22,13 @@ _STATEMENTS = {
 }
 _TOOLS = {
     "a_quote": "A股报价（提供商批次不是成交时间）",
+    "a_valuation": "A股估值与交易指标快照（PE/PB/市值/换手率/量比/振幅）",
     "a_daily": "A股最近不复权日线和成交量",
+    "a_minute": "A股最近交易日1分钟分时走势",
+    "a_money_flow": "A股近5日主力/超大/大/中/小单资金流（供应商估算分类）",
+    "a_dividend": "A股历史分红送转记录（除权除息日、每10股派息）",
+    "a_events": "A股业绩预告与限售解禁风险",
+    "a_sectors": "A股行业板块涨跌强弱与资金净流入前五/后五",
     "a_notices": "A股公告索引和有限的供应商解读，不含正文",
     "a_stock_news": "A股资讯标题索引，不含正文",
     "a_dragon_tiger": "A股龙虎榜单日或三日统计，不是所有资金流向",
@@ -33,6 +39,14 @@ _TOOLS = {
     **{key + "_quarterly": "A股合并季度期间" + spec[1] + "，流量项目口径未证实为单季"
        for key, spec in _STATEMENTS.items()},
 }
+_STANDALONE_RESEARCH = frozenset((
+    "a_valuation", "a_minute", "a_money_flow", "a_dividend", "a_events", "a_sectors",
+))
+_PUBLIC_COMPANY_FALLBACK = frozenset((
+    "a_income", "a_balance", "a_cash",
+    "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly",
+    "a_notices", "a_dragon_tiger",
+))
 _LIMITED = {"HITHINK_RATE_LIMIT", "HITHINK_NOT_CONFIGURED"}
 _PUBLIC_FAILURES = (HiThinkError, OKXPublicError, LiveError)
 
@@ -208,7 +222,11 @@ def _project(action, symbol, record, *, question=""):
             or record.get("freshness") == "stale" or record.get("fallback") is True or record.get("stale") is True):
         return []
     configured_standby = record.get("fallback_source") == "provider_failover"
-    if configured_standby and record.get("source") in _PUBLIC_ASHARE and action in ("a_quote", "a_daily"):
+    if action in _STANDALONE_RESEARCH and record.get("source") in _PUBLIC_ASHARE:
+        source = record["source"]
+    elif configured_standby and record.get("source") in _PUBLIC_ASHARE and (
+        action in ("a_quote", "a_daily") or action in _PUBLIC_COMPANY_FALLBACK
+    ):
         source = record["source"]
     elif configured_standby and action == "a_quote" and record.get("freshness") == "source_timestamp_validated":
         source = "Galaxy AmazingData"
@@ -220,7 +238,9 @@ def _project(action, symbol, record, *, question=""):
         instrument, product = (_SWAP, "SWAP") if action == "btc_derivatives" else (_BTC, "SPOT")
         if record.get("instrument") != instrument or record.get("product") != product:
             return []
-    elif record.get("instrument_id") != symbol or record.get("market") != "CN_A":
+    elif action != "a_sectors" and (record.get("instrument_id") != symbol or record.get("market") != "CN_A"):
+        return []
+    elif action == "a_sectors" and record.get("market") != "CN_A":
         return []
     facts = []
 
@@ -229,7 +249,57 @@ def _project(action, symbol, record, *, question=""):
             facts.append({"label": label, "source": source, "value": value,
                           "as_of": as_of, "kind": kind, "symbol": symbol, **meta})
 
-    if action == "a_quote" and record.get("currency") == "CNY" and record.get("kind") == "quote" and record.get("quote_state") == "reported":
+    if action == "a_valuation" and record.get("kind") == "valuation":
+        vals = {k: record.get(k) for k in (
+            "last_price", "change_pct", "pe_dynamic", "pe_ttm", "pe_static",
+            "pb", "turnover_rate_pct", "volume_ratio", "amplitude_pct",
+            "float_market_cap_yi", "total_market_cap_yi", "turnover_amount_cny",
+        ) if record.get(k) is not None}
+        if vals:
+            add("估值与交易快照（PE/PB/市值亿元/换手率%/振幅%）",
+                json.dumps(vals, ensure_ascii=False, separators=(",", ":")),
+                _time(record.get("symbol_time")) or _time(record.get("received_at")),
+                "valuation_snapshot")
+    elif action == "a_minute" and record.get("kind") == "minute":
+        summary = {k: record.get(k) for k in (
+            "trade_date", "point_count", "open_price", "high_price",
+            "low_price", "last_price", "total_volume_shares", "total_turnover_cny",
+        ) if record.get(k) is not None}
+        summary["samples"] = list(_rows(record.get("items"), 8))
+        add("最近交易日1分钟分时采样（CNY，成交量单位股）",
+            json.dumps(summary, ensure_ascii=False, separators=(",", ":")),
+            _time(record.get("trade_date"), day=True) or _time(record.get("received_at")),
+            "intraday_minute_sampled")
+    elif action == "a_money_flow" and record.get("kind") == "money_flow":
+        rows = list(_rows(record.get("items"), 5, tail=True))
+        if rows:
+            add("近5日资金流向（CNY，供应商估算分类，不代表实际机构持仓）",
+                json.dumps(rows, ensure_ascii=False, separators=(",", ":")),
+                _time(rows[-1].get("trade_date"), day=True) or _time(record.get("received_at")),
+                "money_flow_estimate")
+    elif action == "a_dividend" and record.get("kind") == "dividend":
+        for row in _rows(record.get("items"), 4):
+            add("历史分红送转明细（税前，每10股派息 CNY）",
+                json.dumps(row, ensure_ascii=False, separators=(",", ":")),
+                _time(row.get("ex_dividend_date") or row.get("report_date"), day=True) or _time(record.get("received_at")),
+                "dividend_history")
+    elif action == "a_events" and record.get("kind") == "events":
+        payload = {"forecasts": list(_rows(record.get("forecasts"), 3)),
+                   "unlocks": list(_rows(record.get("unlocks"), 4))}
+        if payload["forecasts"] or payload["unlocks"]:
+            add("业绩预告与限售解禁风险",
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                _time(record.get("received_at")),
+                "event_risk_index")
+    elif action == "a_sectors" and record.get("kind") == "sectors":
+        payload = {"leaders": list(_rows(record.get("leaders"), 5)),
+                   "laggards": list(_rows(record.get("laggards"), 5))}
+        if payload["leaders"] or payload["laggards"]:
+            add("行业板块强弱榜前五/后五（涨跌幅%，主力净流入 CNY）",
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                _time(record.get("received_at")),
+                "sector_strength_snapshot")
+    elif action == "a_quote" and record.get("currency") == "CNY" and record.get("kind") == "quote" and record.get("quote_state") == "reported":
         stamp = _time(record.get("provider_batch_at"))
         raw = _num(record.get("last_price"))
         if raw and float(raw) > 0:
@@ -329,7 +399,7 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
     if "a_notices" in available and _wants_filings(question):
         actions = ["a_notices", *(action for action in actions if action != "a_notices")]
     per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]
-    trace, facts, budget, next_ths, blocked_ths = [planner], [], 5, 0.0, False
+    trace, facts, budget, next_ths, blocked_ths = [planner], [], 6, 0.0, False
     public_standby = bool(getattr(live, "status", lambda: {})().get("public_ashare_standby"))
     detail_candidates = []
     detail_done = False
@@ -395,15 +465,20 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
                 trace.append(f"{key}:budget")
                 continue
             is_ths = action.startswith("a_")
-            can_standby = public_standby and action in ("a_quote", "a_daily")
+            can_standby = public_standby and (
+                action in ("a_quote", "a_daily")
+                or action in _STANDALONE_RESEARCH
+                or action in _PUBLIC_COMPANY_FALLBACK
+            )
             if is_ths and blocked_ths and not can_standby:
                 trace.append(f"{key}:provider_unavailable")
                 continue
-            if is_ths and not (blocked_ths and can_standby):
+            if is_ths and action not in _STANDALONE_RESEARCH and not (blocked_ths and can_standby):
                 wait_hithink()
             budget -= cost
             try:
-                record = live.query(action, symbol if is_ths else None)
+                query_symbol = None if (not is_ths or action == "a_sectors") else symbol
+                record = live.query(action, query_symbol)
             except _PUBLIC_FAILURES as exc:
                 if is_ths and exc.code in _LIMITED and not can_standby:
                     blocked_ths = True
