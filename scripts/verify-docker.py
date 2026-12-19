@@ -63,7 +63,9 @@ def exercise(port, recreate, read_operational):
     unseen_turn = uuid4().hex
     require(request(f"/api/v1/ai-research/turn?turn_id={unseen_turn}", status=404)["code"]
             == "AI_RESEARCH_TURN_NOT_FOUND", "missing read-only paid turn recovery route")
-    require(not any(request("/api/v1/live/status").values()), "default image connected a provider")
+    status = request("/api/v1/live/status")
+    status.pop("public_ashare_order", None)  # Routing preference, not a connection.
+    require(not any(status.values()), "default image connected a provider")
     headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
     for payload, code in (({"action": "a_quote", "symbol": "600000.SH"}, "HITHINK_NOT_CONFIGURED"),
                           ({"action": "btc_spot"}, "OKX_PUBLIC_NOT_ENABLED"),
