@@ -33,6 +33,7 @@
 !app/beyondprice/data/baostock_daily.py
 !app/beyondprice/data/ashare_public.py
 !app/beyondprice/data/ashare_research.py
+!app/beyondprice/data/valuation_engine.py
 !app/beyondprice/data/ashare_failover.py
 !app/beyondprice/data/exchange_calendar.py
 !frontend/workbench/inline-settings.js

@@ -63,7 +63,8 @@ class _PinnedHTTPS(HTTPSConnection):
 
 _PROBE_WORKERS = BoundedSemaphore(4)
 _RESEARCH_WORKERS = BoundedSemaphore(2)
-_RESEARCH_TIMEOUT = 15
+_RESEARCH_TIMEOUT = 30
+_REPORT_TIMEOUT = 110
 _PROBE_TIMEOUT = 15
 _MAX_RESEARCH_RESPONSE = 131072
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
@@ -162,7 +163,7 @@ def _provider_http_error(resp, ollama):
     return "endpoint_error"
 
 
-def _research_payload(profile, messages, *, probe=False):
+def _research_payload(profile, messages, *, probe=False, max_tokens=None):
     if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 8:
         raise ModelSettingsError()
     for index, message in enumerate(messages):
@@ -173,14 +174,15 @@ def _research_payload(profile, messages, *, probe=False):
     if messages[-1]["role"] != "user":
         raise ModelSettingsError()
     payload = {"model": profile["model"], "messages": messages, "stream": False}
+    token_cap = 32 if probe else (int(max_tokens) if max_tokens and 128 <= int(max_tokens) <= 4096 else 1024)
     if profile["provider"] == "ollama":
-        payload["options"] = {"num_predict": 32 if probe else 768}
+        payload["options"] = {"num_predict": token_cap}
     else:
-        payload["max_tokens"] = 32 if probe else 768
+        payload["max_tokens"] = token_cap
         if re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
             payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(body) > 24576:
+    if len(body) > 65536:
         raise ModelSettingsError()
     return body
 
@@ -533,7 +535,7 @@ class ModelSettings:
         return status
 
 
-    def generate_research(self, profile_id, messages, call_id):
+    def generate_research(self, profile_id, messages, call_id, *, max_tokens=None, timeout_sec=None):
         """Generate once using the explicitly selected profile, with no fallback."""
         if (not isinstance(profile_id, str) or not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)
                 or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
@@ -547,7 +549,7 @@ class ModelSettings:
                 key = self._credential(profile, db)
                 if profile["credential"] != "none" and not key:
                     raise ModelSettingsError("missing_key")
-            body = _research_payload(profile, messages)
+            body = _research_payload(profile, messages, max_tokens=max_tokens)
         except ModelSettingsError:
             raise
         except (OSError, ValueError, sqlite3.Error):
@@ -555,7 +557,8 @@ class ModelSettings:
         if not _RESEARCH_WORKERS.acquire(blocking=False):
             raise ModelSettingsError("busy")
         result = []
-        deadline = monotonic() + _RESEARCH_TIMEOUT
+        limit_sec = float(timeout_sec) if timeout_sec and 10 <= float(timeout_sec) <= 180 else _RESEARCH_TIMEOUT
+        deadline = monotonic() + limit_sec
 
         def run():
             try:
