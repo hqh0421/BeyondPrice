@@ -28,6 +28,7 @@ from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, H
 from .worker import ResearchWorker, SCOPE
 from .data.global_context import GlobalContext
 from .data.ashare_research import STANDALONE_ACTIONS as RESEARCH_ACTIONS
+from .account_cache import AccountCache
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
@@ -75,6 +76,12 @@ DESKTOP_ASSETS = frozenset(
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
+    def server_close(self):
+        cache = getattr(self.RequestHandlerClass, "account_cache", None)
+        if cache:
+            cache.stop.set()
+        super().server_close()
+
     def handle_error(self, request, client_address):
         # http.server otherwise prints full tracebacks (not an allowlisted log).
         return
@@ -100,6 +107,7 @@ def make_handler(
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
+    cache = AccountCache(live, ledger, ledger_oauth) if desktop_only else None
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
         sys_version = ""
@@ -308,9 +316,17 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if cache and tail in (["live", "snapshots"], ["ledger", "snapshot"]):
+                if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
+                    raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
+                if tail[0] == "live":
+                    return 200, cache.overview()
+                with cache.lock:
+                    cache.reconcile()
+                    return 200, {**ledger.status(), **cache.view("ledger")}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -584,6 +600,11 @@ def make_handler(
                         if not ledger_oauth:
                             raise Problem(503, "LEDGER_NOT_CONFIGURED", "授权仅可在本机工作台发起。")
                         return 200, ledger_oauth.start()
+                    if cache and body == {"action": "forget"}:
+                        cache.choose(body)
+                        return 200, ledger.status()
+                    if cache and body.get("action") == "positions":
+                        return 200, cache.choose(body)
                     return 200, ledger.read(body)
                 except TimeoutError:
                     raise Problem(408, "INVALID_BODY", "本机账本请求超时。") from None
@@ -642,8 +663,10 @@ def make_handler(
                     return 200, filing_version(qs["symbol"][0], qs["as_of"][0])
                 except ValueError:
                     raise Problem(422, "INVALID_REQUEST", "标的或截止日期无效。") from None
-            if tail in (["live", "settings"], ["live", "accounts"]):
+            if tail in (["live", "settings"], ["live", "accounts"], ["live", "detail"]):
                 accounts = tail[1] == "accounts"
+                if tail[1] == "detail" and (not cache or method != "POST"):
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "仅支持本机读取。")
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "设置接口不接受查询参数。")
                 if method == "GET":
@@ -659,6 +682,16 @@ def make_handler(
                     try:
                         self.connection.settimeout(5)
                         body = self._read_json(strict=True, max_bytes=4096)
+                        if tail[1] == "detail":
+                            try:
+                                return 200, cache.detail(body)
+                            except LiveError:
+                                raise Problem(503, "DETAIL_UNAVAILABLE", "请稍后重试或检查读取权限。") from None
+                        if cache and accounts:
+                            with cache.lock:
+                                result = live.configure_account(body)
+                                cache.reconcile()
+                                return 200, result
                         return 200, (live.configure_account(body) if accounts else live.configure(body))
                     except TimeoutError:
                         raise Problem(408, "INVALID_BODY", "本机设置请求超时。") from None
@@ -690,7 +723,10 @@ def make_handler(
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:
-                    result = live.query(action, body.get("symbol"), account_id=account_id)
+                    if cache and action == "okx_balance" and account_id:
+                        result = cache.balance(account_id, cache.accounts().get(account_id, {}).get("version"))
+                    else:
+                        result = live.query(action, body.get("symbol"), account_id=account_id)
                     if public_market:
                         quality = ("failure" if result.get("status") == "unavailable" else
                                    "partial" if result.get("status") == "partial" else
@@ -887,6 +923,7 @@ def make_handler(
             if not head:
                 self.wfile.write(data)
 
+    Handler.account_cache = cache
     return Handler
 
 
@@ -906,6 +943,8 @@ def create_server(
     except Exception:
         server.server_close()
         raise
+    if server.RequestHandlerClass.account_cache:
+        server.RequestHandlerClass.account_cache.start()
     return server, worker
 
 

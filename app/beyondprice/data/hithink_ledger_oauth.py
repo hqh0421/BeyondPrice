@@ -216,7 +216,7 @@ class LedgerOAuth:
             self._operation.release()
 
     def access_key(self):
-        """Called only from an explicit user read. No background renewal."""
+        """Renew for a manual read or a previously selected ledger."""
         item = self._load()
         if not item:
             return None

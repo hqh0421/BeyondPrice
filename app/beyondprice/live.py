@@ -483,7 +483,7 @@ class LiveSources:
             self._check_revision(revision)
         return result
 
-    def query(self, action, symbol=None, *, account_id=None):
+    def query(self, action, symbol=None, *, account_id=None, expected_version=None):
         with self._config_lock:
             revision = self._config_revision
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
@@ -496,7 +496,7 @@ class LiveSources:
                 account = selected[2] if selected else None
                 account_version = selected[3] if selected else None
         if action == "okx_balance":
-            if not account:
+            if not account or (expected_version is not None and expected_version != account_version):
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
             with self._account_lock:
                 if monotonic() < self._account_next:

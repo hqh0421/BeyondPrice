@@ -20,7 +20,34 @@
   const confirm=el('button',t('读取所选账本持仓','Read selected holdings'));confirm.type='button';confirm.hidden=true;confirm.className='primary';
   const selector=el('select');selector.setAttribute('aria-label',t('选择投资账本','Choose a ledger account'));
   const wrap=el('label');wrap.hidden=true;wrap.append(selector);
-  actions.append(load,wrap,confirm);
+  const forget=el('button',t('停止更新并清除快照','Stop and clear snapshot'));
+  forget.type='button';forget.hidden=true;
+  actions.append(load,wrap,confirm,forget);
+  const freshness=el('p',undefined,'conn-status');
+  let revision=0,stamp='';
+  async function cached(){
+   if(!node.isConnected)return;
+   const rev=revision;
+   try{
+    const d=await ask('snapshot');
+    if(!node.isConnected)return;
+    if(rev!==revision||pending){setTimeout(()=>void cached(),10000);return;}
+    forget.hidden=!d.snapshot;
+    freshness.textContent=d.stale?t('更新失败或已过期，请检查授权。','Stale or failed. Check authorization.'):d.snapshot?t('每 15 分钟更新已选账本。','Selected ledger refreshes every 15 minutes.'):'';
+    if(!d.snapshot){report.replaceChildren();stamp='';}
+    else if(stamp!==d.snapshot.retrieved_at||!report.childElementCount){
+     stamp=d.snapshot.retrieved_at;render(d.snapshot,{name:d.snapshot.ledger_name||heading.textContent});
+    }
+   }catch{freshness.textContent=t('本机连接中断，快照可能已过期。','Local connection lost. Snapshot may be stale.');}
+   if(node.isConnected)setTimeout(()=>void cached(),10000);
+  }
+  forget.onclick=async()=>{
+   if(pending)return;
+   pending=true;revision++;controls();
+   try{await ask('read',{action:'forget'});clearAccounts();forget.hidden=true;freshness.textContent='';}
+   catch{message.textContent=t('清除失败，请重试。','Could not clear. Retry.');}
+   finally{pending=false;controls();}
+  };
   const authPanel=el('div',undefined,'conn-ledger-auth');authPanel.hidden=true;
   const authControls=el('div',undefined,'conn-actions');
   const authorize=el('button',t('连接同花顺','Connect HiThink'));authorize.type='button';authorize.className='primary';
@@ -28,7 +55,7 @@
   const external=el('a',t('在浏览器完成授权','Open authorization in browser'));external.target='_blank';external.rel='noopener noreferrer';external.hidden=true;
   const authStatus=el('p',undefined,'conn-status');authStatus.setAttribute('role','status');
   authControls.append(authorize,refresh,external);authPanel.append(authStatus,authControls);
-  card.append(heading,info,actions,message,authPanel,report);node.append(card);
+  card.append(heading,info,actions,message,authPanel,freshness,report);node.append(card);
   let pending=false, rows=[], configured=false;
   let authBusy=false, authMode='not_connected', authAvailable=false, statusBusy=false, deadline=0, timer=0;
   const errors={
@@ -38,6 +65,7 @@
    LEDGER_LIMITED:t('读取太频繁，请稍后重试。','Too many requests. Try again shortly.'),
   };
   function controls(){
+   forget.disabled=pending;
    load.disabled=!configured||pending||authBusy;
    confirm.disabled=!configured||!selector.value||pending||authBusy;
    selector.disabled=pending||authBusy;
@@ -46,6 +74,7 @@
   }
   async function ask(path,body){
    const options={mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(24000)};
+   if(path==='snapshot')options.headers={'X-BP-Local':'1'};
    if(body)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    const r=await fetch('/api/v1/ledger/'+path,options);const d=await r.json();
    if(!r.ok)throw Error(d.error?.code||d.code||'');
@@ -72,7 +101,7 @@
    const states={
     not_connected:t('固定连接：同花顺投资账本。连接时请在同花顺页面确认只读授权。','Fixed connection: HiThink Investment Ledger. Confirm read-only access on HiThink.'),
     pending:t('等待同花顺授权。完成后返回这里，也可以手动检查连接状态。','Waiting for HiThink authorization. Return here afterward, or check the connection manually.'),
-    connected:t('投资账本已授权。点击「读取账本账户」才会读取数据。','Ledger authorized. No account data is retrieved until you click Read ledger accounts.'),
+    connected:t('投资账本已授权。选择一次账本后自动只读更新。','Ledger authorized. Select a ledger once for automatic read-only updates.'),
     expired:t('账本授权已过期，请重新授权。','Ledger authorization expired. Authorize again.'),
     error:t('未完成账本授权，请重新发起连接。','Ledger authorization did not complete. Try connecting again.'),
    };
@@ -139,28 +168,28 @@
    if(pending||!configured)return;
    const chosen=rows.find(x=>x.id===selector.value);
    if(positions&&!chosen)return;
-   clear();pending=true;controls();message.textContent=t('正在读取同花顺账本…','Reading HiThink Investment Ledger…');
+   revision++;pending=true;controls();message.textContent=t('正在读取同花顺账本…','Reading HiThink Investment Ledger…');
    try{
     const d=await ask('read',positions?{action:'positions',id:chosen.id}:{action:'accounts'});
     if(!node.isConnected)return;
     message.textContent='';
     if(positions){
      if(d.id!==chosen.id||!Array.isArray(d.holdings)||d.holdings.length>500||!d.holdings.every(x=>x&&typeof x==='object'))throw Error();
-     render(d,chosen);
+     render(d,chosen);forget.hidden=false;
     }else{
      if(!Array.isArray(d.accounts)||d.accounts.length>100||!d.accounts.every(a=>a&&Object.hasOwn(kinds,a.kind)&&/^[0-9a-f]{32}$/.test(a.id)))throw Error();
      rows=d.accounts;
-     selector.replaceChildren(...rows.map((a,i)=>{const opt=el('option',(a.name||kinds[a.kind]+' '+(i+1))+' · '+kinds[a.kind]);opt.value=a.id;return opt;}));
+     selector.replaceChildren(new Option(t('请选择账本','Choose a ledger'),''),...rows.map((a,i)=>{const opt=el('option',(a.name||kinds[a.kind]+' '+(i+1))+' · '+kinds[a.kind]);opt.value=a.id;return opt;}));
      wrap.hidden=confirm.hidden=!rows.length;
      if(!rows.length)message.textContent=t('投资账本没有返回可选的股票账本。','No stock ledger accounts were returned.');
     }
    }catch(e){if(node.isConnected){message.textContent=errors[e.message]||t('未取到可验证的账本数据，请稍后再试。','Could not verify ledger data. Try again later.');if(!positions||e.message==='LEDGER_SELECTION_EXPIRED'){rows=[];selector.replaceChildren();wrap.hidden=confirm.hidden=true;}if(e.message==='LEDGER_AUTH_REQUIRED')void lookup();}}
    finally{pending=false;controls();}
   }
-  load.addEventListener('click',()=>void read(false));confirm.addEventListener('click',()=>void read(true));selector.addEventListener('change',clear);
+  load.addEventListener('click',()=>void read(false));confirm.addEventListener('click',()=>void read(true));selector.addEventListener('change',()=>{controls();message.textContent='';});
   authorize.addEventListener('click',()=>void connect());refresh.addEventListener('click',()=>void lookup());
   focusStatus=()=>{if(authMode==='pending'&&document.visibilityState==='visible')void lookup();};
-  void lookup();
+  void lookup();void cached();
  }
  let focusStatus=()=>{};
  const hook=()=>{
