@@ -323,7 +323,7 @@ def make_handler(
                     return 200, cache.overview()
                 with cache.lock:
                     cache.reconcile()
-                    return 200, {**ledger.status(), **cache.view("ledger")}
+                    return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
                 ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
@@ -600,10 +600,12 @@ def make_handler(
                         if not ledger_oauth:
                             raise Problem(503, "LEDGER_NOT_CONFIGURED", "授权仅可在本机工作台发起。")
                         return 200, ledger_oauth.start()
+                    if cache and isinstance(body, dict) and body.get("action") in ("open", "switch", "report", "resume"):
+                        return 200, cache.ledger_action(body)
                     if cache and body == {"action": "forget"}:
                         cache.choose(body)
                         return 200, ledger.status()
-                    if cache and body.get("action") == "positions":
+                    if cache and isinstance(body, dict) and body.get("action") == "positions":
                         return 200, cache.choose(body)
                     return 200, ledger.read(body)
                 except TimeoutError:

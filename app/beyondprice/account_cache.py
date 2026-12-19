@@ -19,6 +19,8 @@ class AccountCache:
         self.records, self.busy, self.failures = {}, set(), {}
         self.pages, self.limits = {}, {}
         self.next_okx = 0
+        self.catalog, self.catalog_until = {}, 0
+        self.last_report = 0
         if self.vault.state == "ready":
             with closing(self.vault.connect()) as db, db:
                 db.execute("CREATE TABLE IF NOT EXISTS account_cache (slot TEXT PRIMARY KEY, payload BLOB)")
@@ -66,8 +68,11 @@ class AccountCache:
         accounts = self.accounts()
         for slot, row in list(self.records.items()):
             if slot == "ledger":
+                if row.get("paused"):
+                    continue
                 try:
                     if self.identity() != row["version"]:
+                        self.catalog.clear()
                         self.save(slot)
                 except LedgerError:
                     self.failures.setdefault(slot, (1, time()+60))
@@ -154,12 +159,96 @@ class AccountCache:
             with self.lock:
                 self.busy.discard(slot)
 
+    def ledger_view(self):
+        row = self.records.get("ledger", {})
+        if row.get("paused"):
+            return {"paused": True, "snapshot": None}
+        selected = row.get("selection")
+        choices = [{**info, "id": key, "selected": selection == selected}
+                   for key, (selection, info) in self.catalog.items()]
+        return {**self.view("ledger"), "choices": choices, "paused": False,
+                "binding": row.get("binding", row.get("data", {}).get("id"))}
+
+    def ledger_action(self, body):
+        action = body["action"]
+        with self.lock:
+            self.reconcile()
+            old = self.records.get("ledger")
+            if old and old.get("paused") and action != "resume":
+                return {**self.ledger.status(), **self.ledger_view()}
+            if "ledger" in self.busy:
+                raise LedgerError("LEDGER_LIMITED")
+            version = self.identity()
+            if not version:
+                raise LedgerError("LEDGER_AUTH_REQUIRED")
+            renewing = self.oauth and self.oauth.status()["authorization"] == "expired"
+            if action == "open" and not renewing and self.catalog_until > time() and self.catalog and old:
+                return {**self.ledger.status(), **self.ledger_view()}
+            if action == "report":
+                if not old or not body.get("binding") or body["binding"] != self.ledger_view()["binding"]:
+                    raise LedgerError("LEDGER_SELECTION_EXPIRED")
+                if time() < self.last_report + 0.6:
+                    raise LedgerError("LEDGER_LIMITED")
+                self.last_report = time()
+            self.busy.add("ledger")
+        try:
+            if action == "report":
+                result = self.ledger.report(old["selection"], body.get("section"), body.get("page"))
+                with self.lock:
+                    if self.records.get("ledger") is not old or self.identity() != version:
+                        raise LedgerError("LEDGER_SELECTION_EXPIRED")
+                    return result
+            with self.lock:
+                choice = self.catalog.get(body.get("id")) if isinstance(body.get("id"), str) else None
+            if action == "switch" and not choice:
+                raise LedgerError("LEDGER_SELECTION_EXPIRED")
+            target = choice[0] if choice else (old or {}).get("selection")
+            source = LedgerAccounts(token_getter=self.ledger._key)
+            rows = source.read({"action": "accounts"})["accounts"]
+            catalog = {a["id"]: (list(source._ids[a["id"]][1:3]),
+                                 {k: a[k] for k in ("name", "kind", "last_sync_at")}) for a in rows}
+            if not target and rows:
+                target = next(iter(catalog.values()))[0]
+            matches = [k for k, (s, _) in catalog.items() if s == target]
+            with self.lock:
+                if self.records.get("ledger") is not old or self.identity() != version:
+                    raise LedgerError("LEDGER_SELECTION_EXPIRED")
+                self.catalog, self.catalog_until = catalog, time()+600
+                if not rows and not old:
+                    return {**self.ledger.status(), **self.ledger_view()}
+                if len(matches) != 1:
+                    self.failed("ledger")
+                    raise LedgerError("LEDGER_SELECTION_EXPIRED")
+                if old and target == old.get("selection") and not self.due("ledger", 900):
+                    return {**self.ledger.status(), **self.ledger_view()}
+            if self.stop.wait(0.65):
+                raise LedgerError("LEDGER_UNAVAILABLE")
+            with self.lock:
+                if self.records.get("ledger") is not old or self.identity() != version:
+                    raise LedgerError("LEDGER_SELECTION_EXPIRED")
+            data = source.read({"action": "positions", "id": matches[0]})
+            with self.lock:
+                if self.records.get("ledger") is not old or self.identity() != version:
+                    raise LedgerError("LEDGER_SELECTION_EXPIRED")
+                self.save("ledger", {"version": version, "selection": target, "binding": uuid4().hex,
+                                     "data": data, "at": time()})
+                return {**self.ledger.status(), **self.ledger_view()}
+        except LedgerError:
+            with self.lock:
+                if action == "open" and self.records.get("ledger") is old and old:
+                    self.failed("ledger")
+            raise
+        finally:
+            with self.lock:
+                self.busy.discard("ledger")
+
     def choose(self, body):
         with self.lock:
             if body == {"action": "forget"}:
-                self.save("ledger")
+                self.catalog.clear()
+                self.save("ledger", {"paused": True})
                 return {}
-            if "ledger" in self.busy:
+            if self.records.get("ledger", {}).get("paused") or "ledger" in self.busy:
                 raise LedgerError("LEDGER_LIMITED")
             self.busy.add("ledger")
             previous = self.records.get("ledger")
@@ -188,7 +277,7 @@ class AccountCache:
         data = source.read({"action": "positions", "id": matches[0]})
         with self.lock:
             if self.records.get("ledger") is row and self.identity() == row["version"]:
-                self.save("ledger", {**row, "data": data, "at": time()})
+                self.save("ledger", {**row, "binding": row.get("binding", row["data"]["id"]), "data": data, "at": time()})
 
     def due(self, slot, interval):
         if slot in self.failures:
@@ -200,7 +289,7 @@ class AccountCache:
             accounts = self.reconcile()
             if ledger:
                 row = self.records.get("ledger")
-                if not row or "ledger" in self.busy or not self.due("ledger", 900):
+                if not row or row.get("paused") or "ledger" in self.busy or not self.due("ledger", 900):
                     return
                 self.busy.add("ledger")
             else:

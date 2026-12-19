@@ -1,6 +1,7 @@
 """Loopback-only, opt-in reads of synchronized HiThink Investment Ledger data."""
 from contextlib import closing
-from datetime import datetime, timezone
+from calendar import monthrange
+from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 from http.client import HTTPSConnection, HTTPException
 import json
@@ -14,7 +15,9 @@ from time import monotonic, time
 _HOST = "tzzb.10jqka.com.cn"
 _VERSION = "2025-06-18"
 _MAX = 256 * 1024
-_TOOLS = frozenset({"promptAccountSelection", "queryStockPosition"})
+_REPORTS = {"profit": "queryPnlSummary", "calendar": "queryDayCalendarSummary",
+            "history": "queryMoneyHistory", "closed": "queryClearedPosition"}
+_TOOLS = frozenset({"promptAccountSelection", "queryStockPosition", *_REPORTS.values()})
 _GROUPS = (("fund_key", "fundKey", "broker_synced"),
            ("rzrq_fund_key", "rzrqFundKey", "margin_synced"),
            ("manual_id", "manualId", "manual"))
@@ -157,6 +160,8 @@ class _MCP:
             payload = _decode(content[0]["text"])
         except (UnicodeError, ValueError, RecursionError, OverflowError):
             _fail()
+        if name in _REPORTS.values() and isinstance(payload, list):
+            return {"rows": payload}
         if not isinstance(payload, dict):
             _fail()
         return payload
@@ -198,6 +203,35 @@ class LedgerAccounts:
             _fail("LEDGER_AUTH_REQUIRED")
         return token
 
+    def report(self, selection, section, page):
+        if not isinstance(section, str) or section not in _REPORTS or type(page) is not int or not 1 <= page <= 120:
+            _fail("LEDGER_INVALID")
+        arg, upstream = selection
+        if arg not in {field for _, field, _ in _GROUPS} or not _ACCOUNT.fullmatch(upstream):
+            _fail("LEDGER_INVALID")
+        args = {field: upstream if field == arg else "" for _, field, _ in _GROUPS}
+        today = datetime.now(timezone(timedelta(hours=8))).date()
+        end = today
+        if section == "calendar":
+            month = today.year * 12 + today.month - page
+            start = today.replace(year=month//12, month=month%12+1, day=1)
+            end = start.replace(day=monthrange(start.year, start.month)[1])
+        else:
+            if section != "history":
+                end -= timedelta(days=30*(page-1))
+            start = end - timedelta(days=29)
+        if section == "closed":
+            args.update(openDate=str(start), closeDate=str(end), groupBy="stock")
+        else:
+            args.update(startDate=str(start), endDate=str(end))
+            if section == "history":
+                args.update(page=str(page), count="20")
+            else:
+                args.update(fundId="", custId="")
+        raw = self._rpc(self._key()).tool(_REPORTS[section], args)
+        return {**self.status(), "start": str(start), "end": str(end),
+                "entries": _entries(raw), "page": page}
+
     def read(self, body, *, selection=False):
         action = body.get("action")
         if action not in ("accounts", "positions") or set(body) != ({"action"} if action == "accounts" else {"action", "id"}):
@@ -230,6 +264,8 @@ class LedgerAccounts:
                         _fail()
                     for item in items:
                         if not isinstance(item, dict) or not isinstance(item.get("id"), (str, int)):
+                            _fail()
+                        if item.get("param", arg) != arg:
                             _fail()
                         upstream_id = str(item["id"])
                         if not _ACCOUNT.fullmatch(upstream_id):
@@ -265,3 +301,28 @@ class LedgerAccounts:
             return (result, [arg, upstream_id]) if selection else result
         finally:
             self._lock.release()
+
+
+def _entries(raw):
+    """Preserve provider field paths and units. Never forward account identifiers."""
+    entries = []
+
+    def visit(value, path):
+        if len(path) > 10 or len(entries) >= 6000:
+            _fail()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if not re.fullmatch(r"[\w.:%() /-]{1,64}", key) or re.search(
+                        "token|secret|password|account|fundkey|manualid|custid|fundid|授权|账号|密钥", key, re.I):
+                    continue
+                visit(child, path+[key])
+        elif isinstance(value, list):
+            for i, child in enumerate(value):
+                visit(child, path+[i+1])
+        elif value is None or isinstance(value, (int, str, bool)):
+            if len(str(value)) <= 160:
+                entries.append([path, value])
+    visit(raw, [])
+    if raw and not entries and not any(v == [] for v in raw.values()):
+        _fail()
+    return entries
