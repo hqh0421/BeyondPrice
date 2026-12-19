@@ -34,9 +34,12 @@ class AccountCache:
                     except (ValueError, TypeError, KeyError, RuntimeError):
                         continue
 
-    def save(self, slot, row=None, persist=True):
+    def save(self, slot, row=None, persist=True, *, disconnect_table=None):
         if self.vault.state == "ready" and (persist or slot in self.records):
             with closing(self.vault.connect()) as db, db:
+                if disconnect_table and db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (disconnect_table,)).fetchone():
+                    db.execute("DELETE FROM vault_hithink_ledger WHERE id=1")
                 if row is None or not persist:
                     db.execute("DELETE FROM account_cache WHERE slot=?", (slot,))
                 else:
@@ -244,6 +247,12 @@ class AccountCache:
 
     def choose(self, body):
         with self.lock:
+            if body == {"action": "disconnect"} and self.oauth:
+                if "ledger" in self.busy or self.vault.state != "ready":
+                    raise LedgerError("LEDGER_LIMITED")
+                self.oauth.disconnect(lambda table: self.save("ledger", {"paused": True}, disconnect_table=table))
+                self.catalog.clear()
+                return {}
             if body == {"action": "forget"}:
                 self.catalog.clear()
                 self.save("ledger", {"paused": True})

@@ -6,7 +6,7 @@
     public_ashare: [window.BPDisplay.copy('A 股公开备源'), window.BPDisplay.tr('腾讯 → 新浪 → 东方财富（仅报价/不复权日线/指数）','Tencent → Sina → Eastmoney (quotes, unadjusted daily prices and indices)'), window.BPDisplay.tr('备','B'), 'public_ashare_standby'],
     okx_public: [window.BPDisplay.copy('OKX 公共行情'), window.BPDisplay.copy('加密货币 · BTC/USDT 现货 K 线'), 'K', 'okx_public']
   };
-  const origins = {session:window.BPDisplay.copy('本次服务设置'), managed:window.BPDisplay.copy('部署端设置'), none:window.BPDisplay.copy('无启动配置')};
+  const origins = {vault:window.BPDisplay.tr('已加密保存','Saved encrypted'),session:window.BPDisplay.copy('本次服务设置'), managed:window.BPDisplay.copy('部署端设置'), none:window.BPDisplay.copy('无启动配置')};
   let requested = null;
   document.addEventListener('click', e => {
     const key=e.target.closest('[data-pref-target]')?.dataset.prefTarget;
@@ -24,7 +24,13 @@
       return '<article class="bp-pref-source"><button type="button" class="bp-pref-row" data-pref-open="'+key+'" aria-expanded="false" aria-controls="pref-'+key+'"><span class="bp-pref-mark" aria-hidden="true">'+mark+'</span><span class="bp-pref-identity"><strong>'+name+'</strong><small>'+desc+'</small></span><span class="bp-pref-tag" data-pref-origin="'+key+window.BPDisplay.copy('">状态待查</span><span class="bp-pref-chevron" aria-hidden="true">›</span></button><form hidden id="pref-')+key+'" data-pref-form="'+key+'" autocomplete="off"><p class="bp-pref-help">'+help+'</p><div class="bp-pref-fields">'+fields+window.BPDisplay.copy('</div><div class="bp-pref-actions"><button type="submit">保存')+(key==='hithink'?window.BPDisplay.copy('行情密钥'):key==='okx_public'||key==='public_ashare'?window.BPDisplay.copy('行情开关'):window.BPDisplay.copy('只读配置'))+window.BPDisplay.copy('</button><button type="button" data-pref-close>取消</button><button type="button" class="bp-pref-reset" data-pref-reset="')+key+window.BPDisplay.copy('">恢复启动配置</button></div><p class="bp-pref-help" data-pref-scope="')+key+'"></p></form></article>';
     };
     root.innerHTML=window.BPDisplay.copy('<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>行情来源</h2><p>选择来源，查看配置或更新密钥。</p></div><button type="button" data-pref-refresh>刷新状态</button></div>')+row('hithink')+row('public_ashare')+row('okx_public')+window.BPDisplay.copy('<details class="bp-pref-backup"><summary>备用来源与行情留存</summary><dl><div><dt>银河 · 盘中快照</dt><dd data-pref-galaxy>待查</dd></div><div><dt>BaoStock · 盘后日线</dt><dd data-pref-bao>待查</dd></div><div><dt>公开备源顺位</dt><dd data-pref-public-order>待查</dd></div><div><dt>行情留存</dt><dd data-pref-capture>待查</dd></div></dl></details></section><div class="bp-pref-footer"><p>密钥不会回显或存入浏览器。此处更改在刷新后保留，重启服务后恢复部署端设置。</p><p data-pref-status role="status" aria-live="polite"></p></div>');
-    const status=q('[data-pref-status]');
+    const status=q('[data-pref-status]'),tr=window.BPDisplay.tr;
+    q('.bp-pref-footer p').textContent=tr('密钥不回显，空白表示未输入新值。临时设置重启后失效，届时优先恢复已加密保存的配置。','Keys are never shown. Blank means no new input. Temporary overrides expire on restart, restoring saved settings first.');
+    const choice=document.createElement('select');
+    choice.name='storage';choice.required=true;
+    choice.setAttribute('aria-label',tr('密钥保管方式','Credential storage'));
+    q('#pref-hithink .bp-pref-fields').append(choice);
+    q('#pref-hithink [data-pref-reset]').textContent=tr('清除本地密钥并恢复启动配置','Delete local key and restore deployment settings');
     function announce(msg,bad=false){status.textContent=msg;status.dataset.error=String(bad);}
     function controls(){
       root.setAttribute('aria-busy',String(busy));
@@ -49,13 +55,15 @@
       if(focus&&key) q('[data-pref-open="'+key+'"]').focus({preventScroll:true});
     }
     function paint(d){
-      if(d?.volatile!==true||!d.origins||!Object.values(providers).every(v=>typeof d[v[3]]==='boolean')||typeof d.market_capture!=='boolean')throw Error();
+      if(typeof d?.volatile!=='boolean'||!d.origins||!Object.values(providers).every(v=>typeof d[v[3]]==='boolean')||typeof d.market_capture!=='boolean')throw Error();
       info=d;ready=true;
+      const available=d.vault_state==='ready';
+      choice.replaceChildren(new Option(available?tr('加密保存到本机','Save encrypted locally'):d.vault_state==='locked'?tr('已锁定，无法持久保存','Locked, cannot persist'):tr('未启用加密保存','Encrypted storage unavailable'),available?'vault':'',true,true),new Option(tr('仅本次服务（重启失效）','Until restart'),'session'));
       for(const [key,v] of Object.entries(providers)){
         const on=d[v[3]],origin=Object.hasOwn(origins,d.origins[key])?d.origins[key]:'none',tag=q('[data-pref-origin="'+key+'"]');
         tag.textContent=(key==='okx_public'||key==='public_ashare')?(on?window.BPDisplay.copy('已启用'):window.BPDisplay.copy('未启用')):(on?window.BPDisplay.copy('已配置，未验证'):window.BPDisplay.copy('未配置'));tag.dataset.on=String(on);
         q('[data-pref-scope="'+key+'"]').textContent=window.BPDisplay.copy('配置来源：')+origins[origin]+window.BPDisplay.copy('。保存仅更新本地服务，不代表上游已连通。');
-        q('[data-pref-reset="'+key+'"]').dataset.active=String(origin==='session');
+        q('[data-pref-reset="'+key+'"]').dataset.active=String(origin==='session'||origin==='vault');
       }
       q('#pref-okx_public [name=enabled]').checked=d.okx_public;
       q('#pref-public_ashare [name=enabled]').checked=d.public_ashare_standby;
@@ -87,7 +95,7 @@
       if(b.hasAttribute('data-pref-refresh'))void update();
       else if(b.dataset.prefOpen)show(opened===b.dataset.prefOpen?null:b.dataset.prefOpen);
       else if(b.hasAttribute('data-pref-close')){const last=opened;show(null);q('[data-pref-open="'+last+'"]').focus();}
-      else if(b.dataset.prefReset&&ready){void update({action:'reset_'+b.dataset.prefReset});}
+      else if(b.dataset.prefReset&&ready){if(b.dataset.prefReset==='hithink'&&!window.confirm(tr('删除本机保存和临时输入的行情密钥？部署提供的密钥不受影响。','Delete saved and temporary market keys? Deployment keys are unaffected.')))return;void update({action:'reset_'+b.dataset.prefReset});}
     });
     root.addEventListener('keydown',e=>{if(e.key==='Escape'&&opened&&!busy){e.preventDefault();const id=opened;show(null);q('[data-pref-open="'+id+'"]').focus();}});
     root.addEventListener('submit',e=>{
@@ -95,7 +103,7 @@
       const passwords=[...f.querySelectorAll('input[type=password]')];
       const invalid=passwords.find(i=>!i.value.trim());if(invalid){invalid.focus();announce(window.BPDisplay.copy('请填写有效的密钥字段。'),true);return;}
       const v=new FormData(f),k=f.dataset.prefForm;
-      const payload=k==='hithink'?{action:'set_hithink',key:v.get('key').trim()}:k==='public_ashare'?{action:'set_public_ashare',enabled:v.has('enabled')}:{action:'set_okx_public',enabled:v.has('enabled')};
+      const payload=k==='hithink'?{action:'set_hithink',storage:v.get('storage'),key:v.get('key').trim()}:k==='public_ashare'?{action:'set_public_ashare',enabled:v.has('enabled')}:{action:'set_okx_public',enabled:v.has('enabled')};
       passwords.forEach(i=>i.value='');void update(payload);
     });
     show(requested,!!requested);requested=null;void update();

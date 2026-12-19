@@ -65,7 +65,7 @@
       if(!session&&!encrypted){fields.api_key.value='';error('api_key');}
       q('[data-model-key-state]').textContent=fields.credential.value==='environment'?
         t('部署侧密钥只用于已指定的可信地址，不会显示。','Deployment key is used only for its pinned trusted endpoint and is never shown.') :
-        encrypted?(vaultState==='ready'?t('密钥经加密保存在本机，可在重启后恢复。更换接口、类型或模型时须重新录入。','The encrypted key survives restarts. Re-enter it if the endpoint, API type, or model changes.'):t('本机加密库未启用或无法解锁；已保存的密钥不会被显示。','The local vault is unavailable or locked. Saved keys are never displayed.')):
+        encrypted?(vaultState==='ready'?t('保存时在本机加密，重启可恢复。已存密钥不回填。更换接口、类型或模型时须重新录入。','Saved keys survive restarts and are never shown. Re-enter it if the endpoint, API type, or model changes.'):t('本机加密库未启用或无法解锁；已保存的密钥不会被显示。','The local vault is unavailable or locked. Saved keys are never displayed.')):
         session?t('密钥不写入磁盘或浏览器。更换地址或模型后需重新录入。','The key is not stored on disk or in the browser. Re-enter it when changing the endpoint or model.') :
         t('适用于无需密钥的服务。','Use with a service that does not require a key.');
       if(active()?.credential===fields.credential.value&&fields.credential.value!=='none')
@@ -98,7 +98,7 @@
       selected=id;const p=active();
       q('[data-model-editor-title]').textContent=p?t('编辑模型','Edit model'):t('添加模型','Add model');
       fields.label.value=p?.label??'';fields.provider.value=p?.provider??'openai_compatible';fields.endpoint.value=p?.endpoint??'';fields.model.value=p?.model??'';
-      fields.credential.value=p?.credential??'none';fields.api_key.value='';
+      fields.credential.value=p?.credential??(vaultState==='ready'?'vault':'none');fields.api_key.value='';
       for(const k of ['label','model','endpoint','api_key'])error(k);
       cards();controls();
     }

@@ -22,7 +22,9 @@
   forget.type='button';forget.hidden=true;
   const resume=el('button',t('恢复自动更新','Resume updates'));resume.type='button';resume.hidden=true;
   actions.append(wrap);
-  if(!portfolio)actions.append(forget,resume);
+  const disconnect=el('button',t('断开本机授权','Disconnect locally'));
+  disconnect.type='button';disconnect.hidden=true;
+  if(!portfolio)actions.append(forget,resume,disconnect);
   const freshness=el('p',undefined,'conn-status');
   const tabs=el('div',undefined,'conn-actions'),extra=el('div',undefined,'conn-results');
   const sections={positions:t('当前持仓','Positions'),profit:t('区间收益','Period returns'),calendar:t('每日盈亏','Daily P&L'),closed:t('清仓记录','Closed positions'),history:t('资金交易流水','Transactions')};
@@ -334,6 +336,7 @@
    try{
     const d=await ask('read',{action,id});
     if(!node.isConnected)return;
+    if(action==='disconnect'){apply({paused:true});message.textContent=t('已删除本机授权和快照。','Local authorization and snapshot deleted.');void lookup();return;}
     apply(action==='forget'?{paused:true}:d);
     message.textContent=d.snapshot||d.paused||action==='forget'?'':t('未找到股票账本。','No stock ledgers found.');
    }catch(e){
@@ -343,6 +346,7 @@
     if(action==='open'&&binding)freshness.textContent=t('更新失败，正在显示上次保存的账本。','Refresh failed. Showing the last saved ledger.');
    }finally{pending=false;controls();}
   }
+  disconnect.onclick=()=>{if(confirm(t('删除本机授权和快照并停止更新？如需撤销上游授权，请前往同花顺。','Remove local tokens and snapshot and stop updates? Revoke provider access separately at HiThink.')))void update('disconnect');};
   forget.onclick=()=>void update('forget');
   resume.onclick=()=>void update('resume');
   selector.onchange=()=>void update('switch',selector.value);
@@ -364,6 +368,7 @@
    LEDGER_LIMITED:t('读取太频繁，请稍后重试。','Too many requests. Try again shortly.'),
   };
   function controls(){
+   disconnect.disabled=pending||authBusy||statusBusy;
    forget.disabled=pending;
    resume.disabled=!configured||pending||authBusy;
 
@@ -395,12 +400,13 @@
    authMode=['not_connected','pending','connected','expired','error'].includes(d.authorization)?d.authorization:'not_connected';
    const renewable=authMode==='expired'&&d.can_refresh===true;
    configured=authMode==='connected'||renewable||(d.configured===true&&(!authAvailable||authMode==='not_connected'));
+   disconnect.hidden=!authAvailable||!['connected','expired','pending'].includes(authMode);
    authPanel.hidden=!authAvailable;
    authorize.textContent=['connected','expired'].includes(authMode)?t('重新授权','Authorize again'):t('连接同花顺','Connect HiThink');
    const states={
     not_connected:t('固定连接：同花顺投资账本。连接时请在同花顺页面确认只读授权。','Fixed connection: HiThink Investment Ledger. Confirm read-only access on HiThink.'),
     pending:t('等待同花顺授权。完成后返回这里，也可以手动检查连接状态。','Waiting for HiThink authorization. Return here afterward, or check the connection manually.'),
-    connected:t('投资账本已授权。已开启只读访问。','Ledger authorized. Read-only access enabled.'),
+    connected:t('投资账本已授权，凭据已加密保存。只读访问。','Ledger authorized. Credentials encrypted locally. Read-only access.'),
     expired:t('账本授权已过期，请重新授权。','Ledger authorization expired. Authorize again.'),
     error:t('未完成账本授权，请重新发起连接。','Ledger authorization did not complete. Try connecting again.'),
    };
