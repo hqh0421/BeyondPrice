@@ -3,7 +3,7 @@
   const endpoint = '/api/v1/live/settings';
   const providers = {
     hithink: [window.BPDisplay.copy('同花顺'), window.BPDisplay.copy('A 股行情与研究数据'), 'A', 'hithink_market'],
-    public_ashare: [window.BPDisplay.copy('A 股公开备源'), window.BPDisplay.copy('腾讯 → 新浪 → 东方财富（仅报价/不复权日线/指数）'), '备', 'public_ashare_standby'],
+    public_ashare: [window.BPDisplay.copy('A 股公开备源'), window.BPDisplay.tr('腾讯 → 新浪 → 东方财富（仅报价/不复权日线/指数）','Tencent → Sina → Eastmoney (quotes, unadjusted daily prices and indices)'), window.BPDisplay.tr('备','B'), 'public_ashare_standby'],
     okx_public: [window.BPDisplay.copy('OKX 公共行情'), window.BPDisplay.copy('加密货币 · BTC/USDT 现货 K 线'), 'K', 'okx_public']
   };
   const origins = {session:window.BPDisplay.copy('本次服务设置'), managed:window.BPDisplay.copy('部署端设置'), none:window.BPDisplay.copy('无启动配置')};
@@ -62,7 +62,7 @@
       q('[data-pref-galaxy]').textContent=d.galaxy_quote_standby_configured===true?window.BPDisplay.copy('已配置本机目录；须校验快照时间'):window.BPDisplay.copy('未启用');
       q('[data-pref-bao]').textContent=d.baostock_daily===true?window.BPDisplay.copy('已配置本机档案；须校验标的和日期'):window.BPDisplay.copy('未配置本机档案');
       const order=d.public_ashare_order?.a_daily;
-      q('[data-pref-public-order]').textContent=Array.isArray(order)?order.join(' → '):window.BPDisplay.copy('腾讯 → 新浪 → 东方财富');
+      q('[data-pref-public-order]').textContent=Array.isArray(order)?order.map(v=>window.BPDisplay.copy(({'Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'})[v]||window.BPDisplay.tr('未知','Unknown'))).join(' → '):window.BPDisplay.tr('腾讯 → 新浪 → 东方财富','Tencent → Sina → Eastmoney');
       q('[data-pref-capture]').textContent=d.market_capture?window.BPDisplay.copy('部署端已启用'):window.BPDisplay.copy('未启用');
     }
     async function update(payload){

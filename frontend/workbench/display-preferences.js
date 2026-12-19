@@ -16,6 +16,9 @@
  }
  const tr=(zh,en)=>prefs.language==='en-US'?en:zh;
  const strings={
+ "启用 A 股公开备源链（腾讯 → 新浪 → 东财）":"Enable A-share backup quotes (Tencent → Sina → Eastmoney)",
+ "公开备源顺位":"Backup source order",
+ "免密钥、仅在主源未配置/限流/暂不可用时按稳定性自动切换；不提供财报、公告或持仓。":"No key required. Switches when the primary source is unavailable, rate-limited or unconfigured. Excludes filings, announcements and holdings.",
  "AI 投研": "AI Research",
  "标的档案": "Instrument Profile",
  "观察清单": "Watchlist",

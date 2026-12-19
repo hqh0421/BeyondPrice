@@ -417,7 +417,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const pub=Object.hasOwn(pubNames,v.source);
   const sourceText=v.product==='SPOT'?window.BPDisplay.copy('OKX 官方公开行情'):v.source==='BaoStock'?'BaoStock':galaxy?window.BPDisplay.copy('银河 · AmazingData'):pub?window.BPDisplay.copy(pubNames[v.source]):window.BPDisplay.copy('同花顺 Financial-API');
   const reasonText=v.fallback_reason==='HITHINK_RATE_LIMIT'?window.BPDisplay.copy('主源限流'):v.fallback_reason==='HITHINK_NOT_CONFIGURED'?window.BPDisplay.copy('主源未配置'):window.BPDisplay.copy('主源暂不可用');
-  const targetText=galaxy?window.BPDisplay.copy('银河同标的盘中快照'):pub?window.BPDisplay.copy(pubNames[v.source])+'（公开备源）':window.BPDisplay.copy(' BaoStock 同标的不复权历史日线');
+  const targetText=galaxy?window.BPDisplay.copy('银河同标的盘中快照'):pub?window.BPDisplay.copy(pubNames[v.source])+window.BPDisplay.tr('（公开备源）',' (public backup)'):window.BPDisplay.copy(' BaoStock 同标的不复权历史日线');
   return window.BPDisplay.copy('<p class="sub">来源：')+sourceText+(v.source==='BaoStock'?window.BPDisplay.copy(' · 本机文件取数时间 '):window.BPDisplay.copy(' · 获取于 '))+esc(stamp(v.received_at??v.retrieved_at))+(galaxy||pub&&v.symbol_time?window.BPDisplay.copy(' · 行情时间 ')+esc(stamp(v.symbol_time)):v.provider_batch_at?window.BPDisplay.copy(' · 提供商批次 ')+esc(stamp(v.provider_batch_at)):'')+'</p>'+
    (v.fallback_source==='provider_failover'?'<p class="official-warn" role="status">'+reasonText+window.BPDisplay.copy('，已切到')+targetText+'。</p>':'')+
    (stale(v)?'<p class="official-warn">'+(v.fallback_source==='last_good_memory'?window.BPDisplay.copy('同一标的的上次官方数据，非实时'):window.BPDisplay.copy('最近闭合 K 线已偏旧，非实时'))+'</p>':'');
