@@ -127,6 +127,7 @@ window.MakeAIResearch=function(){
   if(code&&/MODEL.*(?:NOT_CONFIGURED|INVALID|MISSING|UNAVAILABLE)|PROFILE/.test(code))return t('没有收到可用的模型回复。问题已保留，未自动重试。','No usable model reply was received. Your question was kept and was not retried.');
   if(code==='AI_RESEARCH_INVALID_RESULT')return t('模型返回了内容，但未通过本机报告校验。结果未保存，建议先核对用量。','The model returned content, but the report failed local validation. It was not saved; check usage before resending.');
   if(code&&/EVIDENCE|NO_DATA/.test(code))return t('没有取得所需的公开依据，未生成报告。','No verifiable public evidence was available. No report was generated.');
+  if(code==='AI_RESEARCH_STORAGE_FULL')return t('本机投研存储已满，未调用模型。','Local research storage is full. No model was called.');
   if(code&&/LIMIT|BUSY/.test(code))return t('研究暂时繁忙，请稍后再试。','Research is busy. Please try again later.');
   return t('未获得可核对的报告。之前的研究仍可查看。','No verifiable report was returned. Earlier reports remain available.');
  }
@@ -301,16 +302,31 @@ window.MakeAIResearch=function(){
   if(s.previewFrame)return;
   s.previewFrame=requestAnimationFrame(()=>{s.previewFrame=0;drawPending(s);});
  }
+ function setFreeReport(s,row){
+  if(s.freeReport&&s.freeReport.id!==row.id)s.openReports.unshift(s.freeReport);
+  s.openReports=s.openReports.filter(item=>item.id!==row.id).slice(0,15);
+  s.freeReport=row;
+ }
  function history(s){
   const box=transcriptScroller(s),top=box.scrollTop,follow=s.jumpLatest||nearLatest(box);
+  const scrollEdge=box.getBoundingClientRect().top;
+  const anchor=follow?null:[...s.history.querySelectorAll('[data-research-id]')].find(row=>row.getBoundingClientRect().bottom>scrollEdge);
+  const anchorTop=anchor?.getBoundingClientRect().top;
   s.jumpLatest=false;
-  const focusedId=s.history.contains(document.activeElement)?document.activeElement.dataset.researchId:null;
+  const active=document.activeElement;
+  const selected=s.history.contains(active)?active.closest('[data-research-id]'):null;
+  const focusable='a,button,summary,[tabindex]';
+  const focusIndex=selected===active?-1:selected?[...selected.querySelectorAll(focusable)].indexOf(active):-1;
+  const openDetails=new Map([...s.history.querySelectorAll('[data-research-id]')].map(row=>[
+   row.dataset.researchId,[...row.querySelectorAll('details')].map(detail=>detail.open),
+  ]));
   s.history.replaceChildren();
-  const earlier=s.items.filter(row=>row.id!==s.latest?.id);
-  if(s.selectedReport&&s.selectedReport.id!==s.latest?.id&&!earlier.some(row=>row.id===s.selectedReport.id))earlier.push(s.selectedReport);
+  const earlier=[...new Map([...s.openReports,...s.items].map(row=>[row.id,row])).values()]
+   .filter(row=>row.id!==s.latest?.id&&row.id!==s.freeReport?.id);
+  if(s.selectedReport&&s.selectedReport.id!==s.latest?.id&&s.selectedReport.id!==s.freeReport?.id&&!earlier.some(row=>row.id===s.selectedReport.id))earlier.push(s.selectedReport);
   const records=earlier.slice(0,15);
   const target=(historySelection?.symbol===s.symbol?earlier.find(row=>row.id===historySelection.id):null)||s.selectedReport;
-  if(target&&target.id!==s.latest?.id&&!records.some(row=>row.id===target.id))records.push(target);
+  if(target&&target.id!==s.latest?.id&&target.id!==s.freeReport?.id&&!records.some(row=>row.id===target.id))records.push(target);
   records.reverse();
   const emptyState=!records.length&&!s.latest&&!s.freeReport&&!s.pendingQuestion&&!s.failedTurn;
   s.section.classList.toggle('bp-chat-welcome',emptyState);
@@ -322,7 +338,7 @@ window.MakeAIResearch=function(){
   if(s.errorHistory)s.history.append(el('p',t('暂时无法读取本机历史。','Local history is temporarily unavailable.'),'sub'));
   if(records.length){
    const archived=el('div',null,'bp-research-sessions');
-   archived.append(el('p',t('本标的历史研究 · 每条独立生成','Earlier research for this instrument · independent requests'),'bp-chat-response-meta'));
+   archived.append(el('p',t('此前的研究 · 每条独立生成','Earlier research · independent requests'),'bp-chat-response-meta'));
    for(const row of records)archived.append(report(s,row));
    s.history.append(archived);
   }
@@ -344,10 +360,21 @@ window.MakeAIResearch=function(){
    failure.append(el('p',s.failedTurn.question,'bp-chat-user'),failedMessage);
    s.history.append(failure);
   }
-  if(focusedId&&current===s)[...s.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===focusedId)?.focus({preventScroll:true});
+  for(const row of s.history.querySelectorAll('[data-research-id]')){
+   const state=openDetails.get(row.dataset.researchId);
+   if(state)[...row.querySelectorAll('details')].forEach((detail,i)=>{if(state[i]!==undefined)detail.open=state[i];});
+   if(current===s&&selected?.dataset.researchId===row.dataset.researchId){
+    const target=row.querySelectorAll(focusable)[focusIndex]??row;
+    target.focus({preventScroll:true});
+   }
+  }
   if(s.section.isConnected){
    const currentBox=transcriptScroller(s);
    currentBox.scrollTop=follow?currentBox.scrollHeight:top;
+   if(anchor&&currentBox===box){
+    const replacement=[...s.history.querySelectorAll('[data-research-id]')].find(row=>row.dataset.researchId===anchor.dataset.researchId);
+    if(replacement)currentBox.scrollTop+=replacement.getBoundingClientRect().top-anchorTop;
+   }
    latestState(s);
   }
   revealHistory(s);
@@ -363,7 +390,7 @@ window.MakeAIResearch=function(){
   historyDrawer??=window.MakeResearchHistory?.({onSelect:row=>{
    if(!row||!(ticker.test(row.symbol)||unscopedSymbol(row.symbol))||!normalized(row,row.symbol))return;
    if(unscopedSymbol(row.symbol)&&current){
-    const active=current;active.freeReport=row;history(active);
+    const active=current;setFreeReport(active,row);history(active);
     const item=[...active.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===row.id);
     item?.focus({preventScroll:true});item?.scrollIntoView({block:'nearest'});
     return;
@@ -408,7 +435,7 @@ window.MakeAIResearch=function(){
  }
  function showTurn(s,row){
   if(!(ticker.test(row?.symbol??'')||unscopedSymbol(row?.symbol))||!normalized(row,row.symbol))throw fail('INVALID_RESPONSE');
-  s.failedTurn=null;s.freeReport=row;s.pendingQuestion='';s.previewText='';
+  s.failedTurn=null;setFreeReport(s,row);s.pendingQuestion='';s.previewText='';
   s.status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Partial reply saved. No continuation was sent.'):t('已找到这次研究的结果。','This research result was recovered.');
   history(s);
  }
@@ -481,7 +508,7 @@ window.MakeAIResearch=function(){
   const recoverButton=button(t('查询上次结果','Check last request'),'bp-chat-utility');
   const dismissButton=button(t('不再等待','Stop waiting'),'bp-chat-utility');
   turnActions.append(recoverButton,dismissButton);
-  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,turnActions,profileState:'loading',items:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
+  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,turnActions,profileState:'loading',items:[],openReports:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
@@ -585,7 +612,11 @@ window.MakeAIResearch=function(){
     showTurn(s,row);clearTurn(turnId);
     status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Saved the partial reply without automatically continuing.'):t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
    }catch(err){
-    if(turnId&&pendingId===turnId){
+    if(turnId&&pendingId===turnId&&['AI_RESEARCH_INVALID','AI_RESEARCH_BUSY','AI_RESEARCH_STORAGE_FULL','CROSS_ORIGIN','INVALID_BODY'].includes(err?.code)){
+     // Explicit admission rejection is not an unknown-billing transport failure.
+     clearTurn(turnId);s.failedTurn={question:value,message:message(err)};
+     status.textContent=t('未发起模型调用，草稿已保留。','No model call was made. Draft kept.');
+    }else if(turnId&&pendingId===turnId){
      const done=await recoverTurn(s,turnId);
      if(done&&s.freeReport&&!s.failedTurn&&question.value.trim()===value)question.value='';
      if(!done)s.previewStage='disconnected';
