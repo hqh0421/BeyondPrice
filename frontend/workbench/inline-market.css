@@ -50,14 +50,25 @@
 .bp-research-failure p{margin-top:3px}
 .bp-research-incomplete{padding:7px 9px;border:1px solid #ded5ce;border-radius:6px;background:#faf6f3;color:#62534b;font-size:12px}
 .bp-chat-turn-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-/* Keep the tick rail outside the transcript's scroll box and the composer. */
+/* The rail belongs to the workspace gutter, not the centered transcript column. */
+.bp-chat-workspace{container:bp-research / inline-size}
 .bp-chat-reading{flex:1;display:flex;min-width:0;min-height:0;width:100%;margin-inline:auto}
 .bp-chat-welcome .bp-chat-reading{flex:0 0 auto}
 .bp-chat-reading .bp-chat-transcript{min-width:0}
-.bp-chat-reading.bp-chat-has-turn-rail{display:grid;width:min(100%,852px);grid-template-columns:36px minmax(0,780px) 36px}
+.bp-chat-reading.bp-chat-has-turn-rail{display:grid;width:min(100%,780px);grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px}
 .bp-chat-has-turn-rail .bp-chat-transcript{width:100%}
-@media(max-width:840px),(max-height:540px){
- .bp-chat-reading.bp-chat-has-turn-rail{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px;width:min(100%,780px)}
+.bp-chat-has-turn-rail .bp-turn-rail{align-self:stretch}
+.bp-chat-has-turn-rail :is(.bp-turn-rail-ticks,.bp-turn-rail-preview){display:none}
+.bp-chat-has-turn-rail .bp-turn-rail-select{display:block;min-height:34px;max-width:100%;padding:4px 8px;border:1px solid var(--line,#dde1dd);border-radius:7px;background:var(--paper,#fff);color:inherit;font:inherit;font-size:12px;text-overflow:ellipsis}
+.real-desktop #workarea #body:has(>.bp-chat-workspace){--bp-chat-page-padding:clamp(12px,2.2vw,30px)}
+@media(min-width:841px) and (min-height:541px){
+ @container bp-research (min-width:876px){
+  .bp-chat-reading.bp-chat-has-turn-rail{display:flex;width:100%;gap:0}
+  .bp-chat-has-turn-rail .bp-chat-transcript{flex:0 1 780px;width:min(100%,780px)}
+  .bp-chat-has-turn-rail .bp-turn-rail{position:absolute;inset-inline-start:calc(12px - var(--bp-chat-page-padding,12px));top:50%;transform:translateY(-50%);width:36px}
+  .bp-chat-has-turn-rail :is(.bp-turn-rail-ticks,.bp-turn-rail-preview){display:block}
+  .bp-chat-has-turn-rail .bp-turn-rail-select{display:none}
+ }
 }
 @media(max-height:540px){.bp-chat-reading.bp-chat-has-turn-rail{grid-template-rows:auto auto}}
 /* The transcript owns scrolling during a conversation. The composer is never an overlay. */

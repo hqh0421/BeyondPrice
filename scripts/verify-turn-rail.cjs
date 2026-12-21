@@ -16,7 +16,7 @@ const server=createServer((req,res)=>{
   res.setHeader('content-type','text/html; charset=utf-8');
   return res.end('<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'+
     files.filter(f=>f.endsWith('.css')).map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')+
-    '<style>body{margin:0}#body{height:calc(100vh - 40px);overflow:auto;padding:8px;box-sizing:border-box}</style>'+
+    '<style>body{margin:0}#body{height:calc(100vh - 40px);overflow:auto;padding:8px;box-sizing:border-box}@media(min-width:841px){body{padding-left:216px}}</style>'+
     '<body><button id="hist">历史对话</button><main id="body"><div class="bp-chat-workspace"></div></main>'+
     files.filter(f=>f.endsWith('.js')).map(f=>'<script src="/'+f+'"></script>').join('')+'<script src="/run.js"></script></body></html>');
  }
@@ -41,6 +41,16 @@ const wait=async check=>{for(let i=0;i<150;i++){if(check())return;await new Prom
  invariant(ticks.length===5&&select.options.length===5,'exact loaded turns');
  const mobile=new URL(location.href).searchParams.has('mobile');
  invariant(mobile===(getComputedStyle(select).display!=='none'),'mobile mode');
+ const composer=q('.bp-chat-composer'),section=q('.bp-ai-research');
+ if(mobile){
+  invariant(nav.getBoundingClientRect().bottom<=area.getBoundingClientRect().top+1,'chooser stays above the transcript');
+ }else{
+  const r=nav.getBoundingClientRect(),a=area.getBoundingClientRect(),w=section.getBoundingClientRect();
+  invariant(Math.abs(r.left-w.left)<2,'rail is aligned with the workspace left edge');
+  invariant(r.right+12<a.left,'rail leaves space before the transcript');
+  invariant(Math.abs((r.top+r.bottom-w.top-w.bottom)/2)<2,'rail is centered on the workspace height');
+  invariant(Math.abs(a.left-composer.getBoundingClientRect().left)<2,'transcript and composer stay aligned');
+ }
  if(mobile){select.value='0';select.dispatchEvent(new Event('change'));}else{
   ticks[1].focus();
   invariant(q('.bp-turn-rail-preview strong').textContent==='问题 2','question preview');
@@ -80,6 +90,6 @@ function run(port,size,mobile){
  });
 }
 server.listen(0,'127.0.0.1',async()=>{
- try{const {port}=server.address();await run(port,'1440,900',false);await run(port,'390,760',true);}
+ try{const {port}=server.address();await run(port,'1440,900',false);await run(port,'1024,760',true);await run(port,'390,760',true);}
  catch(e){console.error(e);process.exitCode=1;}finally{server.close();}
 });
