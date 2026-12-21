@@ -151,7 +151,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   corpRound++;corporateRequest?.abort();corporateRequest=null;
   if(clear){corpResults={};corpStarted=false;corpMode='annual';}
  }
- const stop=()=>{autoQuote?.abort();autoQuote=null;derivativesRequest?.abort();derivativesRequest=null;derivativesResult=null;round++;request?.abort();request=null;loading=false;results={};report=false;};
+ const stop=()=>{stopMinutePoll();autoQuote?.abort();autoQuote=null;derivativesRequest?.abort();derivativesRequest=null;derivativesResult=null;round++;request?.abort();request=null;loading=false;results={};report=false;};
  const name=()=>kind==='crypto'?window.BPDisplay.copy('OKX · BTC/USDT 现货'):(symbol?displayName(symbol):window.BPDisplay.copy('A 股'));
  const currency=()=>kind==='crypto'?'USDT':'CNY';
  const usable=x=>x!==''&&x!==null&&x!==undefined&&Number.isFinite(Number(x))&&Number(x)>0;
@@ -608,9 +608,29 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    }
   }finally{if(autoQuote===ctl)autoQuote=null;}
  }
- // Refresh only the single selected stock; board manages indices and public crypto.
+ // Refresh only the active detail; overview owns its own index and crypto snapshots.
+ let minutePoll=null;
+ function stopMinutePoll(){minutePoll?.abort();minutePoll=null;}
+ async function pollCryptoMinute(){
+  if(page()!=='market'||marketSection!=='instrument'||document.hidden||kind!=='crypto'||
+     btcPeriod!=='1m'||loading||minutePoll||body.querySelector('.bp-price-chart:hover, [data-market-interaction]:focus-within'))return;
+  const before=results.btc_spot_1m?.data, ctl=minutePoll=new AbortController(), version=round;
+  try{
+   const next=await one('btc_spot_1m','',ctl.signal);
+   if(ctl.signal.aborted||version!==round||page()!=='market'||marketSection!=='instrument'||document.hidden)return;
+   if(next.data){
+    if(next.data.latest_closed_at!==before?.latest_closed_at||next.data.freshness!==before?.freshness){
+     results={...results,btc_spot_1m:next};paint();
+    }
+   }else if(before&&before.freshness!=='stale'){
+    results={...results,btc_spot_1m:{data:{...before,freshness:'stale',fallback_source:'last_good_memory'},error:next.error}};
+    paint();
+   }
+  }finally{if(minutePoll===ctl)minutePoll=null;}
+ }
  setInterval(pollMarketQuote,60000);
- document.addEventListener('visibilitychange',()=>{if(document.hidden)autoQuote?.abort();});
+ setInterval(pollCryptoMinute,60000);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){autoQuote?.abort();stopMinutePoll();}});
  document.addEventListener('bp:market-select-btc',()=>{
   if(page()!=='market')return;
   if(kind!=='crypto'){select('BTC-USDT');marketSection='instrument';rerender();}
@@ -621,7 +641,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const {group,key}=e.detail;
   if(group==='market'){
    marketSection=key;
-   if(key!=='instrument')autoQuote?.abort();
+   if(key!=='instrument'){autoQuote?.abort();stopMinutePoll();}
    else{
     if(ensureMarketSelection()){drawMarket();body.querySelector('#market-tab-instrument')?.focus({preventScroll:true});}
     if(!loading&&!Object.keys(results).length)load();
@@ -637,7 +657,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
 
  function draw(){
   const p=page();
-  if(p!=='market'){autoQuote?.abort();autoQuote=null;}
+  if(p!=='market'){autoQuote?.abort();autoQuote=null;stopMinutePoll();}
   if(!corpPage()){if(corporateRequest)stopCorporate(true);resetFiling();}
   if(!baoPage()&&baoRequest)stopBao(true);
   if(p==='watch'){
