@@ -25,3 +25,5 @@
 语音是可选层：用 `Dockerfile.voice` 从常规 BeyondPrice 镜像构建，提供命名构建上下文 `voice_wheels`（与 `docker/voice-requirements.lock` 对应的 Linux amd64 Python 3.12 wheels）。构建安装时不用联网。启动时加 `compose.voice.yaml`，将 `BP_VOICE_HOST_MODEL_DIR` 指向经核验的 SenseVoice 模型目录（含 `model.int8.onnx` 和 `tokens.txt`），只读挂到同一个工作台容器。普通镜像不装语音依赖；引擎不可用时不会请求麦克风权限。
 
 实时预览再加 `compose.voice-stream.yaml`，将 `BP_VOICE_HOST_STREAM_MODEL_DIR` 指向经核验的[中英 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7) 目录，按容器约定命名为 `encoder.int8.onnx`、`decoder.onnx`、`joiner.int8.onnx` 和 `tokens.txt`；只挂载本机只读权重，不纳入代码仓库。先核验 `/api/v1/ai-voice/status` 的 `stream_available`，再用真实录音检查停录前出现预览。
+
+点正文中的证据编号可打开并定位到这条回答当时保存的资料。查到但未引用的材料单独折叠；重新打开历史不会查询行情或重新生成。引用只标识来源，不代表结论通过事实核验。

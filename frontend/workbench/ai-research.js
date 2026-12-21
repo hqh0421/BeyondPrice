@@ -134,16 +134,47 @@ window.MakeAIResearch=function(){
   d.append(el('p',[t('AI 研究员','Research assistant'),scope,row.model,when].filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
   if(row.incomplete===true)d.append(el('p',t('回复未完成：模型达到了输出上限。以下为已收到的正文。','Incomplete reply: the model reached its output limit. Only the text received so far is shown.'),'bp-research-incomplete'));
   const answer=el('div',null,'bp-research-answer');
-  for(const line of row.answer.split(/\r?\n/).slice(0,180))if(line.trim())answer.append(el('p',line));
+  const factsById=new Map();
+  for(const fact of row.evidence.slice(0,20)){
+   if(fact&&/^E[0-9]{1,3}$/.test(fact.id)&&typeof fact.label==='string'&&!factsById.has(fact.id))factsById.set(fact.id,fact);
+  }
+  const cited=new Set(),targets=new Map();
+  let evidenceDetails;
+  for(const line of row.answer.split(/\r?\n/).slice(0,180)){
+   if(!line.trim())continue;
+   const paragraph=el('p');
+   let offset=0;
+   for(const citation of line.matchAll(/\[(E[0-9]{1,3})\]/g)){
+    const id=citation[1];
+    if(!factsById.has(id))continue;
+    paragraph.append(document.createTextNode(line.slice(offset,citation.index)));
+    const link=button(citation[0],'bp-research-citation');
+    link.setAttribute('aria-label',t('查看本次保存的证据 ','View saved evidence ')+id);
+    link.addEventListener('click',()=>{
+     const target=targets.get(id);
+     if(!target||!evidenceDetails)return;
+     evidenceDetails.open=true;
+     target.focus({preventScroll:true});
+     target.scrollIntoView({block:'nearest'});
+    });
+    paragraph.append(link);
+    cited.add(id);
+    offset=citation.index+citation[0].length;
+   }
+   paragraph.append(document.createTextNode(line.slice(offset)));
+   answer.append(paragraph);
+  }
   d.append(answer);
-  if(row.evidence.length){
-   const ev=el('details',null,'bp-research-evidence');
-   ev.append(el('summary',t('查看引用依据','View cited evidence')));
-   const list=el('ul');
-   for(const e of row.evidence.slice(0,20)){
-    if(!e||typeof e!=='object'||typeof e.id!=='string'||typeof e.label!=='string')continue;
+  if(factsById.size){
+   const ev=evidenceDetails=el('details',null,'bp-research-evidence');
+   ev.append(el('summary',t('本次证据快照','Evidence saved with this answer')+' · '+cited.size+'/'+factsById.size+' '+t('条在正文引用','cited')));
+   ev.append(el('p',t('以下是当时保存的资料，不是当前行情。引用编号只指向资料，不代表结论已经核实。','These are the original saved observations, not current data. A citation points to a source; it does not verify the claim.'),'sub'));
+   const referenced=el('ul'), background=el('ul');
+   for(const [id,e] of factsById){
     const item=el('li');
-    item.append(el('b','['+e.id+'] '+e.label));
+    item.tabIndex=-1;
+    targets.set(id,item);
+    item.append(el('b','['+id+'] '+e.label));
     if(e.kind==='announcement_provider_interpretation'&&typeof e.value==='string'){
      try{
       const content=JSON.parse(e.value);
@@ -164,9 +195,15 @@ window.MakeAIResearch=function(){
      const link=el('a',t('打开同花顺公告页','Open filing on HiThink'));
      link.href=e.source_url;link.target='_blank';link.rel='noopener noreferrer';const linkRow=el('p');linkRow.append(link);item.append(linkRow);
     }
-    list.append(item);
+    (cited.has(id)?referenced:background).append(item);
    }
-   ev.append(list);d.append(ev);
+   if(cited.size)ev.append(referenced);
+   if(background.childElementCount){
+    const more=el('details');
+    more.append(el('summary',t('已查到但正文未引用','Retrieved but not cited')+' · '+background.childElementCount),background);
+    ev.append(more);
+   }
+   d.append(ev);
   }
   const trace=Array.isArray(row.tool_trace)?row.tool_trace.filter(v=>typeof v==='string').slice(0,24).map(traceLabel).filter(Boolean):[];
   if(trace.length){
