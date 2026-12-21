@@ -558,14 +558,18 @@ window.MakeAIResearch=function(){
   if(tools?.tray)entry.append(tools.tray);
   entry.append(bar);composer.append(entry,foot);
 
-  const actions=el('div',null,'bp-chat-actions');
-  const latestAction=s.latestAction=button(t('回到最新','Back to latest'),'bp-chat-history-trigger');latestAction.hidden=true;
+  const latestSlot=el('div',null,'bp-chat-latest-slot');
+  const latestLabel=t('回到最新','Back to latest');
+  const latestAction=s.latestAction=button(null,'bp-chat-latest');latestAction.hidden=true;
+  latestAction.setAttribute('aria-label',latestLabel);latestAction.title=latestLabel;
+  const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  icon.setAttribute('viewBox','0 0 20 20');icon.setAttribute('aria-hidden','true');icon.setAttribute('focusable','false');
+  const arrow=document.createElementNS(icon.namespaceURI,'path');arrow.setAttribute('d','M10 4v11m-4-4 4 4 4-4');icon.append(arrow);
+  latestAction.append(icon);latestSlot.append(latestAction);
   latestAction.addEventListener('click',()=>{area.scrollTop=area.scrollHeight;area.focus({preventScroll:true});latestState(s);});
   area.addEventListener('scroll',()=>latestState(s),{passive:true});
-  actions.append(latestAction);
 
-
-  section.append(actions,area,composer);
+  section.append(area,latestSlot,composer);
   recoverButton.addEventListener('click',()=>void recoverTurn(s,pendingId));
   dismissButton.addEventListener('click',()=>{
    if(s.busy||s.recovering||!pendingId)return;
