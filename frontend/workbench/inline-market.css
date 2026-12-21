@@ -246,3 +246,12 @@
  .bp-research-bar [data-research-header=history] span{display:none}
  .bp-research-bar [data-research-header=history]{min-width:34px}
 }
+
+/* Shared market chart inspector; keep the readout out of the plot. */
+.bp-chart-interaction{min-width:0;border-radius:6px}
+.bp-chart-interaction:focus-visible{outline:1px solid currentColor;outline-offset:3px}
+.bp-chart-readout{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 0 6px;color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}
+.bp-chart-readout div{display:flex;gap:5px}.bp-chart-readout dt{color:var(--soft)}.bp-chart-readout dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.bp-chart-crosshair{pointer-events:none;color:var(--soft)}
+.bp-chart-crosshair line{stroke:currentColor;stroke-width:1;vector-effect:non-scaling-stroke;stroke-dasharray:3 3}
+.bp-chart-crosshair circle{fill:var(--paper,#fff);stroke:currentColor;stroke-width:1.25;vector-effect:non-scaling-stroke}
