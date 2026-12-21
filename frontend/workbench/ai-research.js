@@ -382,7 +382,9 @@ window.MakeAIResearch=function(){
   setup.addEventListener('click',()=>{document.querySelector('#rail [data-page="preferences"]')?.click();document.querySelector('[data-settings-tab="models"]')?.click();});
   const modelNotice=el('p',t('正在读取模型配置…','Loading model profiles…'),'sub');
   modelNotice.setAttribute('role','status');
-  const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
+  const send=el('button',t('发送','Send'),'primary');send.type='submit';send.setAttribute('form',form.id);send.setAttribute('aria-keyshortcuts','Enter');
+  send.title=t('Enter 发送 · Alt+Enter 换行','Enter to send · Alt+Enter for a new line');
+  question.setAttribute('aria-keyshortcuts','Enter Alt+Enter');
   const status=el('p',null,'sub');status.setAttribute('role','status');
   const area=el('div',null,'bp-chat-transcript'),bar=el('div',null,'bp-chat-bar');
   const turnActions=el('div',null,'bp-chat-turn-actions');
@@ -429,7 +431,23 @@ window.MakeAIResearch=function(){
   picker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
   const canSend=()=>current===s&&section.isConnected&&!s.busy&&!pendingId&&!readPending()&&s.profileState==='loaded'&&picker.value&&question.value.trim();
-  question.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();form.requestSubmit();}});
+  let composing=false;
+  question.addEventListener('compositionstart',()=>{composing=true;});
+  question.addEventListener('compositionend',()=>{composing=false;});
+  question.addEventListener('keydown',e=>{
+   if(e.defaultPrevented||e.key!=='Enter'||composing||e.isComposing||e.keyCode===229)return;
+   if(e.ctrlKey||e.metaKey||e.shiftKey)return;
+   e.preventDefault();
+   if(e.altKey){
+    if(question.readOnly)return;
+    const {selectionStart:start,selectionEnd:end}=question;
+    if(question.value.length-(end-start)>=question.maxLength)return;
+    question.setRangeText('\n',start,end,'end');
+    question.dispatchEvent(new Event('input',{bubbles:true}));
+   }else if(!e.repeat&&canSend()){
+    form.requestSubmit(send);
+   }
+  });
   form.addEventListener('submit',async e=>{
    e.preventDefault();
    if(!canSend())return;
