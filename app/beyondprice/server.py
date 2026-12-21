@@ -720,7 +720,7 @@ def make_handler(
                         raise Problem(403, "CROSS_ORIGIN", "请在本机账户连接页操作。")
                     if not isinstance(account_id, str) or len(account_id) > 32 or not account_id:
                         raise Problem(422, "LIVE_INVALID_ACTION", "账户标识无效。")
-                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
+                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_spot_1m", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:

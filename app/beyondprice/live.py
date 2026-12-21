@@ -498,6 +498,15 @@ class LiveSources:
             with self._config_lock:
                 self._check_revision(revision)
                 return {**balances, "account_id": account_id, "account_version": account_version} if account_id is not None else balances
+        if action == "btc_spot_1m":
+            if not okx:
+                raise LiveError("OKX_PUBLIC_NOT_ENABLED")
+            if symbol is not None:
+                raise LiveError("LIVE_INVALID_ACTION")
+            record = okx.spot_1m()
+            with self._config_lock:
+                self._check_revision(revision)
+                return record  # Opt-in snapshot only; never captured or used as last-good 1H.
         if action == "btc_ticker":
             if not okx:
                 raise LiveError("OKX_PUBLIC_NOT_ENABLED")

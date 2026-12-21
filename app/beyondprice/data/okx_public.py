@@ -9,11 +9,14 @@ from time import monotonic
 
 HOST = "openapi.okx.com"
 PATH = "/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=49"
+MINUTE_LIMIT = 120
+MINUTE_PATH = f"/api/v5/market/candles?instId=BTC-USDT&bar=1m&limit={MINUTE_LIMIT}"
 HISTORY_PATH = "/api/v5/market/history-candles?instId=BTC-USDT&bar=1H&limit=49"
 TICKER_PATH = "/api/v5/market/ticker?instId=BTC-USDT"
 CAP = 128 * 1024
 UTC = timezone.utc
 HOUR = timedelta(hours=1)
+MINUTE = timedelta(minutes=1)
 _DEC = re.compile(r"[0-9]{1,18}(?:\.[0-9]{1,16})?")
 
 
@@ -37,14 +40,25 @@ def _amount(value, *, positive=False):
 
 
 def parse_candles(raw, received_at):
-    """Validate provider-owned response without reading any files or keys."""
+    """Validate the existing closed hourly candle contract."""
+    return _parse_spot_candles(raw, received_at, interval="1H", duration=HOUR,
+                               limit=49, stale_after=timedelta(minutes=75))
+
+
+def parse_minute_candles(raw, received_at):
+    """Validate a bounded, explicitly requested BTC-USDT spot minute snapshot."""
+    return _parse_spot_candles(raw, received_at, interval="1m", duration=MINUTE,
+                               limit=MINUTE_LIMIT, stale_after=timedelta(minutes=3))
+
+
+def _parse_spot_candles(raw, received_at, *, interval, duration, limit, stale_after):
     if not isinstance(raw, bytes) or not 0 < len(raw) <= CAP:
         raise OKXPublicError("LIVE_PROVIDER_INVALID")
-    if not isinstance(received_at, datetime) or received_at.tzinfo is None:
+    if not isinstance(received_at, datetime) or received_at.utcoffset() is None:
         raise OKXPublicError("LIVE_PROVIDER_INVALID")
     now = received_at.astimezone(UTC)
     try:
-        payload = json.loads(raw)
+        payload = json.loads(raw, object_pairs_hook=_unique_keys if interval == "1m" else None)
     except (UnicodeError, ValueError, RecursionError):
         raise OKXPublicError("LIVE_PROVIDER_INVALID") from None
     if type(payload) is not dict:
@@ -54,10 +68,12 @@ def parse_candles(raw, received_at):
     if payload.get("code") != "0":
         raise OKXPublicError("LIVE_PROVIDER_REJECTED")
     rows = payload.get("data")
-    if type(rows) is not list or not 0 < len(rows) <= 49:
+    if type(rows) is not list or not 0 < len(rows) <= limit:
         raise OKXPublicError("LIVE_PROVIDER_INVALID")
     indexed = {}
     omitted = 0
+    minute_seen = {}
+    stride_ms = duration // timedelta(milliseconds=1)
     for row in rows:
         if type(row) is not list or len(row) != 9 or any(type(field) is not str for field in row):
             raise OKXPublicError("LIVE_PROVIDER_INVALID")
@@ -65,10 +81,10 @@ def parse_candles(raw, received_at):
         if re.fullmatch(r"[1-9][0-9]{12}", stamp) is None or closed not in ("0", "1"):
             raise OKXPublicError("LIVE_PROVIDER_INVALID")
         ms = int(stamp)
-        if ms % 3_600_000:
+        if ms % stride_ms:
             raise OKXPublicError("LIVE_PROVIDER_INVALID")
         start = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=ms)
-        end = start + HOUR
+        end = start + duration
         if start > now + timedelta(seconds=15):
             raise OKXPublicError("LIVE_PROVIDER_INVALID")
         for price in (o, h, lo, c):
@@ -77,6 +93,12 @@ def parse_candles(raw, received_at):
             _amount(quantity)
         if not Decimal(lo) <= min(Decimal(o), Decimal(c)) <= max(Decimal(o), Decimal(c)) <= Decimal(h):
             raise OKXPublicError("LIVE_PROVIDER_INVALID")
+        if interval == "1m":
+            if start in minute_seen:
+                if minute_seen[start] != tuple(row):
+                    raise OKXPublicError("LIVE_PROVIDER_INVALID")
+                continue
+            minute_seen[start] = tuple(row)
         if closed == "0":
             omitted += 1
             continue
@@ -92,14 +114,14 @@ def parse_candles(raw, received_at):
     if not indexed:
         raise OKXPublicError("LIVE_PROVIDER_NO_CLOSED_BARS")
     times = sorted(indexed)
-    gaps = [{"after": _iso(a + HOUR), "before": _iso(b)}
-            for a, b in zip(times, times[1:]) if b - a != HOUR]
-    last = times[-1] + HOUR
+    gaps = [{"after": _iso(a + duration), "before": _iso(b)}
+            for a, b in zip(times, times[1:]) if b - a != duration]
+    last = times[-1] + duration
     return {
         "synthetic": False, "source": "OKX_PUBLIC", "venue": "OKX", "product": "SPOT",
-        "instrument": "BTC-USDT", "interval": "1H", "currency": "USDT",
+        "instrument": "BTC-USDT", "interval": interval, "currency": "USDT",
         "retrieved_at": _iso(now), "latest_closed_at": _iso(last),
-        "freshness": "stale" if now - last >= timedelta(minutes=75) else "fresh",
+        "freshness": "stale" if now - last >= stale_after else "fresh",
         "gaps": gaps, "open_bars_excluded": omitted,
         "bars": [indexed[t][0] for t in times],
     }
@@ -160,7 +182,7 @@ def parse_ticker(raw, received_at):
 
 
 def _request(path=PATH):
-    if path not in (PATH, HISTORY_PATH, TICKER_PATH):
+    if path not in (PATH, MINUTE_PATH, HISTORY_PATH, TICKER_PATH):
         raise OKXPublicError("LIVE_PROVIDER_INVALID")
     # Standard verified TLS. No proxy discovery, redirects, signing or secrets.
     conn = HTTPSConnection(HOST, timeout=5)
@@ -189,10 +211,13 @@ def _request(path=PATH):
 
 class OKXPublicMarket:
     """One request per cache interval; stale/failed data is never faked."""
-    def __init__(self, *, fetch=_request, fetch_history=None, fetch_ticker=None, utc_now=lambda: datetime.now(UTC), clock=monotonic):
+    def __init__(self, *, fetch=_request, fetch_history=None, fetch_ticker=None, fetch_minute=None, utc_now=lambda: datetime.now(UTC), clock=monotonic):
         # Explicit custom transport never falls through to default networking.
         self._history = (lambda: _request(HISTORY_PATH)) if fetch is _request and fetch_history is None else fetch_history
         self._ticker = (lambda: _request(TICKER_PATH)) if fetch is _request and fetch_ticker is None else fetch_ticker
+        self._minute = (lambda: _request(MINUTE_PATH)) if fetch is _request and fetch_minute is None else fetch_minute
+        self._minute_lock = Lock()
+        self._minute_next, self._minute_record, self._minute_error = 0, None, None
         self._ticker_lock = Lock()
         self._ticker_next, self._ticker_record, self._ticker_error = 0, None, None
         self._fetch = fetch
@@ -227,6 +252,27 @@ class OKXPublicMarket:
             self._error = None
             self._next = self._clock() + 10
             return self._record
+
+    def spot_1m(self):
+        # Independent cache; never fall back to another interval or replay stored market data.
+        with self._minute_lock:
+            if self._clock() < self._minute_next:
+                if self._minute_error:
+                    raise OKXPublicError(self._minute_error)
+                return self._minute_record
+            try:
+                if self._minute is None:
+                    raise OKXPublicError("LIVE_PROVIDER_UNAVAILABLE")
+                self._minute_record = {**parse_minute_candles(self._minute(), self._now()),
+                                       "provider_endpoint": "candles"}
+            except OKXPublicError as exc:
+                self._minute_record = None
+                self._minute_error = exc.code
+                self._minute_next = self._clock() + 30
+                raise
+            self._minute_error = None
+            self._minute_next = self._clock() + 15
+            return self._minute_record
 
     def spot_ticker(self):
         with self._ticker_lock:
