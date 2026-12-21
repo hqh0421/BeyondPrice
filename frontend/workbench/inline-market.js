@@ -637,5 +637,5 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    select(key);rerender();
   }
  });
- return {draw,rail};
+ return {draw,rail,researchAction:(action,trigger)=>research?.action(action,trigger)};
 };

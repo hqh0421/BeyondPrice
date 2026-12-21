@@ -151,5 +151,5 @@ window.MakeResearchTools=function({question}={}){
   redraw();
   if(!files.size&&!contexts.size&&!pending)say('');
  }
- return {node,tray,moveDraftTo,acceptDraft,bindDropTarget};
+ return {node,tray,moveDraftTo,acceptDraft,bindDropTarget,hasDraft:()=>!!(files.size||contexts.size||pending)};
 };

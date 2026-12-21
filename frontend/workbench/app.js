@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 const body=$('#body');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={usage:[window.BPDisplay.tr('运营与用量','Usage & operations'),'clock'],chat:[window.BPDisplay.copy('AI 投研'),'msg'],profile:[window.BPDisplay.copy('标的档案'),'layers'],watch:[window.BPDisplay.copy('观察清单'),'check'],journal:[window.BPDisplay.tr('日志管理','Research records'),'note'],market:[window.BPDisplay.copy('行情'),'up'],lab:[window.BPDisplay.copy('证据对照'),'layers'],backtest:[window.BPDisplay.copy('回测'),'clock'],strategy:[window.BPDisplay.copy('策略'),'file'],portfolio:[window.BPDisplay.copy('资产总览'),'layers'],connections:[window.BPDisplay.copy('账户连接'),'external'],preferences:[window.BPDisplay.copy('数据与设置'),'note']};
-const glyph={msg:'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',layers:'m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5',check:'m5 12 4 4 10-10',note:'M6 3h12v18H6Zm3 5h6m-6 4h6m-6 4h4',up:'m3 18 6-7 4 3 7-9m-5 0h5v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',file:'M6 3h8l4 4v14H6Zm8 0v5h4m-9 4h6m-6 4h6',external:'M13 5h6v6m0-6-9 9m1-7H5v12h12v-6',rail:'M3 4h18v16H3zM9 4v16',close:'m6 6 12 12M6 18 18 6',plus:'M12 5v14M5 12h14'};
+const glyph={msg:'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',layers:'m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5',check:'m5 12 4 4 10-10',note:'M6 3h12v18H6Zm3 5h6m-6 4h6m-6 4h4',up:'m3 18 6-7 4 3 7-9m-5 0h5v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',file:'M6 3h8l4 4v14H6Zm8 0v5h4m-9 4h6m-6 4h6',external:'M13 5h6v6m0-6-9 9m1-7H5v12h12v-6',rail:'M3 4h18v16H3zM9 4v16',close:'m6 6 12 12M6 18 18 6',history:'M3 11a9 9 0 1 1 2.6 7.3M3 4v7h7m2-4v5l3 2',plus:'M12 5v14M5 12h14'};
 const icon=(n,w=17)=>'<svg viewBox="0 0 24 24" width="'+w+'" height="'+w+'" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="'+glyph[n]+'"/></svg>';
 const workspace=window.BPWorkspace;
 const prefs=workspace.get('layout'), notes=workspace.get('notes');
@@ -28,7 +28,11 @@ function rail(){
  $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><nav class="rail-nav" aria-label="工作台">')+
   navGroup(t('盯盘','Markets'),['market','watch'])+navGroup(t('研究','Research'),['chat','journal'])+(tier==='desk'?navGroup(t('专业工具','Professional tools'),pro):'')+
   '</nav><div class="rail-foot">'+menu('portfolio')+'<div class="rail-system">'+menu('preferences')+menu('usage',true)+'</div>'+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
- $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right"><span class="sub bp-workspace-sync" data-workspace-status aria-live="polite"></span><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
+ const researchButtons=page==='chat'?'<div class="bp-research-bar" role="group" aria-label="'+t('投研会话操作','Research conversation controls')+'">'+
+  '<button type="button" data-research-header="history" aria-haspopup="dialog" aria-label="'+t('历史对话','History')+'" title="'+t('历史对话','History')+'">'+icon('history',16)+'<span>'+t('历史对话','History')+'</span></button>'+
+  '<button type="button" data-research-header="new" aria-label="'+t('新建对话','New chat')+'" title="'+t('新建对话','New chat')+'">'+icon('plus',16)+'<span>'+t('新建对话','New chat')+'</span></button></div>':'';
+ $('#brandbar').classList.toggle('bp-has-research-bar',page==='chat');
+ $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right">'+researchButtons+'<span class="sub bp-workspace-sync" data-workspace-status aria-live="polite"></span><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
  live.rail();paintWorkspaceStatus();syncLayoutControls();
 }
 function paintWorkspaceStatus(){
@@ -101,6 +105,7 @@ const connections=window.MakeResearchConnections({body});
 const live=window.MakeInlineMarket({body,page:()=>page,rerender:render,navigate:go});
 document.addEventListener('click',e=>{
  const button=e.target.closest('button');if(!button)return;
+ if(button.matches('#brandbar [data-research-header]')&&page==='chat'){live.researchAction(button.dataset.researchHeader,button);return;}
  if(button.hasAttribute('data-fold')){
   if(mq.matches)mobile=!mobile;else fold=!fold;
   rail();(mobile&&mq.matches?$('#rail .mobile-close'):$('#brandbar .rail-toggle'))?.focus();return;

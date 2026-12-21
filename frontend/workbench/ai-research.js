@@ -17,7 +17,7 @@ window.MakeAIResearch=function(){
    return true;
   }catch{return false;}
  }
- let current=null, profileCache=null, profilePending=null, historyDrawer=null, historySelection=null;
+ let current=null, blank=null, profileCache=null, profilePending=null, historyDrawer=null, historySelection=null;
  const states=new Map();
  const el=(tag,value,css)=>{const n=document.createElement(tag);if(value!=null)n.textContent=String(value);if(css)n.className=css;return n;};
  const button=(value,css='outline')=>{const n=el('button',value,css);n.type='button';return n;};
@@ -467,7 +467,7 @@ window.MakeAIResearch=function(){
   s.profileState='loading';controls(s);s.reload.disabled=true;
   try{
    const m=await meta(force);
-   const prior=s.picker.value;
+   const prior=s.picker.value||s.initialProfile;
    const available=m.profiles.filter(ready);
    const choices=available.map(p=>{const n=el('option',[p.label,p.model].filter((v,i,a)=>typeof v==='string'&&v&&a.indexOf(v)===i).join(' · '));n.value=p.id;return n;});
    s.picker.replaceChildren(...choices);
@@ -531,15 +531,7 @@ window.MakeAIResearch=function(){
   latestAction.addEventListener('click',()=>{area.scrollTop=area.scrollHeight;area.focus({preventScroll:true});latestState(s);});
   area.addEventListener('scroll',()=>latestState(s),{passive:true});
   actions.append(latestAction);
-  if(window.MakeResearchHistory){
-   const historyButton=button(null,'bp-chat-history-trigger');
-   const icon=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS(icon.namespaceURI,'path');
-   icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
-   path.setAttribute('d','M3 11a9 9 0 1 1 2.6 7.3M3 4v7h7m2-4v5l3 2');
-   icon.append(path);historyButton.append(icon,el('span',t('历史对话','History')));
-   historyButton.setAttribute('aria-haspopup','dialog');actions.append(historyButton);
-   historyButton.addEventListener('click',()=>openHistory(s,historyButton));
-  }
+
 
   section.append(actions,area,composer);
   recoverButton.addEventListener('click',()=>void recoverTurn(s,pendingId));
@@ -642,12 +634,35 @@ window.MakeAIResearch=function(){
   pendingId=readPending();if(current)controls(current);
  });
  document.addEventListener('bp:research-open-saved-reviews',()=>{
-  const trigger=current?.section.querySelector('.bp-chat-history-trigger');
+  const trigger=document.querySelector('#brandbar [data-research-header="history"]');
   if(trigger?.isConnected)openHistory(current,trigger,true);
  });
- return {mount(host,symbol){
+ function startNew(){
+  const source=current,host=source?.section.parentElement;
+  if(!host)return;
+  if(source.busy){
+   source.status.textContent=t('当前请求仍在处理中。完成后可开始新对话。','The current request is still running. Start a new chat after it finishes.');
+   source.status.scrollIntoView({block:'nearest'});
+   return;
+  }
+  if((source.question.value.trim()||source.tools?.hasDraft?.())&&
+     !window.confirm(t('新建对话会清除当前未发送的草稿，不会删除已保存记录。继续？','Starting a new chat clears this unsent draft, not saved research. Continue?')))return;
+  source.voice?.stop();historySelection=null;
+  blank=create('');blank.initialProfile=source.picker.value;
+  states.set('',blank);
+  host.replaceChildren(blank.section);current=blank;
+  history(blank);void profiles(blank);
+  host.closest('#body')?.scrollTo({top:0});
+  blank.question.focus({preventScroll:true});
+ }
+ return {action(which,trigger){
+  if(!current?.section.isConnected)return;
+  if(which==='history')openHistory(current,trigger);
+  if(which==='new')startNew();
+ },mount(host,symbol){
   if(!host){current?.voice?.stop();current=null;return;}
-  symbol=ticker.test(symbol??'')?symbol:'';
+  if(historySelection)blank=null;
+  symbol=blank?'':ticker.test(symbol??'')?symbol:'';
   let s=states.get(symbol);
   if(!s){
    s=create(symbol);states.set(symbol,s);
