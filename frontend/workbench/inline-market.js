@@ -155,11 +155,14 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const name=()=>kind==='crypto'?window.BPDisplay.copy('OKX · BTC/USDT 现货'):(symbol?displayName(symbol):window.BPDisplay.copy('A 股'));
  const currency=()=>kind==='crypto'?'USDT':'CNY';
  const usable=x=>x!==''&&x!==null&&x!==undefined&&Number.isFinite(Number(x))&&Number(x)>0;
+ let btcPeriod='1H';
+ const cryptoSeries=()=>btcPeriod==='1m'?'btc_spot_1m':'btc_spot';
+ const isCryptoAction=action=>['btc_spot','btc_spot_1m','btc_ticker','btc_derivatives'].includes(action);
  function scope(action,v,target){
   if(v?.synthetic!==false)return false;
   if(action==='btc_derivatives')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SWAP'&&v.instrument==='BTC-USDT-SWAP'&&v.open_interest&&v.funding;
   if(action==='btc_ticker')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.kind==='ticker'&&usable(v.last_price)&&typeof v.ticker_generated_at==='string'&&typeof v.retrieved_at==='string'&&['fresh','stale'].includes(v.freshness);
-  if(action==='btc_spot')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.interval==='1H'&&Array.isArray(v.bars);
+  if(action==='btc_spot'||action==='btc_spot_1m')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.interval===(action==='btc_spot_1m'?'1m':'1H')&&Array.isArray(v.bars);
   if(action==='a_baostock_daily')return v.source==='BaoStock'&&v.instrument_id===target&&v.market==='CN_A'&&
    v.venue===(target.endsWith('.SH')?'XSHG':'XSHE')&&v.currency==='CNY'&&v.kind==='daily'&&v.interval==='1d'&&v.adjust==='none'&&Array.isArray(v.items);
   const standby=v.fallback_source==='provider_failover'&&['HITHINK_UNAVAILABLE','HITHINK_RATE_LIMIT'].includes(v.fallback_reason);
@@ -174,7 +177,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  async function one(action,target,signal){
   try{
-   if(!['btc_spot','btc_ticker','btc_derivatives'].includes(action)){
+   if(!isCryptoAction(action)){
     const delay=Math.max(0,nextStockStart-Date.now());
     if(delay)await new Promise(resolve=>{
      const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve();};
@@ -183,7 +186,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     if(signal.aborted)return {error:window.BPDisplay.copy('请求已取消')};
     nextStockStart=Date.now()+1250;
    }
-   const response=await fetch('/api/v1/live/query',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(['btc_spot','btc_ticker','btc_derivatives'].includes(action)?{action}:{action,symbol:target}),signal});
+   const response=await fetch('/api/v1/live/query',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(isCryptoAction(action)?{action}:{action,symbol:target}),signal});
    if(!response.ok){
     const status=response.status;
     if(status===429)return {error:window.BPDisplay.copy('请求受限，稍后再试'),limited:true};
@@ -199,7 +202,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  async function load(){
   stop();
   if(!pages[page()]||['watch','chat'].includes(page())||kind==='stock'&&!stock.test(symbol))return;
-  const token=round, target=symbol, actions=kind==='crypto'?['btc_ticker','btc_spot']:['a_quote','a_daily'];
+  const token=round, target=symbol, actions=kind==='crypto'?['btc_ticker',cryptoSeries()]:['a_quote','a_daily'];
   request=new AbortController(); const {signal}=request;loading=true;paint();
   for(const a of actions){
    if(signal.aborted)return;
@@ -388,7 +391,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    if(typeof t!=='string'||!Number.isFinite(Date.parse(t))||isCrypto&&r?.confirmation!=='1'||!usable(r?.close))continue;
    seen.set(t,{t,c:r.close,o:r.open,h:r.high,l:r.low,q:isCrypto?r.volume_btc:r.volume,a:isCrypto?r.turnover_usdt:r.turnover});
   }
-  return [...seen.values()].sort((a,b)=>Date.parse(a.t)-Date.parse(b.t)).slice(-30);
+  return [...seen.values()].sort((a,b)=>Date.parse(a.t)-Date.parse(b.t)).slice(v.interval==='1m'?-120:-30);
  }
  function calendarData(v){
   const c=v?.calendar_coverage;
@@ -419,12 +422,19 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    (v.fallback_source==='provider_failover'?'<p class="official-warn" role="status">'+(v.fallback_reason==='HITHINK_RATE_LIMIT'?window.BPDisplay.copy('主源限流'):window.BPDisplay.copy('主源暂不可用'))+window.BPDisplay.copy('，已切到')+(galaxy?window.BPDisplay.copy('银河同标的盘中快照'):window.BPDisplay.copy(' BaoStock 同标的不复权历史日线'))+'。</p>':'')+
    (stale(v)?'<p class="official-warn">'+(v.fallback_source==='last_good_memory'?window.BPDisplay.copy('同一标的的上次官方数据，非实时'):window.BPDisplay.copy('最近闭合 K 线已偏旧，非实时'))+'</p>':'');
  }
+ function cryptoPeriodControl(){
+  return '<div class="toggle bp-crypto-timeframe" role="group" aria-label="'+t('K 线周期','Chart interval')+'">'+
+   [['1H',t('1 小时','1 hour')],['1m',t('1 分钟','1 minute')]].map(([id,label])=>
+    '<button type="button" data-official="btc-period" data-period="'+id+'" aria-pressed="'+(btcPeriod===id)+'">'+label+'</button>').join('')+'</div>';
+ }
  function series(v,rs,btc){
-  if(!v)return '';
-  const headings=btc?window.BPDisplay.copy('已闭合 1 小时现货 K 线（USDT）'):window.BPDisplay.copy('不复权日 K 线（CNY）');
+  const period=btc?cryptoPeriodControl():'';
+  if(!v)return period?'<section class="pro-card bp-trend"><h2>'+t('现货走势','Spot chart')+'</h2>'+period+'</section>':'';
+  const headings=btc?(v.interval==='1m'?t('已闭合 1 分钟现货 K 线（USDT）','Closed 1-minute spot candles (USDT)'):
+   window.BPDisplay.copy('已闭合 1 小时现货 K 线（USDT）')):window.BPDisplay.copy('不复权日 K 线（CNY）');
   const cal=btc?null:calendarData(v);
-  const compact=page()==='profile'||page()==='market';return '<section class="pro-card bp-trend"><h2>'+headings+'</h2>'+label(v)+(btc?(v.gaps?.length?window.BPDisplay.copy('<p class="official-warn">返回序列有缺口，不画跨缺口连线，也不据此给出连续涨跌。</p>'):''):window.BPDisplay.copy('<p class="sub">不含当天；没有历史时点可用性证明，不能直接用作回测证据。</p>'))+
-  (rs.length?window.BPMarketChart.render(rs,{btc,calendar:cal,volumeUnit:btc?'BTC':v.quantity_unit,turnoverUnit:btc?'USDT':v.currency})+'<p class="sub">'+esc(stamp(rs[0].t))+' → '+esc(stamp(rs.at(-1).t))+'</p>'+calendarLine(cal)+(compact?window.BPDisplay.copy('<details class="bp-bars"><summary>查看 ')+rs.length+window.BPDisplay.copy(' 条开高低收记录</summary>'):'')+'<div class="official-table"><table><thead><tr><th scope="col">'+(btc?window.BPDisplay.copy('收盘时间'):window.BPDisplay.copy('交易日'))+window.BPDisplay.copy('</th><th scope="col">开</th><th scope="col">高</th><th scope="col">低</th><th scope="col">收</th></tr></thead><tbody>')+rs.slice().reverse().map(r=>'<tr>'+[stamp(r.t),r.o,r.h,r.l,r.c].map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(compact?'</details>':''):window.BPDisplay.copy('<p>官方接口没有返回可展示的收盘记录。</p>'))+'</section>';
+  const compact=page()==='profile'||page()==='market';return '<section class="pro-card bp-trend"><h2>'+headings+'</h2>'+period+label(v)+(btc?(v.gaps?.length?window.BPDisplay.copy('<p class="official-warn">返回序列有缺口，不画跨缺口连线，也不据此给出连续涨跌。</p>'):''):window.BPDisplay.copy('<p class="sub">不含当天；没有历史时点可用性证明，不能直接用作回测证据。</p>'))+
+  (rs.length?window.BPMarketChart.render(rs,{btc,barMs:v.interval==='1m'?60000:3600000,calendar:cal,volumeUnit:btc?'BTC':v.quantity_unit,turnoverUnit:btc?'USDT':v.currency})+'<p class="sub">'+esc(stamp(rs[0].t))+' → '+esc(stamp(rs.at(-1).t))+'</p>'+calendarLine(cal)+(compact?window.BPDisplay.copy('<details class="bp-bars"><summary>查看 ')+rs.length+window.BPDisplay.copy(' 条开高低收记录</summary>'):'')+'<div class="official-table"><table><thead><tr><th scope="col">'+(btc?window.BPDisplay.copy('收盘时间'):window.BPDisplay.copy('交易日'))+window.BPDisplay.copy('</th><th scope="col">开</th><th scope="col">高</th><th scope="col">低</th><th scope="col">收</th></tr></thead><tbody>')+rs.slice().reverse().map(r=>'<tr>'+[stamp(r.t),r.o,r.h,r.l,r.c].map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(compact?'</details>':''):window.BPDisplay.copy('<p>官方接口没有返回可展示的收盘记录。</p>'))+'</section>';
  }
  function derivativeTools(){
   if(!derivativePage())return '';
@@ -458,7 +468,8 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  function paint(){
   const out=body.querySelector('#official-output');if(!out)return;
-  const btc=kind==='crypto',q=results.a_quote?.data,v=results[btc?'btc_spot':'a_daily']?.data,rs=rows(v),valid=btc||stock.test(symbol);
+  const periodFocus=out.contains(document.activeElement)&&document.activeElement.matches('[data-official="btc-period"]');
+  const btc=kind==='crypto',q=results.a_quote?.data,v=results[btc?cryptoSeries():'a_daily']?.data,rs=rows(v),valid=btc||stock.test(symbol);
   const errors=Object.entries(results).filter(([,x])=>x.error).map(([a,x])=>'<p>'+(a==='a_quote'?window.BPDisplay.copy('报价'):a==='a_daily'?window.BPDisplay.copy('日线'):a==='btc_ticker'?t('现货快照','Spot snapshot'):window.BPDisplay.copy('现货小时线'))+'：'+esc(x.error)+'。</p>').join('');
   const ticker=results.btc_ticker?.data;
   const spot=ticker?'<section class="pro-card bp-quote bp-spot-ticker"><h2>'+t('BTC/USDT 现货最新快照','BTC/USDT latest spot snapshot')+'</h2><p><strong>'+esc(ticker.last_price)+' USDT</strong></p><p class="sub">'+t('OKX · 快照生成于 ','OKX · Snapshot generated at ')+esc(stamp(ticker.ticker_generated_at))+' · '+t('获取于 ','Retrieved at ')+esc(stamp(ticker.retrieved_at))+'</p><p class="sub">'+(stale(ticker)?t('此快照已过期。','This snapshot is stale.'):t('公开快照，非逐笔行情；不替代已闭合 K 线。','Public snapshot, not tick trades or a closed candle.'))+'</p>'+
@@ -471,6 +482,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    (q?window.BPDisplay.copy('<section class="pro-card bp-quote"><h2>官方报价</h2>')+(q.quote_state==='reported'&&usable(q.last_price)?'<p><strong>'+esc(q.last_price)+' CNY</strong></p>':window.BPDisplay.copy('<p>该代码暂无有效报价，不推断停牌或休市。</p>'))+label(q)+(q.source==='Galaxy AmazingData'?window.BPDisplay.copy('<p class="sub">盘中快照，不是逐笔流式行情。</p>'):window.BPDisplay.copy('<p class="sub">批次时间不是单只股票的报价时间；不标记为实时。</p>'))+'</section>':'')+
    (page()==='chat'&&valid?window.BPDisplay.copy('<section class="pro-card"><h2>行情研究摘要</h2><p class="sub">只根据当前官方报价和已收 K 线生成固定格式摘要。不包含财报研判、模型投资建议或历史会话保存。</p><button type="button" class="outline" data-official="report" ')+(loading?'disabled':'')+window.BPDisplay.copy('>生成行情摘要</button>')+summary+'</section>':'')+
    series(v,rs,btc);
+  if(periodFocus)out.querySelector('[data-official="btc-period"][aria-pressed="true"]')?.focus({preventScroll:true});
   paintCorporate();paintBao();paintDerivatives();paintFiling();paintStockSearch();
  }
  function rail(){
@@ -634,6 +646,11 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    }
    case 'close-market-watch':drawer()?.close();break;
    case 'drawer-filter':if(drawer()?.open&&['all','stock','crypto'].includes(b.dataset.drawerFilter)){drawerFilter=b.dataset.drawerFilter;paintDrawer();}break;
+   case 'btc-period':{
+    const period=b.dataset.period;
+    if(kind!=='crypto'||!['market','profile'].includes(page())||!['1H','1m'].includes(period)||btcPeriod===period)return;
+    btcPeriod=period;void load();break;
+   }
    case 'market-watch-pick':{
     const key=b.dataset.symbol;if(page()!=='market'||marketSection!=='instrument'||!marketWatchKeys().includes(key)||key===currentKey())return;
     select(key);rerender();body.querySelector('[data-official="market-watch-pick"][aria-pressed="true"]')?.focus();break;
