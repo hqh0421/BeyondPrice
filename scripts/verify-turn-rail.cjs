@@ -31,17 +31,25 @@ const host=document.querySelector('.bp-chat-workspace'),app=MakeAIResearch(),h=d
 app.mount(host);
 const q=s=>document.querySelector(s);
 const invariant=(value,label)=>{if(!value)throw Error(label);};
-const wait=async check=>{for(let i=0;i<150;i++){if(check())return;await new Promise(r=>setTimeout(r,30));}throw Error('timeout');};
+const wait=async (check,label)=>{for(let i=0;i<150;i++){if(check())return;await new Promise(r=>setTimeout(r,30));}throw Error('timeout: '+label);};
 (async()=>{
  invariant(q('.bp-turn-rail').hidden,'blank rail should be hidden');
  app.action('history',h);
- await wait(()=>q('.bp-ai-history-rows button'));q('.bp-ai-history-rows button').click();
- await wait(()=>q('.bp-turn-rail-tick')&&q('.bp-turn-rail-tick[aria-current]'));
+ await wait(()=>q('.bp-ai-history-rows button'),'history list');q('.bp-ai-history-rows button').click();
+ await wait(()=>q('.bp-turn-rail-tick')&&q('.bp-turn-rail-tick[aria-current]'),'initial rail');
  const nav=q('.bp-turn-rail'),ticks=[...nav.querySelectorAll('button')],select=nav.querySelector('select'),area=q('.bp-chat-transcript');
  invariant(ticks.length===5&&select.options.length===5,'exact loaded turns');
  const mobile=new URL(location.href).searchParams.has('mobile');
  invariant(mobile===(getComputedStyle(select).display!=='none'),'mobile mode');
  const composer=q('.bp-chat-composer'),section=q('.bp-ai-research');
+ if(!mobile){
+  invariant(area.scrollHeight>area.clientHeight,'desktop transcript has a real scrollbar');
+  const thumb=getComputedStyle(area,'::-webkit-scrollbar-thumb');
+  invariant(thumb.backgroundColor==='rgb(215, 219, 216)','scrollbar thumb rests in pale gray');
+  const rules=[...document.styleSheets].flatMap(sheet=>[...sheet.cssRules]).flatMap(rule=>rule.cssRules?[...rule.cssRules]:[rule]);
+  invariant(rules.some(rule=>rule.selectorText==='.bp-chat-transcript::-webkit-scrollbar-thumb:hover'&&rule.style.backgroundColor.includes('--bp-chat-thumb-hover')),'thumb hover has a distinct darker token');
+  invariant(rules.some(rule=>rule.selectorText==='.bp-chat-transcript::-webkit-scrollbar-thumb:active'&&rule.style.backgroundColor.includes('--bp-chat-thumb-active')),'thumb drag has a distinct active token');
+ }
  if(mobile){
   invariant(nav.getBoundingClientRect().bottom<=area.getBoundingClientRect().top+1,'chooser stays above the transcript');
  }else{
@@ -63,9 +71,9 @@ const wait=async check=>{for(let i=0;i<150;i++){if(check())return;await new Prom
  invariant(ticks[0].getAttribute('aria-current')==='location','jump highlights first');
  invariant(area.scrollTop<100,'jump scrolled top');
  const third=area.querySelectorAll('article')[2];
- area.scrollTop+=third.getBoundingClientRect().top-area.getBoundingClientRect().top;
+ area.scrollTop+=third.getBoundingClientRect().top-area.getBoundingClientRect().top+20;
  area.dispatchEvent(new Event('scroll'));
- await wait(()=>ticks[2].hasAttribute('aria-current'));
+ await wait(()=>ticks[2].hasAttribute('aria-current'),'scroll highlight');
  invariant(select.value==='2','scroll state synchronized');
  invariant(document.documentElement.scrollWidth<=innerWidth,'no page width overflow');
  app.action('new');

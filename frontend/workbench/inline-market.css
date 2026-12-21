@@ -80,6 +80,22 @@
  display:block;min-height:0;overflow-y:auto;overscroll-behavior:contain;
  scroll-padding-block:12px;scrollbar-gutter:stable;padding-block:3px 18px
 }
+/* Leave the track quiet. Hover and drag only emphasize the transcript thumb. */
+.bp-chat-transcript{--bp-chat-thumb-rest:#d7dbd8;--bp-chat-thumb-hover:#646c67;--bp-chat-thumb-active:#454d48;scrollbar-width:thin;scrollbar-color:var(--bp-chat-thumb-rest) transparent}
+.bp-chat-transcript:hover{scrollbar-color:var(--bp-chat-thumb-hover) transparent}
+@supports selector(::-webkit-scrollbar-thumb){
+ .bp-chat-transcript,.bp-chat-transcript:hover{scrollbar-width:auto;scrollbar-color:auto}
+ .bp-chat-transcript::-webkit-scrollbar{width:10px;height:10px}
+ .bp-chat-transcript::-webkit-scrollbar-track{background:transparent}
+ .bp-chat-transcript::-webkit-scrollbar-button{display:none}
+ .bp-chat-transcript::-webkit-scrollbar-thumb{border:2px solid transparent;border-radius:999px;background:var(--bp-chat-thumb-rest);background-clip:padding-box}
+ .bp-chat-transcript::-webkit-scrollbar-thumb:hover{background-color:var(--bp-chat-thumb-hover)}
+ .bp-chat-transcript::-webkit-scrollbar-thumb:active{background-color:var(--bp-chat-thumb-active)}
+}
+@media(forced-colors:active){
+ .bp-chat-transcript,.bp-chat-transcript:hover{scrollbar-color:auto}
+ .bp-chat-transcript::-webkit-scrollbar-thumb{background-color:CanvasText}
+}
 .bp-chat-latest-slot{display:grid;place-items:center;flex:0 0 36px;margin-block:-6px -4px}
 .bp-chat-welcome .bp-chat-latest-slot{display:none}
 .bp-chat-latest{display:grid;place-items:center;box-sizing:border-box;width:36px;height:36px;padding:0;
