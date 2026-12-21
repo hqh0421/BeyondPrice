@@ -114,7 +114,8 @@ def _project_macro(payload, selected, now):
                 or not 0 <= (retrieved.date() - obs).days <= 14
                 or (raw.get("release_date") is not None and not (release and obs <= release <= retrieved.date()))):
             continue
-        facts.append(_row(label, source, f"{value} {suffix}", obs.isoformat(), "official_macro_observation", key))
+        facts.append({**_row(label, source, f"{value} {suffix}", obs.isoformat(),
+                             "official_macro_observation", key), "source_url": url})
     return facts
 
 

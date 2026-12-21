@@ -75,6 +75,27 @@ window.MakeAIResearch=function(){
   }).finally(()=>{profilePending=null;});
   return profilePending;
  }
+ function evidenceLinks(e){
+  const variants={
+   broad_usd:['Federal Reserve Board H.10','https://www.federalreserve.gov/releases/h10/current/','DTWEXBGS'],
+   usd_cny:['Federal Reserve Board H.10','https://www.federalreserve.gov/releases/h10/current/','DEXCHUS'],
+   us_real_10y:['U.S. Department of the Treasury','https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve',null],
+  };
+  const macro=e.kind==='official_macro_observation'&&Object.hasOwn(variants,e.symbol)?variants[e.symbol]:null;
+  if(macro&&e.source===macro[0]&&(e.source_url===undefined||e.source_url===macro[1])){
+   const links=[[t('查看官方发布页','Open official release page'),macro[1]]];
+   if(macro[2])links.push([t('查看历史序列（FRED）','View historical series (FRED)'),'https://fred.stlouisfed.org/series/'+macro[2]]);
+   return links;
+  }
+  if(['announcement_index','announcement_provider_interpretation'].includes(e.kind)&&
+     typeof e.document_id==='string'&&/^[0-9]{1,24}$/.test(e.document_id)&&
+     typeof e.as_of==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e.as_of)&&
+     e.source==='HiThink Financial-API'){
+   const url='https://news.10jqka.com.cn/field/sn/'+e.as_of.replaceAll('-','')+'/'+e.document_id+'.shtml';
+   if(e.source_url===url)return [[t('查看同花顺资料页（非发行方原件）','Open HiThink source page (not the issuer original)'),url]];
+  }
+  return [];
+ }
  function normalized(row,symbol){
   return row?.symbol===symbol&&typeof row.id==='string'&&typeof row.answer==='string'&&typeof row.question==='string'&&Array.isArray(row.evidence);
  }
@@ -219,14 +240,16 @@ window.MakeAIResearch=function(){
     }else if(typeof e.value==='string'||typeof e.value==='number')item.append(el('p',e.value));
     const facts=[ticker.test(e.symbol??'')?e.symbol:'',e.source,e.as_of,e.kind].filter(v=>typeof v==='string'&&v);
     if(facts.length)item.append(el('small',facts.join(' · '),'sub'));
-    if(['announcement_index','announcement_provider_interpretation'].includes(e.kind)&&
-       typeof e.document_id==='string'&&/^[0-9]{1,24}$/.test(e.document_id)&&
-       typeof e.as_of==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e.as_of)&&
-       e.source==='HiThink Financial-API'&&
-       e.source_url==='https://news.10jqka.com.cn/field/sn/'+e.as_of.replaceAll('-','')+'/'+e.document_id+'.shtml'){
-     const link=el('a',t('打开同花顺公告页','Open filing on HiThink'));
-     link.href=e.source_url;link.target='_blank';link.rel='noopener noreferrer';const linkRow=el('p');linkRow.append(link);item.append(linkRow);
-    }
+    const links=evidenceLinks(e);
+    if(links.length){
+     const linkRow=el('p');
+     for(const [label,url] of links){
+      if(linkRow.childNodes.length)linkRow.append(document.createTextNode(' · '));
+      const link=el('a',label);link.href=url;link.target='_blank';link.rel='noopener noreferrer';linkRow.append(link);
+     }
+     item.append(linkRow);
+     if(e.kind==='official_macro_observation')item.append(el('small',t('来源页会随发布更新；本次使用的值和日期以上方快照为准。','The source page updates over time. The observation and date above are the saved snapshot.'),'sub'));
+    }else item.append(el('p',t('暂无可核验的外部正文链接','No verified external source link available'),'sub'));
     (cited.has(id)?referenced:background).append(item);
    }
    if(cited.size)ev.append(referenced);
