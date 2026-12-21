@@ -332,7 +332,7 @@ def make_handler(
                     return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -436,6 +436,13 @@ def make_handler(
                     return 200, ai_research.turn_status(qs["turn_id"][0])
                 except ResearchProblem as exc:
                     raise Problem(exc.status, exc.code, "未能读取投研请求状态。") from None
+            if tail == ["ai-research", "conversation"] and desktop_only:
+                try:
+                    if method != "GET" or qs.keys() != {"tail_id"} or len(qs["tail_id"]) != 1:
+                        raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+                    return 200, ai_research.conversation(qs["tail_id"][0])
+                except ResearchProblem as exc:
+                    raise Problem(exc.status, exc.code, "未能读取投研对话。") from None
             if tail == ["ai-research", "history"] and desktop_only:
                 if method != "GET" or qs not in ({}, {"saved": ["1"]}):
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持读取本机历史。")

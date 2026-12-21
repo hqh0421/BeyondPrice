@@ -306,6 +306,7 @@ window.MakeAIResearch=function(){
   if(s.freeReport&&s.freeReport.id!==row.id)s.openReports.unshift(s.freeReport);
   s.openReports=s.openReports.filter(item=>item.id!==row.id).slice(0,15);
   s.freeReport=row;
+  if(persistedId.test(row.id))s.tailId=row.id;
  }
  function history(s){
   const box=transcriptScroller(s),top=box.scrollTop,follow=s.jumpLatest||nearLatest(box);
@@ -338,7 +339,8 @@ window.MakeAIResearch=function(){
   if(s.errorHistory)s.history.append(el('p',t('暂时无法读取本机历史。','Local history is temporarily unavailable.'),'sub'));
   if(records.length){
    const archived=el('div',null,'bp-research-sessions');
-   archived.append(el('p',t('此前的研究 · 每条独立生成','Earlier research · independent requests'),'bp-chat-response-meta'));
+   if(!s.tailId)archived.append(el('p',t('此前的研究 · 独立报告','Earlier research · standalone reports'),'bp-chat-response-meta'));
+   if(s.hasEarlier)archived.append(el('p',t('当前显示最近 16 轮。','Showing the most recent 16 turns.'),'sub'));
    for(const row of records)archived.append(report(s,row));
    s.history.append(archived);
   }
@@ -387,19 +389,42 @@ window.MakeAIResearch=function(){
   requestAnimationFrame(()=>{if(!item.isConnected||current!==s)return;item.focus({preventScroll:true});item.scrollIntoView({block:'nearest'});});
  }
  function openHistory(s,trigger,savedOnly){
-  historyDrawer??=window.MakeResearchHistory?.({onSelect:row=>{
-   if(!row||!(ticker.test(row.symbol)||unscopedSymbol(row.symbol))||!normalized(row,row.symbol))return;
-   if(unscopedSymbol(row.symbol)&&current){
-    const active=current;setFreeReport(active,row);history(active);
-    const item=[...active.history.querySelectorAll('[data-research-id]')].find(n=>n.dataset.researchId===row.id);
-    item?.focus({preventScroll:true});item?.scrollIntoView({block:'nearest'});
-    return;
-   }
-   historySelection={symbol:row.symbol,id:row.id,row};
-   if(current?.symbol===row.symbol){current.selectedReport=row;history(current);}
-   else document.dispatchEvent(new CustomEvent('bp:research-select-history',{detail:{symbol:row.symbol,id:row.id}}));
-  }});
+  if(!s||s.busy||s.historyOpening)return;
+  historyDrawer??=window.MakeResearchHistory?.({onSelect:row=>void resumeConversation(row)});
   if(historyDrawer){s.section.append(historyDrawer.node);historyDrawer.open(trigger,savedOnly);}
+ }
+ async function readConversation(id){
+  const data=await request(endpoint+'/conversation?tail_id='+encodeURIComponent(id));
+  if(!Array.isArray(data?.items)||!data.items.length||data.items.at(-1)?.id!==id||
+     data.items.some(row=>!(ticker.test(row?.symbol??'')||unscopedSymbol(row?.symbol))||!normalized(row,row.symbol)))throw fail('INVALID_RESPONSE');
+  return data;
+ }
+ async function resumeConversation(row){
+  const source=current,host=source?.section.parentElement;
+  if(!host||source.busy||source.historyOpening||!persistedId.test(row?.id??''))return;
+  source.historyOpening=true;controls(source);
+  try{
+   const data=await readConversation(row.id);
+   if(current!==source||source.section.parentElement!==host)return;
+   if((source.question.value.trim()||source.tools?.hasDraft?.())&&
+      !window.confirm(t('打开另一段历史会清除当前未发送的草稿。继续？','Opening a conversation clears the current unsent draft. Continue?'))){
+    document.querySelector('#brandbar [data-research-header="history"]')?.focus();return;
+   }
+   source.voice?.stop();historySelection=null;
+   blank=create('');blank.initialProfile=source.picker.value;
+   blank.openReports=data.items.slice(0,-1).reverse();
+   blank.hasEarlier=data.has_earlier===true;
+   blank.jumpLatest=true;
+   setFreeReport(blank,data.items.at(-1));
+   states.set('',blank);host.replaceChildren(blank.section);current=blank;
+   history(blank);void profiles(blank);
+   blank.question.focus({preventScroll:true});
+  }catch{
+   if(current===source){
+    source.status.textContent=t('未能打开这段对话，请重新从历史打开。','Conversation could not be opened. Try again from history.');
+    document.querySelector('#brandbar [data-research-header="history"]')?.focus();
+   }
+  }finally{source.historyOpening=false;controls(source);}
  }
  async function loadHistory(s,force=false){
   if(s.historyPending||(s.loaded&&!force))return;
@@ -426,7 +451,7 @@ window.MakeAIResearch=function(){
   s.modelChoice.hidden=!available;
   s.setup.hidden=available||loading||failed;
   s.reload.hidden=!failed;
-  s.send.disabled=s.busy||!!pendingId||loading||!available||!s.question.value.trim();
+  s.send.disabled=s.busy||s.historyOpening||!!pendingId||loading||!available||!s.question.value.trim();
   s.send.textContent=s.busy?t('研究中…','Researching…'):t('发送','Send');
   s.reload.disabled=s.busy;
   s.voice?.setBusy(s.busy);
@@ -449,7 +474,14 @@ window.MakeAIResearch=function(){
   try{
    const result=await request(endpoint+'/turn?turn_id='+encodeURIComponent(id));
    if(pendingId!==id||readPending()!==id)return false;
-   if(result?.state==='completed'&&result.item?.id===id){showTurn(s,result.item);clearTurn(id);return true;}
+   if(result?.state==='completed'&&result.item?.id===id){
+    if(result.item.parent_id&&s.tailId!==result.item.parent_id){
+     const data=await readConversation(id);
+     if(pendingId!==id||readPending()!==id)return false;
+     s.openReports=data.items.slice(0,-1).reverse();s.hasEarlier=data.has_earlier===true;
+    }
+    showTurn(s,result.item);clearTurn(id);return true;
+   }
    if(result?.state==='failed'){
     const why=message(fail(result.code||'INVALID_RESPONSE'));
     s.failedTurn={question:s.pendingQuestion||t('上一次发送','Previous request'),message:why};
@@ -518,7 +550,7 @@ window.MakeAIResearch=function(){
   sendActions.append(send);
   bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(el('p',t('将问题和可用的公开资料发给所选模型，不发送附件或账户信息。','Sends your question and any available public evidence to the selected model, not attachments or account details.'),'bp-chat-privacy'),modelNotice,status,turnActions);
+  foot.append(el('p',t('向所选模型发送问题、可用公开资料及本对话最近三轮的摘要片段。不发送附件或账户信息。','Sends your question, public evidence and excerpts from up to three recent turns in this chat to the selected model. No attachments or account data.'),'bp-chat-privacy'),modelNotice,status,turnActions);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
   if(s.voice?.preview)entry.append(s.voice.preview);
@@ -543,7 +575,7 @@ window.MakeAIResearch=function(){
   question.addEventListener('input',()=>{status.textContent='';controls(s);});
   picker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
-  const canSend=()=>current===s&&section.isConnected&&!s.busy&&!pendingId&&!readPending()&&s.profileState==='loaded'&&picker.value&&question.value.trim();
+  const canSend=()=>current===s&&section.isConnected&&!s.busy&&!s.historyOpening&&!pendingId&&!readPending()&&s.profileState==='loaded'&&picker.value&&question.value.trim();
   let composing=false;
   question.addEventListener('compositionstart',()=>{composing=true;});
   question.addEventListener('compositionend',()=>{composing=false;});
@@ -566,12 +598,12 @@ window.MakeAIResearch=function(){
    if(!canSend())return;
    const profile=profileCache?.profiles.find(p=>p.id===picker.value);
    if(!profile||!ready(profile))return;
-   const value=question.value.trim();let turnId=null;
+   const value=question.value.trim(),parentId=s.tailId??null;let turnId=null;
    s.failedTurn=null;
    s.busy=true;question.readOnly=true;
    status.textContent=t('正在查找可用公开资料…','Checking for available public evidence…');controls(s);
    try{
-    const result=await request(endpoint+'/intent',{question:value,hint:ticker.test(s.symbol)?s.symbol:null}).catch(()=>null);
+    const result=await request(endpoint+'/intent',{question:value,hint:ticker.test(s.freeReport?.symbol??'')?s.freeReport.symbol:ticker.test(s.symbol)?s.symbol:null}).catch(()=>null);
     if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||!profileCache?.profiles.some(p=>p.id===profile.id&&ready(p))){
      status.textContent=t('未发送；研究范围或模型已变更。','Not sent. The research scope or model changed.');return;
     }
@@ -587,7 +619,7 @@ window.MakeAIResearch=function(){
     status.textContent=symbol==='GENERAL'?t('开放研究 · 交给模型分析','Open research · analyzing with model'):
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):t('研究范围：'+symbols.join(' / '),'Scope: '+symbols.join(' / '));
     history(s);
-    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId},packet=>{
+    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,...(parentId?{parent_id:parentId}:{})},packet=>{
      if(packet.type==='status'&&['evidence','generating'].includes(packet.stage))s.previewStage=packet.stage;
      if(packet.type==='delta'&&typeof packet.text==='string'){
       s.previewStage='generating';
@@ -604,7 +636,7 @@ window.MakeAIResearch=function(){
     showTurn(s,row);clearTurn(turnId);
     status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Saved the partial reply without automatically continuing.'):t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
    }catch(err){
-    if(turnId&&pendingId===turnId&&['AI_RESEARCH_INVALID','AI_RESEARCH_BUSY','AI_RESEARCH_STORAGE_FULL','CROSS_ORIGIN','INVALID_BODY'].includes(err?.code)){
+    if(turnId&&pendingId===turnId&&['AI_RESEARCH_INVALID','AI_RESEARCH_BUSY','AI_RESEARCH_STORAGE_FULL','AI_RESEARCH_NOT_FOUND','CROSS_ORIGIN','INVALID_BODY'].includes(err?.code)){
      // Explicit admission rejection is not an unknown-billing transport failure.
      clearTurn(turnId);s.failedTurn={question:value,message:message(err)};
      status.textContent=t('未发起模型调用，草稿已保留。','No model call was made. Draft kept.');
@@ -640,6 +672,7 @@ window.MakeAIResearch=function(){
  function startNew(){
   const source=current,host=source?.section.parentElement;
   if(!host)return;
+  if(source.historyOpening)return;
   if(source.busy){
    source.status.textContent=t('当前请求仍在处理中。完成后可开始新对话。','The current request is still running. Start a new chat after it finishes.');
    source.status.scrollIntoView({block:'nearest'});

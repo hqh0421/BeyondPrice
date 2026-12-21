@@ -140,6 +140,50 @@ class HttpResearchStream(unittest.TestCase):
     def recovered(self):
         return self.json("/api/v1/ai-research/turn?turn_id=" + self.turn)
 
+    def test_conversation_restores_ancestry_and_sends_only_bounded_context(self):
+        import beyondprice.ai_research as research
+
+        initial = self.payload()
+        self.mock.finish.set()
+
+        def generate(question, parent=None, turn_id=None):
+            data = {**initial, "question": question, "turn_id": turn_id or uuid4().hex}
+            if parent is not None:
+                data["parent_id"] = parent
+            _, response = self.connect(STREAM, data)
+            return data, [json.loads(line) for line in response][-1]
+
+        first, _ = generate("Root question")
+        other, _ = generate("Unrelated private fixture")
+        tail = first["turn_id"]
+        chain = [tail]
+        for i in range(4):
+            child, result = generate(f"Followup {i}", tail)
+            self.assertEqual("result", result["type"], result)
+            self.assertEqual(tail, result["item"]["parent_id"])
+            self.assertEqual(chain[0], result["item"]["conversation_id"])
+            tail = child["turn_id"]
+            chain.append(tail)
+        old, current = self.mock.calls[1][1], self.mock.calls[-1][1]
+        self.assertNotIn("previous_turns", json.loads(old["messages"][-1]["content"]))
+        payload = json.loads(current["messages"][-1]["content"])
+        self.assertEqual(["Followup 0", "Followup 1", "Followup 2"],
+                         [row["question"] for row in payload["previous_turns"]])
+        self.assertNotIn("Unrelated private fixture", str(payload))
+        self.assertEqual(6, len(self.mock.calls))
+        path = "/api/v1/ai-research/conversation?tail_id=" + tail
+        self.assertEqual(chain, [r["id"] for r in self.json(path)["items"]])
+        rebuilt = research.AiResearch(self.db.parent, None, None)
+        self.assertEqual(chain, [r["id"] for r in rebuilt.conversation(tail)["items"]])
+        _, replay = generate("Followup 3", chain[-2], tail)
+        self.assertEqual("result", replay["type"])
+        _, conflict = generate("Followup 3", other["turn_id"], tail)
+        self.assertEqual("AI_RESEARCH_TURN_CONFLICT", conflict["code"])
+        _, invalid = generate("Unknown", uuid4().hex)
+        self.assertEqual("AI_RESEARCH_NOT_FOUND", invalid["code"])
+        self.assertEqual(6, len(self.mock.calls))
+        self.json("/api/v1/ai-research/conversation?tail_id=" + uuid4().hex, status=404)
+
     def test_openai_delivers_delta_before_completion_then_saves_usage_and_answer(self):
         payload = self.payload()
         _, resp = self.begin(payload)

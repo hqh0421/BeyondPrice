@@ -14,7 +14,7 @@ window.MakeResearchHistory=function({onSelect}){
  const head=el('header',null,'bp-ai-history-head');
  const intro=el('div',null);
  const title=el('h2',t('历史研究','Research history'));title.id=htmlId+'-title';
- intro.append(title,makeLabel(t('查看历史研究，或只看你保存的复盘。每条独立生成，不会自动带入新提问。','Open earlier research or view only your saved reviews. Reports are independent and are not included in new requests.'),'sub'));
+ intro.append(title,makeLabel(t('打开历史对话继续追问，或只看已保存的复盘。','Resume a past conversation, or view only your saved reviews.'),'sub'));
  const exit=el('button',t('关闭','Close'),'outline');exit.type='button';
  head.append(intro,exit);
  const filters=el('div',null,'bp-ai-history-filter');
@@ -68,20 +68,23 @@ window.MakeResearchHistory=function({onSelect}){
   const terms=q.split(/\s+/).filter(Boolean);
   const found=items.filter(row=>{
    if(!terms.length)return true;
-   const corpus=normalize([row.symbol,byName(row),safely(row.question,500),safely(row.model,160),
+   const corpus=normalize([row.symbol,byName(row),safely(row.question,500),safely(row.answer,6000),safely(row.model,160),
     row.symbol==='BTC-USDT'?'比特币 bitcoin btc usdt':''].join('\n'));
    return terms.every(term=>corpus.includes(term));
   });
+  const displayed=savedOnly?found:[...new Set(found.map(row=>row.conversation_id||row.id))]
+   .map(id=>items.find(row=>(row.conversation_id||row.id)===id));
   status.textContent=!items.length?(savedOnly?t('还没有保存的复盘。','No reviews saved yet.'):t('还没有历史研究报告。','No research reports yet.')):
    !found.length?t('没有符合筛选条件的报告。','No reports match this search.'):
-   t('显示 '+found.length+' 条报告',found.length+' report'+(found.length===1?'':'s'));
+   t('显示 '+displayed.length+' 条结果',displayed.length+' result'+(displayed.length===1?'':'s'));
   const fragment=document.createDocumentFragment();
-  for(const row of found){
+  for(const row of displayed){
    const li=el('li',null);
    const open=el('button',null,'bp-ai-history-item');open.type='button';
    const name=byName(row);
    const line=el('span',null,'bp-ai-history-item-line');
-   line.append(el('strong',safely(row.question,500),'bp-ai-history-question'));
+   const root=!savedOnly&&row.conversation_id?items.find(item=>item.id===row.conversation_id):null;
+   line.append(el('strong',safely(root?.question||row.question,500),'bp-ai-history-question'));
    if(typeof row.review_saved_at==='string'&&Number.isFinite(Date.parse(row.review_saved_at)))line.append(el('small',t('已保存复盘','Saved review'),'bp-ai-history-badge'));
    open.append(line);
    const dt=typeof row.created_at==='string'&&Number.isFinite(Date.parse(row.created_at))
