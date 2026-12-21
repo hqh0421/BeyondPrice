@@ -68,7 +68,7 @@
   return !calendar?.complete&&interval(a,b)!==86400000;
  }
  function render(rows,{btc=false,calendar=null,volumeUnit=null,turnoverUnit=null,barMs=3600000}={}){
-  const xrows=rows.filter(r=>r&&positive(r.c)&&Number.isFinite(Date.parse(r.t))).slice(-30);
+  const xrows=rows.filter(r=>r&&positive(r.c)&&Number.isFinite(Date.parse(r.t))).slice(btc&&barMs===60000?-120:-30);
   if(!xrows.length)return '';
   const p=d.prefs, candle=p.chart==='candles', W=686, X1=12, X2=592, top=10, bottom=144;
   const cols=xrows.length, dx=(X2-X1)/Math.max(1,cols);
