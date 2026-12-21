@@ -7,3 +7,20 @@
 .bp-market-watch-items button:hover{background:var(--wash,#eef1ef)}
 .bp-market-watch-items button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .bp-market-watch-empty{margin:10px 0}
+
+/* Shared instrument snapshot; timestamps and closed-session metrics are separate. */
+.bp-quote-professional{min-width:0;color:var(--ink,#262825)}
+.bp-quote-professional .bp-quote-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.bp-quote-professional h2,.bp-quote-professional h3{margin:0}
+.bp-quote-professional .bp-quote-price{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-variant-numeric:tabular-nums;margin:4px 0 7px}
+.bp-quote-price strong{font-size:clamp(1.4rem,3vw,2.25rem);line-height:1.12;overflow-wrap:anywhere}
+.bp-quote-price>span:not(.bp-quote-change),.bp-quote-state,.bp-quote-period>span{font-size:.8rem;color:#5a605b}
+.bp-quote-change{font-size:.88rem;font-weight:650}.bp-quote-change.up{color:#a53731}.bp-quote-change.down{color:#116653}
+.bp-quote-state{border:1px solid var(--line,#dcdeda);border-radius:999px;padding:3px 9px;line-height:1.45}
+.bp-quote-period{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;border-top:1px solid var(--line,#dcdeda);padding-top:12px;margin-top:12px}
+.bp-quote-period h3{font-size:.9rem}
+.bp-quote-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(116px,100%),1fr));gap:1px;margin:9px 0 5px;overflow:hidden;border:1px solid var(--line,#dcdeda);border-radius:8px;background:var(--line,#dcdeda)}
+.bp-quote-metrics>div{min-width:0;background:var(--paper,#fff);padding:8px 10px}
+.bp-quote-metrics dt{font-size:.77rem;color:#595e59}
+.bp-quote-metrics dd{margin:3px 0 0;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.bp-quote-metrics dd small{font-size:.74rem;color:#595e59;font-weight:400}
