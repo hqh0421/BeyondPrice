@@ -1,0 +1,217 @@
+"""Mock-only HTTP regression: python scripts/verify-research-stream.py."""
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from time import monotonic, sleep
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from beyondprice.server import create_server
+
+
+STREAM = "/api/v1/ai-research/stream"
+
+
+class MockProvider:
+    def __init__(self):
+        self.calls = []
+        self.started = Event()
+        self.finish = Event()
+        self.variant = "success"
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                mock.calls.append((self.path, body))
+                ollama = self.path == "/api/chat"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson" if ollama else "text/event-stream")
+                self.end_headers()
+
+                def write(obj):
+                    raw = json.dumps(obj, ensure_ascii=False).encode() if isinstance(obj, dict) else obj
+                    binary = raw + b"\n" if ollama else b"data: " + raw + b"\r\n\r\n"
+                    index = binary.find(bytes.fromhex("e4"))
+                    if index >= 0:
+                        self.wfile.write(binary[:index+1])
+                        self.wfile.flush()
+                        sleep(0.02)
+                        binary = binary[index+1:]
+                    self.wfile.write(binary)
+                    self.wfile.flush()
+
+                def delta(content, finish=None):
+                    msg = {"role": "assistant", "content": content, "reasoning_content": "PRIVATE-TRACE",
+                           "thinking": "PRIVATE-TRACE"}
+                    if ollama:
+                        return {"message": msg, "done": finish is not None, "done_reason": finish,
+                                "prompt_eval_count": 7, "eval_count": 3}
+                    return {"choices": [{"index": 0, "delta": msg, "finish_reason": finish}]}
+
+                write(delta("中文"))
+                mock.started.set()
+                if not mock.finish.wait(8):
+                    return
+                if mock.variant == "truncated":
+                    return
+                text = " test [E99]" if mock.variant == "invalid-citation" else " test"
+                write(delta(text, "length" if mock.variant == "length" else "stop"))
+                if not ollama:
+                    write({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}})
+                    write(b"[DONE]")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+
+    def pin(self, profile):
+        parsed = urlsplit(profile["endpoint"])
+        if parsed.hostname != "127.0.0.1" or parsed.port != self.port:
+            raise AssertionError("fixture refused a non-mock model endpoint")
+        return parsed, "127.0.0.1", self.port, "127.0.0.1"
+
+
+class HttpResearchStream(unittest.TestCase):
+    def setUp(self):
+        self.mock = MockProvider()
+        self.addCleanup(self.mock.server.server_close)
+        Thread(target=self.mock.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.mock.server.shutdown)
+        self.addCleanup(self.mock.finish.set)
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "research.sqlite3"
+        self.pin = patch("beyondprice.model_settings._pinned_target", self.mock.pin)
+        self.pin.start()
+        self.addCleanup(self.pin.stop)
+        self.app, _ = create_server(self.db, 0, desktop_only=True)
+        Thread(target=self.app.serve_forever, daemon=True).start()
+        self.addCleanup(self.app.server_close)
+        self.addCleanup(self.app.shutdown)
+        self.port = self.app.server_address[1]
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.turn = uuid4().hex
+
+    def connect(self, path, data=None, *, origin=True):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(conn.close)
+        headers = {"Content-Type": "application/json"}
+        if origin:
+            headers["Origin"] = self.origin
+        conn.request("GET" if data is None else "POST", path, None if data is None else json.dumps(data), headers)
+        result = conn.getresponse()
+        self.addCleanup(result.close)
+        return conn, result
+
+    def json(self, path, data=None, *, status=200, origin=True):
+        _, resp = self.connect(path, data, origin=origin)
+        self.assertEqual(status, resp.status)
+        return json.loads(resp.read())
+
+    def profile(self, provider):
+        config = {"action": "save", "provider": provider, "endpoint": f"http://127.0.0.1:{self.mock.port}",
+                  "model": "test-stream", "credential": "none", "api_key": ""}
+        body = self.json("/api/v1/models/settings", config)
+        return body["last_saved_id"]
+
+    def payload(self, provider="openai_compatible"):
+        return {"turn_id": self.turn, "symbol": "EDUCATION", "profile_id": self.profile(provider),
+                "question": "How does inflation work?"}
+
+    def begin(self, payload):
+        conn, resp = self.connect(STREAM, payload)
+        self.assertEqual("application/x-ndjson; charset=utf-8", resp.getheader("Content-Type"))
+        self.assertEqual({"type": "status", "stage": "evidence"}, json.loads(resp.readline()))
+        self.assertEqual({"type": "status", "stage": "generating"}, json.loads(resp.readline()))
+        self.assertEqual({"type": "delta", "text": "中文"}, json.loads(resp.readline()))
+        self.assertFalse(self.mock.finish.is_set(), "first delta must arrive before upstream finishes")
+        return conn, resp
+
+    def recovered(self):
+        return self.json("/api/v1/ai-research/turn?turn_id=" + self.turn)
+
+    def test_openai_delivers_delta_before_completion_then_saves_usage_and_answer(self):
+        payload = self.payload()
+        _, resp = self.begin(payload)
+        self.assertEqual({"state": "pending"}, self.recovered())
+        _, duplicate = self.connect(STREAM, payload)
+        self.assertEqual({"type": "result", "state": "pending"}, json.loads(duplicate.readline()))
+        self.mock.finish.set()
+        frames = [json.loads(line) for line in resp]
+        self.assertEqual({"type": "delta", "text": " test"}, frames[0])
+        self.assertEqual("result", frames[-1]["type"])
+        self.assertEqual("中文 test", frames[-1]["item"]["answer"])
+        self.assertEqual({"state": "completed", "item": frames[-1]["item"]}, self.recovered())
+        self.assertEqual(1, len(self.mock.calls))
+        path, request = self.mock.calls[0]
+        self.assertEqual("/chat/completions", path)
+        self.assertIs(request["stream"], True)
+        self.assertEqual({"include_usage": True}, request["stream_options"])
+        usage = self.json("/api/v1/models/usage")
+        self.assertIn('"total_tokens": 10', json.dumps(usage))
+        self.assertNotIn("PRIVATE-TRACE", json.dumps(frames))
+
+    def test_disconnected_ollama_client_recovers_without_resending(self):
+        payload = self.payload("ollama")
+        conn, resp = self.begin(payload)
+        resp.close()
+        conn.close()
+        self.mock.finish.set()
+        deadline = monotonic() + 3
+        while (result := self.recovered()).get("state") == "pending" and monotonic() < deadline:
+            sleep(0.02)
+        self.assertEqual("中文 test", result["item"]["answer"])
+        self.assertEqual("/api/chat", self.mock.calls[0][0])
+        _, replay = self.connect(STREAM, payload)
+        self.assertEqual("completed", json.loads(replay.readline())["state"])
+        self.assertEqual(1, len(self.mock.calls))
+
+    def test_incomplete_length_is_labeled(self):
+        self.mock.variant = "length"
+        _, resp = self.begin(self.payload())
+        self.mock.finish.set()
+        terminal = [json.loads(line) for line in resp][-1]
+        self.assertIs(terminal["item"]["incomplete"], True)
+        self.assertIs(self.recovered()["item"]["incomplete"], True)
+
+    def test_transport_truncation_never_saves_preview(self):
+        self.mock.variant = "truncated"
+        _, resp = self.begin(self.payload())
+        self.mock.finish.set()
+        terminal = [json.loads(line) for line in resp][-1]
+        self.assertEqual({"type": "error", "code": "AI_RESEARCH_MODEL_TRUNCATED_RESPONSE"}, terminal)
+        self.assertEqual("failed", self.recovered()["state"])
+        self.assertEqual(1, len(self.mock.calls))
+
+    def test_invalid_citations_never_save_preview(self):
+        self.mock.variant = "invalid-citation"
+        payload = self.payload()
+        _, resp = self.begin(payload)
+        self.mock.finish.set()
+        self.assertEqual({"type": "error", "code": "AI_RESEARCH_INVALID_RESULT"},
+                         [json.loads(line) for line in resp][-1])
+        self.assertEqual("failed", self.recovered()["state"])
+        _, replay = self.connect(STREAM, payload)
+        self.assertEqual("error", json.loads(replay.readline())["type"])
+        self.assertEqual(1, len(self.mock.calls))
+
+    def test_same_origin_and_turn_id_are_required(self):
+        payload = self.payload()
+        self.assertEqual("CROSS_ORIGIN", self.json(STREAM, payload, status=403, origin=False)["code"])
+        payload.pop("turn_id")
+        self.assertEqual("AI_RESEARCH_INVALID", self.json(STREAM, payload, status=422)["code"])
+        self.assertFalse(self.mock.calls)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

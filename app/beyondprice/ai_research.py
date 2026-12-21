@@ -267,7 +267,7 @@ class AiResearch:
         except sqlite3.Error:
             pass
 
-    def run(self, data):
+    def run(self, data, *, stream=None):
         required = {"symbol", "profile_id", "question"}
         if not isinstance(data, dict) or not (required <= data.keys() <= required | {"symbols", "turn_id"}):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
@@ -281,7 +281,7 @@ class AiResearch:
         if not isinstance(profile, str) or not _PROFILE.fullmatch(profile) or not _safe_text(question, 500):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         turn_id = data.get("turn_id")
-        if "turn_id" in data and (not isinstance(turn_id, str) or not _REPORT_ID.fullmatch(turn_id)):
+        if ("turn_id" in data or stream is not None) and (not isinstance(turn_id, str) or not _REPORT_ID.fullmatch(turn_id)):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         question = question.strip()
         use_tools = symbol not in _UNSCOPED and "symbols" in data
@@ -300,6 +300,8 @@ class AiResearch:
                 with closing(self._db()) as conn:
                     if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
                         raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+            if stream is not None:
+                stream({"type": "status", "stage": "evidence"})
             request_id = turn_id or uuid4().hex
             tool_trace = []
             try:
@@ -330,11 +332,15 @@ class AiResearch:
                       {"EDUCATION": _EDUCATION, "GENERAL": _GENERAL}.get(symbol, _SYSTEM))
             prompt = json.dumps({"symbol": symbol, "symbols": subjects, "question": question.strip(), "evidence": evidence},
                                 ensure_ascii=False, separators=(",", ":"))
+            options = {}
+            if stream is not None:
+                stream({"type": "status", "stage": "generating"})
+                options["on_delta"] = lambda text: stream({"type": "delta", "text": text})
             try:
                 result = self.models.generate_research(profile, [
                     {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
-                ], request_id)
+                ], request_id, **options)
             except ModelSettingsError as exc:
                 code = {
                     "timeout": "AI_RESEARCH_MODEL_TIMEOUT",

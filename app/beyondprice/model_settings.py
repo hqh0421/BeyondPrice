@@ -64,6 +64,10 @@ class _PinnedHTTPS(HTTPSConnection):
 _PROBE_WORKERS = BoundedSemaphore(4)
 _RESEARCH_WORKERS = BoundedSemaphore(2)
 _RESEARCH_TIMEOUT = 15
+_STREAM_RESEARCH_TIMEOUT = 90
+_MAX_STREAM_BYTES = 1_048_576
+_MAX_STREAM_EVENT = 65_536
+_MAX_STREAM_ANSWER = 6_000
 _PROBE_TIMEOUT = 15
 _MAX_RESEARCH_RESPONSE = 131072
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
@@ -162,7 +166,7 @@ def _provider_http_error(resp, ollama):
     return "endpoint_error"
 
 
-def _research_payload(profile, messages, *, probe=False):
+def _research_payload(profile, messages, *, probe=False, stream=False):
     if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 8:
         raise ModelSettingsError()
     for index, message in enumerate(messages):
@@ -172,11 +176,13 @@ def _research_payload(profile, messages, *, probe=False):
             raise ModelSettingsError()
     if messages[-1]["role"] != "user":
         raise ModelSettingsError()
-    payload = {"model": profile["model"], "messages": messages, "stream": False}
+    payload = {"model": profile["model"], "messages": messages, "stream": stream}
     if profile["provider"] == "ollama":
         payload["options"] = {"num_predict": 32 if probe else 768}
     else:
         payload["max_tokens"] = 32 if probe else 768
+        if stream:
+            payload["stream_options"] = {"include_usage": True}
         if re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
             payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -221,7 +227,118 @@ def _provider_reply(data, ollama, *, probe=False, allow_incomplete=False):
     return answer.strip(), counts
 
 
-def _generate_once(profile, key, body, deadline, *, probe=False):
+def _stream_frames(resp, ollama, deadline):
+    """Parse the bounded upstream byte stream without waiting for the whole answer."""
+    buf = bytearray()
+    data = []
+    event_size = size = 0
+    while True:
+        if monotonic() >= deadline:
+            raise ModelSettingsError("timeout")
+        chunk = resp.read1(8192)
+        if not chunk:
+            if buf or data:
+                raise ModelSettingsError("truncated_response")
+            return
+        size += len(chunk)
+        if size > _MAX_STREAM_BYTES:
+            raise ModelSettingsError("unsupported")
+        buf.extend(chunk)
+        while (index := buf.find(b"\n")) >= 0:
+            if index > _MAX_STREAM_EVENT:
+                raise ModelSettingsError("unsupported")
+            line = bytes(buf[:index]).removesuffix(b"\r")
+            del buf[:index + 1]
+            if ollama:
+                if line.strip():
+                    yield line
+            elif not line:
+                if data:
+                    yield b"\n".join(data)
+                    data.clear()
+                    event_size = 0
+            elif line.startswith(b"data:"):
+                field = line[5:].removeprefix(b" ")
+                event_size += len(field) + 1
+                if event_size > _MAX_STREAM_EVENT:
+                    raise ModelSettingsError("unsupported")
+                data.append(field)
+        if len(buf) > _MAX_STREAM_EVENT:
+            raise ModelSettingsError("unsupported")
+
+
+def _stream_provider_reply(resp, ollama, deadline, on_delta):
+    media = resp.getheader("Content-Type", "").partition(";")[0].strip().lower()
+    allowed = {"application/x-ndjson", "application/ndjson", "application/json"} if ollama else {"text/event-stream"}
+    if media not in allowed:
+        raise ModelSettingsError("unsupported")
+    parts, count, reason, ended = [], 0, None, False
+    counts = (None, None, None)
+    try:
+        for frame in _stream_frames(resp, ollama, deadline):
+            if not ollama and frame == b"[DONE]":
+                ended = True
+                break
+            obj = json.loads(frame.decode("utf-8"))
+            if not isinstance(obj, dict) or "error" in obj:
+                raise ModelSettingsError("endpoint_error")
+            if ollama:
+                message = obj.get("message")
+                if obj.get("done") is True:
+                    reason = obj.get("done_reason", "stop")
+                    counts = obj.get("prompt_eval_count"), obj.get("eval_count"), None
+                    ended = True
+            else:
+                usage = obj.get("usage")
+                if isinstance(usage, dict):
+                    counts = usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens")
+                choices = obj.get("choices")
+                if choices == []:
+                    continue
+                if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
+                        or choices[0].get("index", 0) != 0):
+                    raise ModelSettingsError("unsupported")
+                msg = choices[0]
+                message = msg.get("delta")
+                if msg.get("finish_reason") is not None:
+                    if reason is not None:
+                        raise ModelSettingsError("unsupported")
+                    reason = msg["finish_reason"]
+            if not isinstance(message, dict):
+                raise ModelSettingsError("unsupported")
+            if (message.get("role") not in (None, "assistant") or message.get("tool_calls")
+                    or message.get("function_call") or message.get("refusal")):
+                raise ModelSettingsError("unsupported")
+            text = message.get("content")
+            if text is not None:
+                if not isinstance(text, str) or not all(c.isprintable() or c in "\n\t" for c in text):
+                    raise ModelSettingsError("unsupported")
+                count += len(text)
+                if count > _MAX_STREAM_ANSWER:
+                    raise ModelSettingsError("unsupported")
+                if text:
+                    parts.append(text)
+                    on_delta(text)
+            if ended:
+                break
+        if not ended or reason is None:
+            raise ModelSettingsError("truncated_response")
+        if reason not in ("stop", "length"):
+            raise ModelSettingsError("unsupported")
+        answer = "".join(parts).strip()
+        if not answer:
+            raise ModelSettingsError("empty_response")
+    except (ValueError, RecursionError, TimeoutError, OSError, HTTPException) as exc:
+        state = (exc.state if isinstance(exc, ModelSettingsError) else
+                 "timeout" if isinstance(exc, TimeoutError) or monotonic() >= deadline else
+                 "unreachable" if isinstance(exc, (OSError, HTTPException)) else "unsupported")
+        clean = tuple(n if type(n) is int and 0 <= n <= 1_000_000_000 else None for n in counts)
+        raise ModelSettingsError(state, counts=clean) from None
+    clean = tuple(n if type(n) is int and 0 <= n <= 1_000_000_000 else None for n in counts)
+    return answer, clean, reason == "length"
+
+
+def _generate_once(profile, key, body, deadline, *, probe=False, on_delta=None):
     target = _pinned_target(profile)
     remaining = deadline - monotonic()
     if target is None or remaining <= 0:
@@ -232,7 +349,8 @@ def _generate_once(profile, key, body, deadline, *, probe=False):
     conn.timeout = remaining
     ollama = profile["provider"] == "ollama"
     route = "/api/chat" if ollama else "/chat/completions"
-    headers = {"Accept": "application/json", "Content-Type": "application/json", "Accept-Encoding": "identity"}
+    accept = "application/json" if on_delta is None else "application/x-ndjson" if ollama else "text/event-stream"
+    headers = {"Accept": accept, "Content-Type": "application/json", "Accept-Encoding": "identity"}
     if key:
         headers["Authorization"] = "Bearer " + key
     with closing(conn):
@@ -259,6 +377,8 @@ def _generate_once(profile, key, body, deadline, *, probe=False):
                     raise ModelSettingsError(_provider_http_error(resp, ollama))
                 if resp.getheader("Content-Encoding", "identity").lower() != "identity":
                     raise ModelSettingsError("unsupported")
+                if on_delta is not None:
+                    return _stream_provider_reply(resp, ollama, deadline, on_delta)
                 chunks = []
                 size = 0
                 while True:
@@ -533,7 +653,7 @@ class ModelSettings:
         return status
 
 
-    def generate_research(self, profile_id, messages, call_id):
+    def generate_research(self, profile_id, messages, call_id, *, on_delta=None):
         """Generate once using the explicitly selected profile, with no fallback."""
         if (not isinstance(profile_id, str) or not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)
                 or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
@@ -547,7 +667,7 @@ class ModelSettings:
                 key = self._credential(profile, db)
                 if profile["credential"] != "none" and not key:
                     raise ModelSettingsError("missing_key")
-            body = _research_payload(profile, messages)
+            body = _research_payload(profile, messages, stream=on_delta is not None)
         except ModelSettingsError:
             raise
         except (OSError, ValueError, sqlite3.Error):
@@ -555,11 +675,12 @@ class ModelSettings:
         if not _RESEARCH_WORKERS.acquire(blocking=False):
             raise ModelSettingsError("busy")
         result = []
-        deadline = monotonic() + _RESEARCH_TIMEOUT
+        deadline = monotonic() + (_RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT)
 
         def run():
             try:
-                result.append(self._generate(profile, key, body, deadline))
+                kwargs = {} if on_delta is None else {"on_delta": on_delta}
+                result.append(self._generate(profile, key, body, deadline, **kwargs))
             except ModelSettingsError as exc:
                 result.append(exc)
             except TimeoutError:

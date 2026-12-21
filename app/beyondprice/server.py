@@ -6,7 +6,8 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-from threading import BoundedSemaphore
+from queue import Empty, SimpleQueue
+from threading import BoundedSemaphore, Event, Thread
 import re
 import sys
 from time import perf_counter_ns
@@ -103,6 +104,7 @@ def make_handler(
     local_voice = LocalVoice()
     online_voice = OnlineVoice()
     voice_ingest = BoundedSemaphore(1)
+    research_streams = BoundedSemaphore(4)
     workspace = Workspace(repo.path)
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
@@ -174,6 +176,11 @@ def make_handler(
                         raise Problem(400, "UNEXPECTED_QUERY", "历史编辑不支持查询参数。")
                     query = parse_qs(uri.query, keep_blank_values=path.rstrip("/") in {"/api/v1/research-history", "/api/v1/filing-version", "/api/v1/ticker-search", "/api/v1/ticker-labels", "/api/v1/index-daily", "/api/v1/index-quotes"},
                                      max_num_fields=8, errors="strict")
+                    if desktop_only and path == "/api/v1/ai-research/stream":
+                        if method != "POST" or query or uri.query:
+                            raise Problem(422, "AI_RESEARCH_INVALID", "Invalid research stream request.")
+                        self._stream_research(self._read_research_request())
+                        return
                     status, data = self._route(method, path, query)
                     self._json(status, data)
                 elif method in {"GET", "HEAD"}:
@@ -503,20 +510,7 @@ def make_handler(
                         return 200, ai_research.history(qs["symbol"][0])
                     if method != "POST" or qs:
                         raise ResearchProblem(422, "AI_RESEARCH_INVALID")
-                    host = self.headers.get("Host", "")
-                    if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
-                        raise Problem(403, "CROSS_ORIGIN", "请从本机研究界面发起分析。")
-                    if len(self.headers.get_all("Content-Length", [])) != 1:
-                        raise Problem(400, "INVALID_BODY", "需要一个有效请求长度。")
-                    timeout = self.connection.gettimeout()
-                    try:
-                        self.connection.settimeout(5)
-                        request = self._read_json(strict=True, max_bytes=4096)
-                    finally:
-                        self.connection.settimeout(timeout)
-                    turn_id = request.get("turn_id")
-                    if isinstance(turn_id, str) and re.fullmatch(r"[0-9a-f]{32}", turn_id):
-                        self._correlate({"run_id": turn_id})
+                    request = self._read_research_request()
                     result = ai_research.run(request)
                     if result.get("state") == "pending":
                         return 202, result
@@ -901,6 +895,87 @@ def make_handler(
         def _error(self, status, code, message, retryable=False):
             self._op_code = code
             self._json(status, {"code": code, "message": message, "retryable": retryable, "request_id": self.request_id})
+
+        def _read_research_request(self):
+            host = self.headers.get("Host", "")
+            if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                raise Problem(403, "CROSS_ORIGIN", "请从本机研究界面发起分析。")
+            if len(self.headers.get_all("Content-Length", [])) != 1:
+                raise Problem(400, "INVALID_BODY", "需要一个有效请求长度。")
+            timeout = self.connection.gettimeout()
+            try:
+                self.connection.settimeout(5)
+                data = self._read_json(strict=True, max_bytes=4096)
+            except TimeoutError:
+                raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
+            finally:
+                self.connection.settimeout(timeout)
+            turn_id = data.get("turn_id")
+            if isinstance(turn_id, str) and re.fullmatch(r"[0-9a-f]{32}", turn_id):
+                self._correlate({"run_id": turn_id})
+            return data
+
+        def _stream_research(self, request):
+            turn_id = request.get("turn_id")
+            if not isinstance(turn_id, str) or not re.fullmatch(r"[0-9a-f]{32}", turn_id):
+                raise Problem(422, "AI_RESEARCH_INVALID", "A durable turn identifier is required.")
+            if not research_streams.acquire(blocking=False):
+                raise Problem(429, "AI_RESEARCH_BUSY", "Research is busy.")
+            # Provider output is bounded. The request socket is never written from
+            # model threads; a disconnected/slow browser cannot block final persistence.
+            events, detached = SimpleQueue(), Event()
+
+            def emit(event, status=200):
+                if not detached.is_set():
+                    events.put((event, status))
+
+            def produce():
+                try:
+                    result = ai_research.run(request, stream=emit)
+                    emit({"type": "result", **result}, 202 if result.get("state") == "pending" else 200)
+                except ResearchProblem as exc:
+                    emit({"type": "error", "code": exc.code}, exc.status)
+                except Exception:
+                    emit({"type": "error", "code": "AI_RESEARCH_TURN_UNCERTAIN"}, 500)
+                finally:
+                    research_streams.release()
+
+            try:
+                Thread(target=produce, daemon=True, name="beyondprice-research-stream").start()
+            except RuntimeError:
+                research_streams.release()
+                raise Problem(429, "AI_RESEARCH_BUSY", "Research is busy.") from None
+            # EOF delimits the HTTP response; NDJSON lines delimit events.
+            self.close_connection = True
+            self._op_status = 200
+            try:
+                self.connection.settimeout(3)
+                self.send_response(200)
+                self.send_header("X-Request-ID", self.request_id)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store, no-transform")
+                self.send_header("Connection", "close")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                self.end_headers()
+                while True:
+                    try:
+                        event, status = events.get(timeout=150)
+                    except Empty:
+                        # No fabricated terminal state: client must recover by turn ID.
+                        break
+                    self.wfile.write((json.dumps(event, ensure_ascii=False, allow_nan=False,
+                                                 separators=(",", ":")) + "\n").encode("utf-8"))
+                    self.wfile.flush()
+                    if event["type"] in {"result", "error"}:
+                        self._op_status = status
+                        self._op_code = event.get("code")
+                        break
+            except OSError:
+                self._op_status, self._op_code = 499, "CLIENT_DISCONNECTED"
+            finally:
+                detached.set()
 
         def _json(self, status, obj):
             data = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
