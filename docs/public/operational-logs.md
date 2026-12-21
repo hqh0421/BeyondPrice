@@ -18,7 +18,7 @@
 例如 `2026-12-17/http.00.jsonl` 是 HTTP，`2026-12-17/worker.00.jsonl` 是任务。日期是 **UTC 日期**，不是本机时区。Docker 可在仓库根目录用：
 
 ```console
-docker compose exec -T workspace ls -R /var/log/beyondprice/operational-v1
+docker compose -f docker/compose.yaml exec -T workspace ls -R /var/log/beyondprice/operational-v1
 ```
 
 还没有发生会记日志的请求时，目录可能还不存在。容器只用非 root 用户写入日志卷，停服务或正常重建容器不删除卷。不要用 `down -v` 排查问题，它会同时移除这个项目的日志卷和研究数据卷。

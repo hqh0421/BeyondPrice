@@ -2,7 +2,8 @@ name: beyondprice
 services:
   workspace:
     build:
-      context: .
+      context: ..
+      dockerfile: docker/Dockerfile
       network: none
     init: true
     read_only: true

@@ -13,7 +13,7 @@
 ### 手动 JSON 授权（旧部署兼容）
 
 1. 在 H 本机运行：`python scripts/authorize-hithink-ledger.py --output "$HOME/beyondprice-tzzb-local.json"`。输出必须在已有的私人目录，且目标文件不存在。仅在官方同花顺页面登录并授权。新生成的独立、短期访问令牌没有写入项目仓库，不要上传或分享。
-2. 原生本地运行时，将部署环境变量 `BP_TZZB_TOKEN_FILE` 指向该文件；Docker 则把 `BP_TZZB_HOST_TOKEN_FILE` 指向该文件，并在原有 Compose 文件列表中添加 `-f compose.hithink-ledger.yaml`，以只读挂载方式绑定。保留原有行情配置；不要复用旧项目的授权文件。
+2. 原生本地运行时，将部署环境变量 `BP_TZZB_TOKEN_FILE` 指向该文件；Docker 则把 `BP_TZZB_HOST_TOKEN_FILE` 指向该文件，并在原有 Compose 文件列表中添加 `-f docker/compose.hithink-ledger.yaml`，以只读挂载方式绑定。保留原有行情配置；不要复用旧项目的授权文件。
 3. 打开资产总览查看，使用选择器切换账本。明细仅按需读取。
 
 首次接入需要用户独立授权。令牌过期后重新授权并更新配置；文件授权没有自动续期或券商实盘交易。文件授权及部署仅适用于本机单用户，不代表 SaaS 可分发权限。

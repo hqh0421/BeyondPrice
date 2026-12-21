@@ -120,7 +120,7 @@ def main():
 
     def compose(*args, capture=False):
         return subprocess.run(
-            ["docker", "--context", context, "compose", "-f", "compose.yaml", "-p", project, *args],
+            ["docker", "--context", context, "compose", "-f", "docker/compose.yaml", "-p", project, *args],
             cwd=ROOT, env=env, check=True, text=True, stdout=subprocess.PIPE if capture else None
         ).stdout
 

@@ -23,7 +23,7 @@
 ```powershell
 python -I -B scripts/pull-baostock-daily.py 600000.SH --output .local/bs-600000-new.json
 $env:BP_BAOSTOCK_HOST_DAILY_FILE = (Resolve-Path '.local/bs-600000-new.json').Path
-docker compose -f compose.yaml -f compose.live.yaml -f compose.baostock.yaml up -d --build --wait
+docker compose -f docker/compose.yaml -f docker/compose.live.yaml -f docker/compose.baostock.yaml up -d --build --wait
 ```
 
 原生服务可设置 `BP_BAOSTOCK_DAILY_FILE` 指向同一文件。只面向授权的本机研究；BaoStock SDK 使用官方公开游客接口，不传任何个人 Key，快照也不作为交换所证明。网络协议及[服务方数据口径](https://www.baostock.com/)与同花顺不同。价量结果保留各自来源、交易日、取数时间；有差异时按两份数据分别核查。不要把捕获文件提交、分发或发布到 SaaS。
@@ -56,7 +56,7 @@ docker compose -f compose.yaml -f compose.live.yaml -f compose.baostock.yaml up 
 ```powershell
 $env:BP_HITHINK_HOST_KEY_FILE = 'D:\path-outside-git\.env.local'
 $env:BP_ENABLE_OKX_PUBLIC = '1'
-docker compose -f compose.yaml -f compose.live.yaml up -d --build --wait
+docker compose -f docker/compose.yaml -f docker/compose.live.yaml up -d --build --wait
 ```
 
 原生 Python 可用 `BP_HITHINK_KEY_FILE` 指向同一私有文件。OKX 公开数据开关代表有权在当前环境查询，不授权账号使用或公开再分发。平台拒绝时停止，不绕过。
@@ -74,7 +74,7 @@ docker compose -f compose.yaml -f compose.live.yaml up -d --build --wait
 
 许可与技术是两件事：未核实数据转授权前，不做面向客户的再分发。中国大陆商用范围另参照业务合规要求和供应商条款。
 
-如已持有专用 OKX **Read** API Key，交易和提币权限均须关闭。在 Git 目录外用安全位置保存 JSON，仅含 `region`、`api_key`、`api_secret`、`passphrase` 与固定为 `false` 的布尔 `simulated`；桌面拒绝模拟凭据。`region` 取注册地区对应的 `global`、`us-au` 或 `eea`，不能通过换区绕过限制。路径可由 `BP_OKX_READ_KEY_FILE` 提供给原生服务，或以 `BP_OKX_READ_HOST_KEY_FILE` 配合 `-f compose.okx-read.yaml` 注入 Docker。不要把真实 Key 发到聊天、提交 Git、复制旧交易保险库或写进 CLI 参数。路径未配置时不会调用私有 API。
+如已持有专用 OKX **Read** API Key，交易和提币权限均须关闭。在 Git 目录外用安全位置保存 JSON，仅含 `region`、`api_key`、`api_secret`、`passphrase` 与固定为 `false` 的布尔 `simulated`；桌面拒绝模拟凭据。`region` 取注册地区对应的 `global`、`us-au` 或 `eea`，不能通过换区绕过限制。路径可由 `BP_OKX_READ_KEY_FILE` 提供给原生服务，或以 `BP_OKX_READ_HOST_KEY_FILE` 配合 `-f docker/compose.okx-read.yaml` 注入 Docker。不要把真实 Key 发到聊天、提交 Git、复制旧交易保险库或写进 CLI 参数。路径未配置时不会调用私有 API。
 
 SaaS 付费版的独立数据库、缓存、对象存储和租户验收标准见 [SaaS 基础设施基线](saas-infra.md)。
 

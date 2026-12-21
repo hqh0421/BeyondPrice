@@ -11,7 +11,7 @@
 
 ## Private infrastructure starter
 
-deploy/saas/compose.yaml 是独立验证模板，只提供无公开端口的内部 PG 与有 ACL 的 Redis。没有可公网访问的应用、TLS 网关、S3 服务或线上持久任务改造；单独的 tenant-foundation.sql 只是租户隔离基线，不会随 Compose 自动应用，不代表 SaaS 已就绪。不拉镜像，也不连接线上环境。环境需显式准备当前组织审查的本地镜像完整摘要（PostgreSQL 按模板使用 16 或 17 官方主线镜像目录语义；更新主版本先确认 PGDATA 准备）和仓外权限受限且容器服务账号可读的 secret 文件。不要在命令行、配置输出、Git、镜像、日志中写真实密钥。Redis ACL 中禁用默认用户，应用实例用户使用密码的 SHA-256 摘要（不是明文）；示意：user default off; user bp_cache on #<64位摘要> ~bp:cache:* -@all +ping +get +mget +set +del +unlink +pexpire +pttl，实际文件每用户一行，按客户端行为增权，严禁 CONFIG/FLUSH/KEYS 及任意脚本能力。不要在未授权环境启动；配置验证用 docker compose -f deploy/saas/compose.yaml config --quiet，运行另需用户环境与权限。
+docker/compose.saas.yaml 是独立验证模板，只提供无公开端口的内部 PG 与有 ACL 的 Redis。没有可公网访问的应用、TLS 网关、S3 服务或线上持久任务改造；单独的 tenant-foundation.sql 只是租户隔离基线，不会随 Compose 自动应用，不代表 SaaS 已就绪。不拉镜像，也不连接线上环境。环境需显式准备当前组织审查的本地镜像完整摘要（PostgreSQL 按模板使用 16 或 17 官方主线镜像目录语义；更新主版本先确认 PGDATA 准备）和仓外权限受限且容器服务账号可读的 secret 文件。不要在命令行、配置输出、Git、镜像、日志中写真实密钥。Redis ACL 中禁用默认用户，应用实例用户使用密码的 SHA-256 摘要（不是明文）；示意：user default off; user bp_cache on #<64位摘要> ~bp:cache:* -@all +ping +get +mget +set +del +unlink +pexpire +pttl，实际文件每用户一行，按客户端行为增权，严禁 CONFIG/FLUSH/KEYS 及任意脚本能力。不要在未授权环境启动；配置验证用 docker compose -f docker/compose.saas.yaml config --quiet，运行另需用户环境与权限。
 
 ## 上线前验收顺序
 

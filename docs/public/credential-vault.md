@@ -16,12 +16,12 @@
 先用基础 Compose 配置构建本地镜像。使用已有、信任的本地镜像初始化单独密钥卷：
 
 ```text
-docker compose build
-python scripts/initialize-credential-master.py --image beyondprice-workspace:latest
-docker compose -f compose.yaml -f compose.vault.yaml up -d --no-build --wait
+docker compose -f docker/compose.yaml build
+python docker/initialize-credential-master.py --image beyondprice-workspace:latest
+docker compose -f docker/compose.yaml -f docker/compose.vault.yaml up -d --no-build --wait
 ```
 
-已有行情配置时保留原有所有 Compose 文件，并附加 `-f compose.vault.yaml`。使用非默认镜像/Compose 项目时，请提供实际镜像标签。独立实例使用不同专用卷名，在初始化时传 `--volume`，在应用启动时用 `BP_CREDENTIAL_MASTER_VOLUME` 指定相同名称。守护脚本不会下载镜像、不会显示或重新生成已有密钥；卷内主密钥由容器用户 10001 持有、权限 0400，工作台只读挂载。用正在提供服务的老镜像重新构建/切换前，检查是否还有仅本次服务的活动密钥，避免无意清空。
+已有行情配置时保留原有所有 Compose 文件，并附加 `-f docker/compose.vault.yaml`。使用非默认镜像/Compose 项目时，请提供实际镜像标签。独立实例使用不同专用卷名，在初始化时传 `--volume`，在应用启动时用 `BP_CREDENTIAL_MASTER_VOLUME` 指定相同名称。守护脚本不会下载镜像、不会显示或重新生成已有密钥；卷内主密钥由容器用户 10001 持有、权限 0400，工作台只读挂载。用正在提供服务的老镜像重新构建/切换前，检查是否还有仅本次服务的活动密钥，避免无意清空。
 
 ## 保管、恢复与限制
 
