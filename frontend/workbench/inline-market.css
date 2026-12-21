@@ -50,6 +50,16 @@
 .bp-research-failure p{margin-top:3px}
 .bp-research-incomplete{padding:7px 9px;border:1px solid #ded5ce;border-radius:6px;background:#faf6f3;color:#62534b;font-size:12px}
 .bp-chat-turn-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+/* Keep the tick rail outside the transcript's scroll box and the composer. */
+.bp-chat-reading{flex:1;display:flex;min-width:0;min-height:0;width:100%;margin-inline:auto}
+.bp-chat-welcome .bp-chat-reading{flex:0 0 auto}
+.bp-chat-reading .bp-chat-transcript{min-width:0}
+.bp-chat-reading.bp-chat-has-turn-rail{display:grid;width:min(100%,852px);grid-template-columns:36px minmax(0,780px) 36px}
+.bp-chat-has-turn-rail .bp-chat-transcript{width:100%}
+@media(max-width:840px),(max-height:540px){
+ .bp-chat-reading.bp-chat-has-turn-rail{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px;width:min(100%,780px)}
+}
+@media(max-height:540px){.bp-chat-reading.bp-chat-has-turn-rail{grid-template-rows:auto auto}}
 /* The transcript owns scrolling during a conversation. The composer is never an overlay. */
 .bp-chat-workspace{width:100%;min-width:0;height:100%}
 .bp-ai-research{position:relative;padding-top:38px}

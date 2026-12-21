@@ -1,0 +1,20 @@
+/* Reusable turn navigation: desktop tick rail, compact native chooser on narrow screens. */
+.bp-turn-rail{position:relative;align-self:center;min-width:0;max-height:100%;z-index:2;color:var(--ink,#242925)}
+.bp-turn-rail[hidden],.bp-turn-rail-preview[hidden],.bp-turn-rail-preview [hidden]{display:none!important}
+.bp-turn-rail-ticks{position:relative;list-style:none;box-sizing:border-box;padding:4px 0;margin:0;max-height:min(52vh,330px);overflow:auto;scrollbar-width:none}
+.bp-turn-rail-ticks::-webkit-scrollbar{display:none}
+.bp-turn-rail-ticks>li{padding:0;margin:0}
+.bp-turn-rail-tick{display:grid;align-items:center;justify-items:start;width:100%;height:20px;padding:0 4px;border:0;background:transparent;border-radius:3px;cursor:pointer}
+.bp-turn-rail-tick::before{content:'';width:9px;height:2px;background:#949b95;border-radius:2px}
+.bp-turn-rail-tick:is(:hover,:focus-visible)::before{width:16px;background:#555e56}
+.bp-turn-rail-tick[aria-current]::before{width:24px;background:var(--ink,#242925)}
+.bp-turn-rail-tick:focus-visible,.bp-turn-rail-select:focus-visible{outline:2px solid var(--ink,#242925);outline-offset:-2px}
+.bp-turn-rail-preview{position:absolute;left:calc(100% + 7px);z-index:1;box-sizing:border-box;width:min(300px,60vw);padding:10px 12px;border:1px solid var(--line,#dde1dd);border-radius:10px;background:var(--paper,#fff);box-shadow:0 4px 14px #17231b14;pointer-events:none;font-size:13px;line-height:1.4}
+.bp-turn-rail-preview>:is(strong,span){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.bp-turn-rail-preview>span{margin-top:4px;color:#575e59}
+.bp-turn-rail-select{display:none}
+@media(max-width:840px),(max-height:540px){
+ .bp-turn-rail{align-self:stretch}
+ .bp-turn-rail-ticks,.bp-turn-rail-preview{display:none}
+ .bp-turn-rail-select{display:block;min-height:34px;max-width:100%;padding:4px 8px;border:1px solid var(--line,#dde1dd);border-radius:7px;background:var(--paper,#fff);color:inherit;font:inherit;font-size:12px;text-overflow:ellipsis}
+}

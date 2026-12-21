@@ -66,7 +66,7 @@ class Problem(Exception):
 
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
-        "ai-research.js", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
+        "ai-research.js", "turn-rail.js", "turn-rail.css", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",

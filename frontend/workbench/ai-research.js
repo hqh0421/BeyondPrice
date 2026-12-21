@@ -282,10 +282,42 @@ window.MakeAIResearch=function(){
  function transcriptScroller(s){
   return getComputedStyle(s.history).overflowY==='auto'?s.history:s.section.closest('#body')??s.history;
  }
+ function syncTurnRail(s){
+  const entries=s.railEntries;
+  if(!entries?.length||s.turnRail.node.hidden||!s.section.isConnected)return;
+  const box=transcriptScroller(s);
+  if(s.railJump&&Math.abs(box.scrollTop-s.railJump.top)<1){
+   s.turnRail.setActive(s.railJump.key);return;
+  }
+  s.railJump=null;
+  const bounds=box.getBoundingClientRect();
+  const edge=bounds.top+Math.min(96,bounds.height/5);
+  const currentEntry=entries.find(entry=>entry.node.getBoundingClientRect().bottom>edge)??entries.at(-1);
+  s.turnRail.setActive(currentEntry.key);
+ }
+ function queueTurnRail(s){
+  if(!s||s.railFrame)return;
+  s.railFrame=requestAnimationFrame(()=>{s.railFrame=0;syncTurnRail(s);});
+ }
+ function rebuildTurnRail(s){
+  const activeIds=new Set([...s.openReports.map(row=>row.id),s.latest?.id,s.freeReport?.id].filter(Boolean));
+  s.railEntries=[...s.history.querySelectorAll('.bp-research-turn')].flatMap(node=>{
+   const key=node.dataset.railKey??node.dataset.researchId;
+   if(!key||(!node.dataset.railKey&&!activeIds.has(key)))return [];
+   const question=node.querySelector('.bp-chat-user')?.textContent?.trim();
+   if(!question)return [];
+   const preview=node.querySelector('.bp-research-answer p,.bp-chat-stream')?.textContent?.trim().slice(0,180);
+   return [{key,question,preview,node}];
+  });
+  s.turnRail.replace(s.railEntries);
+  s.reading.classList.toggle('bp-chat-has-turn-rail',s.railEntries.length>1);
+  queueTurnRail(s);
+ }
  const nearLatest=box=>box.scrollHeight-box.clientHeight-box.scrollTop<=44;
  function latestState(s){
   if(s.latestAction)s.latestAction.hidden=s.section.classList.contains('bp-chat-welcome')||
    transcriptScroller(s)!==s.history||nearLatest(s.history);
+  queueTurnRail(s);
  }
  function drawPending(s){
   if(!s.pendingPreview?.isConnected)return;
@@ -347,7 +379,7 @@ window.MakeAIResearch=function(){
   if(s.latest)s.history.append(report(s,s.latest));
   if(s.freeReport)s.history.append(report(s,s.freeReport));
   if(s.pendingQuestion){
-   const pending=el('article',null,'bp-research-turn');
+   const pending=el('article',null,'bp-research-turn');pending.dataset.railKey='pending';pending.tabIndex=-1;
    const preview=el('div',null,'bp-research-report');
    s.pendingStage=el('p',null,'sub bp-chat-stage');s.pendingStage.setAttribute('role','status');
    s.pendingPreview=el('div',null,'bp-chat-stream');s.pendingPreview.hidden=true;
@@ -356,7 +388,7 @@ window.MakeAIResearch=function(){
    s.history.append(pending);drawPending(s);
   }
   if(s.failedTurn){
-   const failure=el('article',null,'bp-research-turn');
+   const failure=el('article',null,'bp-research-turn');failure.dataset.railKey='failed';failure.tabIndex=-1;
    const failedMessage=el('div',null,'bp-research-report bp-research-failure');
    failedMessage.append(el('strong',t('本次未收到回复','No reply received')),el('p',s.failedTurn.message,'sub'));
    failure.append(el('p',s.failedTurn.question,'bp-chat-user'),failedMessage);
@@ -370,6 +402,7 @@ window.MakeAIResearch=function(){
     target.focus({preventScroll:true});
    }
   }
+  rebuildTurnRail(s);
   if(s.section.isConnected){
    const currentBox=transcriptScroller(s);
    currentBox.scrollTop=follow?currentBox.scrollHeight:top;
@@ -569,7 +602,22 @@ window.MakeAIResearch=function(){
   latestAction.addEventListener('click',()=>{area.scrollTop=area.scrollHeight;area.focus({preventScroll:true});latestState(s);});
   area.addEventListener('scroll',()=>latestState(s),{passive:true});
 
-  section.append(area,latestSlot,composer);
+  const reading=s.reading=el('div',null,'bp-chat-reading');
+  s.turnRail=window.MakeTurnRail({
+   label:t('本对话各轮','Turns in this conversation'),
+   turnLabel:(number,prompt)=>t('第 '+number+' 轮：','Turn '+number+': ')+prompt,
+   onNavigate:key=>{
+    const target=s.railEntries?.find(entry=>entry.key===key)?.node;
+    if(!target?.isConnected)return;
+    const box=transcriptScroller(s);
+    box.scrollTop+=target.getBoundingClientRect().top-box.getBoundingClientRect().top-12;
+    s.railJump={key,top:box.scrollTop};
+    s.turnRail.setActive(key);
+    target.focus({preventScroll:true});
+   },
+  });
+  reading.append(s.turnRail.node,area);
+  section.append(reading,latestSlot,composer);
   recoverButton.addEventListener('click',()=>void recoverTurn(s,pendingId));
   dismissButton.addEventListener('click',()=>{
    if(s.busy||s.recovering||!pendingId)return;
@@ -665,6 +713,8 @@ window.MakeAIResearch=function(){
   profileCache=null;
   for(const s of states.values())s.refreshProfiles=true;
  });
+ document.addEventListener('scroll',event=>{if(current&&event.target===transcriptScroller(current))queueTurnRail(current);},true);
+ window.addEventListener('resize',()=>queueTurnRail(current));
  window.addEventListener('storage',e=>{
   if(e.key!==pendingKey)return;
   pendingId=readPending();if(current)controls(current);
