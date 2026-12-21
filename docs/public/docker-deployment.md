@@ -36,3 +36,5 @@ python docker/verify-docker.py
 旧命令中的根目录 `compose*.yaml` 改为 `docker/compose*.yaml`；镜像构建改用 `-f docker/Dockerfile` 或 `-f docker/Dockerfile.voice`，命令末尾仍为仓库根上下文 `.`。迁移文件位置不会修改已经运行的容器。
 
 需要替换容器时，**保留同一个 Compose 项目名、已有叠加层、端口和原数据卷**。基础项目名仍为 `beyondprice`，原 `beyondprice_research` 和 `beyondprice_operational_logs` 可复用；加密主密钥仍使用原专用卷。先保存旧镜像标签，核对卷挂载并运行 `config --quiet`，在只会话凭据无需保留时再重建。语音版按语音文档先构建语音镜像，再用 `up --no-build`，避免基础镜像覆盖语音版。失败时切回旧镜像并用同一组叠加配置与原卷重新启动。不要执行 `down -v`，也不要为迁移重新生成主密钥。
+
+磁盘预算和运行开销见[部署资源与实测](deployment-resources.md)。

@@ -14,3 +14,5 @@
 投研覆盖、分层与权限约束见 [双市场投研数据](research-data.md)。
 
 Docker 的可选配置和运行维护统一见[部署手册](docker-deployment.md)。
+
+磁盘预算和运行开销见[部署资源与实测](deployment-resources.md)。
