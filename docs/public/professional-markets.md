@@ -25,4 +25,3 @@
 3. 盘口与逐笔：确定授权、品种、买卖侧、档位和数量单位后，再做只读五档、逐笔成交与深度。未确认授权的盘口不开真数据入口；不从普通快照猜买卖深度。全球更多市场也先确认币种、时区、休市以及本地使用与 SaaS 再分发权限。
 
 官方资料：[OKX 现货行情与 K 线](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks)、[同花顺 iFinD 数据接口示例](https://quant.10jqka.com.cn/view/dataplatform/detail/419)。供应商文档证明接口能力，不等于当前 BeyondPrice 密钥、席位或分发权限已覆盖。
-
