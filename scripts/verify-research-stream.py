@@ -65,7 +65,7 @@ class MockProvider:
                     return
                 if mock.variant == "truncated":
                     return
-                text = " test [E99]" if mock.variant == "invalid-citation" else " test"
+                text = {"invalid-citation": " test [E99]", "valid-citation": " test [E1]"}.get(mock.variant, " test")
                 write(delta(text, "length" if mock.variant == "length" else "stop"))
                 if not ollama:
                     write({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}})
@@ -183,6 +183,48 @@ class HttpResearchStream(unittest.TestCase):
         self.assertEqual("AI_RESEARCH_NOT_FOUND", invalid["code"])
         self.assertEqual(6, len(self.mock.calls))
         self.json("/api/v1/ai-research/conversation?tail_id=" + uuid4().hex, status=404)
+
+    def test_frozen_evidence_replays_after_source_changes_and_reopen(self):
+        from beyondprice.ai_research import AiResearch
+
+        self.mock.variant = "valid-citation"
+        self.mock.finish.set()
+        payload = {**self.payload(), "symbol": "GENERAL", "question": "What is the dollar index?"}
+        old_source = {"id": "E1", "label": "Broad dollar index", "source": "FRED",
+                      "value": "101.2 index points", "as_of": "2026-12-18",
+                      "time_kind": "official_macro_observation",
+                      "source_url": "https://fred.stlouisfed.org/series/DTWEXBGS"}
+        new_source = {**old_source, "value": "105.3 index points", "as_of": "2026-12-21"}
+        conversation = "/api/v1/ai-research/conversation?tail_id="
+
+        def generate(data):
+            _, response = self.connect(STREAM, data)
+            return [json.loads(line) for line in response][-1]
+
+        with patch("beyondprice.ai_macro_tools.collect_macro_evidence",
+                   side_effect=[([old_source], ["global_context"]), ([new_source], ["global_context"])]) as source:
+            original = generate(payload)
+            self.assertEqual("result", original["type"], original)
+            self.assertEqual([old_source], original["item"]["evidence"])
+            self.assertIn("[E1]", original["item"]["answer"])
+            self.assertEqual([old_source], json.loads(self.mock.calls[0][1]["messages"][-1]["content"])["evidence"])
+
+            duplicate = generate(payload)
+            self.assertEqual([old_source], duplicate["item"]["evidence"])
+            self.assertEqual([old_source], self.recovered()["item"]["evidence"])
+            self.assertEqual(1, source.call_count)
+            self.assertEqual(1, len(self.mock.calls))
+
+            second = uuid4().hex
+            followup = generate({**payload, "turn_id": second, "parent_id": self.turn})
+            self.assertEqual("result", followup["type"], followup)
+            self.assertEqual([new_source], followup["item"]["evidence"])
+            reopened = AiResearch(self.db.parent, None, None)
+            for items in (self.json(conversation + second)["items"], reopened.conversation(second)["items"]):
+                self.assertEqual([self.turn, second], [item["id"] for item in items])
+                self.assertEqual([[old_source], [new_source]], [item["evidence"] for item in items])
+            self.assertEqual(2, source.call_count)
+            self.assertEqual(2, len(self.mock.calls))
 
     def test_openai_delivers_delta_before_completion_then_saves_usage_and_answer(self):
         payload = self.payload()
