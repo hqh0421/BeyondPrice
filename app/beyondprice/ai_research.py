@@ -344,16 +344,17 @@ class AiResearch:
 
     def _read_turn(self, conn, turn_id, *, fingerprint=None):
         row = conn.execute(
-            "SELECT t.fingerprint,t.state,t.error_status,t.error_code,r.record"
-            " FROM ai_turns t LEFT JOIN ai_reports r ON r.id=t.id WHERE t.id=?", (turn_id,),
+            "SELECT t.fingerprint,t.state,t.error_status,t.error_code,r.record,s.saved_at"
+            " FROM ai_turns t LEFT JOIN ai_reports r ON r.id=t.id"
+            " LEFT JOIN ai_saved_reviews s ON s.report_id=r.id WHERE t.id=?", (turn_id,),
         ).fetchone()
         if not row:
             return None
-        digest, state, status, code, record = row
+        digest, state, status, code, record, saved = row
         if fingerprint is not None and digest != fingerprint:
             raise ResearchProblem(409, "AI_RESEARCH_TURN_CONFLICT")
         if state == "completed" and record:
-            return {"state": state, "item": {**json.loads(record), "review_saved_at": None}}
+            return {"state": state, "item": {**json.loads(record), "review_saved_at": saved}}
         if state == "pending" and turn_id in self._active_turns:
             return {"state": state}
         # A crash or lost persistence can leave a claimed turn unresolved. We cannot

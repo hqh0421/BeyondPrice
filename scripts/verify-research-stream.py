@@ -352,6 +352,42 @@ class HttpResearchStream(unittest.TestCase):
         self.assertIn('"total_tokens": 10', json.dumps(usage))
         self.assertNotIn("PRIVATE-TRACE", json.dumps(frames))
 
+    def test_recovered_and_replayed_report_keep_current_saved_review_mark(self):
+        from beyondprice.ai_research import AiResearch
+
+        payload = self.payload()
+        self.mock.finish.set()
+        _, response = self.connect(STREAM, payload)
+        initial = [json.loads(line) for line in response][-1]["item"]
+        self.assertIsNone(initial["review_saved_at"])
+        review = "/api/v1/ai-research/review"
+        history = "/api/v1/ai-research/history?saved=1"
+        conversation = "/api/v1/ai-research/conversation?tail_id=" + self.turn
+
+        def assert_readers(expected):
+            self.assertEqual({"state": "completed", "item": expected}, self.recovered())
+            self.assertEqual(expected, self.json(conversation)["items"][-1])
+            _, replay = self.connect(STREAM, payload)
+            self.assertEqual({"type": "result", "state": "completed", "item": expected},
+                             json.loads(replay.readline()))
+            # The legacy JSON endpoint may also replay a registered turn.
+            self.assertEqual({"state": "completed", "item": expected},
+                             self.json("/api/v1/ai-research", payload))
+            self.assertEqual({"state": "completed", "item": expected},
+                             AiResearch(self.db.parent, None, None).turn_status(self.turn))
+            self.assertEqual(1, len(self.mock.calls))
+
+        marked = self.json(review, {"id": self.turn, "action": "save"})["item"]
+        self.assertIsNotNone(marked["review_saved_at"])
+        self.assertEqual(initial, {**marked, "review_saved_at": None})
+        self.assertEqual([marked], self.json(history)["items"])
+        assert_readers(marked)
+
+        unmarked = self.json(review, {"id": self.turn, "action": "unmark"})["item"]
+        self.assertEqual(initial, unmarked)
+        self.assertEqual([], self.json(history)["items"])
+        assert_readers(unmarked)
+
     def test_disconnected_ollama_client_recovers_without_resending(self):
         payload = self.payload("ollama")
         conn, resp = self.begin(payload)
