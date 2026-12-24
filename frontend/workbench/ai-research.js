@@ -127,7 +127,7 @@ window.MakeAIResearch=function(){
   if(code&&/MODEL.*(?:NOT_CONFIGURED|INVALID|MISSING|UNAVAILABLE)|PROFILE/.test(code))return t('没有收到可用的模型回复。问题已保留，未自动重试。','No usable model reply was received. Your question was kept and was not retried.');
   if(code==='AI_RESEARCH_INVALID_RESULT')return t('模型返回了内容，但未通过本机报告校验。结果未保存，建议先核对用量。','The model returned content, but the report failed local validation. It was not saved; check usage before resending.');
   if(code&&/EVIDENCE|NO_DATA/.test(code))return t('没有取得所需的公开依据，未生成报告。','No verifiable public evidence was available. No report was generated.');
-  if(code==='AI_RESEARCH_STORAGE_FULL')return t('本机投研存储已满，未调用模型。','Local research storage is full. No model was called.');
+  if(code==='AI_RESEARCH_STORAGE_FULL')return t('本机投研容量已满或被未确认任务占用，本次未调用模型。','Research storage is full or reserved by an unconfirmed request. No model was called for this request.');
   if(code&&/LIMIT|BUSY/.test(code))return t('研究暂时繁忙，请稍后再试。','Research is busy. Please try again later.');
   return t('未获得可核对的报告。之前的研究仍可查看。','No verifiable report was returned. Earlier reports remain available.');
  }

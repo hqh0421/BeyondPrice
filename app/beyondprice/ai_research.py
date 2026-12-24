@@ -152,6 +152,8 @@ class AiResearch:
                 "id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,"
                 " error_status INTEGER, error_code TEXT, created_at TEXT NOT NULL)"
             )
+            conn.execute("CREATE TABLE IF NOT EXISTS ai_report_reservations("
+                         "id TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
             return conn
         except Exception:
             conn.close()
@@ -253,18 +255,39 @@ class AiResearch:
             raise ResearchProblem(404, "AI_RESEARCH_TURN_NOT_FOUND")
         return result
 
+    def _reserve_report(self, conn, request_id):
+        """Reserve one durable report slot under the caller's BEGIN IMMEDIATE."""
+        if (conn.execute("SELECT 1 FROM ai_reports WHERE id=?", (request_id,)).fetchone()
+                or conn.execute("SELECT 1 FROM ai_report_reservations WHERE id=?", (request_id,)).fetchone()):
+            raise ResearchProblem(409, "AI_RESEARCH_TURN_CONFLICT")
+        reports = conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0]
+        slots = conn.execute("SELECT count(*) FROM ai_report_reservations").fetchone()[0]
+        if reports + slots >= 2000:
+            raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+        conn.execute("INSERT INTO ai_report_reservations VALUES (?,?)",
+                     (request_id, datetime.now(timezone.utc).isoformat()))
+
+    def _release_report(self, request_id):
+        # Failure to release conservatively holds capacity; never discard a slot
+        # belonging to an active request or automatically replay a paid request.
+        try:
+            with closing(self._db()) as conn, conn:
+                conn.execute("DELETE FROM ai_report_reservations WHERE id=?", (request_id,))
+        except sqlite3.Error:
+            pass
+
     def _claim_turn(self, turn_id, fingerprint):
         with self._turn_lock, closing(self._db()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = self._read_turn(conn, turn_id, fingerprint=fingerprint)
             if existing is not None:
                 return existing
-            if (conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000
-                    or conn.execute("SELECT count(*) FROM ai_turns").fetchone()[0] >= 20000):
+            if conn.execute("SELECT count(*) FROM ai_turns").fetchone()[0] >= 20000:
                 raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
             if not self.inflight.acquire(blocking=False):
                 raise ResearchProblem(429, "AI_RESEARCH_BUSY")
             try:
+                self._reserve_report(conn, turn_id)
                 conn.execute(
                     "INSERT INTO ai_turns VALUES (?,?, 'pending',NULL,NULL,?)",
                     (turn_id, fingerprint, datetime.now(timezone.utc).isoformat()),
@@ -317,6 +340,7 @@ class AiResearch:
                         "incomplete": bool(row.get("incomplete"))} for row in prior]
         question = question.strip()
         use_tools = symbol not in _UNSCOPED and "symbols" in data
+        request_id = turn_id or uuid4().hex
         if turn_id is not None:
             fingerprint = sha256(json.dumps(
                 [symbol, subjects, profile, question, use_tools] + ([parent_id] if parent_id else []),
@@ -327,15 +351,17 @@ class AiResearch:
                 return existing
         elif not self.inflight.acquire(blocking=False):
             raise ResearchProblem(429, "AI_RESEARCH_BUSY")
+        reserved = turn_id is not None
         try:
             if turn_id is None:
-                # Do not query providers or spend tokens when retention is unavailable.
-                with closing(self._db()) as conn:
-                    if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
-                        raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+                # Legacy/non-streaming callers use the same atomic slot ledger.
+                # Reserve before collecting evidence or invoking a model.
+                with closing(self._db()) as conn, conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    self._reserve_report(conn, request_id)
+                reserved = True
             if stream is not None:
                 stream({"type": "status", "stage": "evidence"})
-            request_id = turn_id or uuid4().hex
             tool_trace = []
             try:
                 if symbol in _UNSCOPED:
@@ -413,8 +439,12 @@ class AiResearch:
                    **({"incomplete": True} if incomplete else {})}
             with closing(self._db()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute("SELECT 1 FROM ai_report_reservations WHERE id=?", (request_id,)).fetchone():
+                    raise ResearchProblem(409, "AI_RESEARCH_TURN_UNCERTAIN")
+                # Unexpected out-of-band changes after dispatch are uncertain,
+                # not a pre-dispatch capacity denial (the model may be billed).
                 if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
-                    raise ResearchProblem(409, "AI_RESEARCH_STORAGE_FULL")
+                    raise ResearchProblem(409, "AI_RESEARCH_TURN_UNCERTAIN")
                 conn.execute("INSERT INTO ai_reports VALUES (?,?,?)", (request_id, symbol, json.dumps(row, ensure_ascii=False)))
                 conn.executemany("INSERT INTO ai_report_symbols VALUES (?,?)", ((request_id, s) for s in subjects))
                 if turn_id is not None:
@@ -422,6 +452,8 @@ class AiResearch:
                                            (turn_id,))
                     if updated.rowcount != 1:
                         raise ResearchProblem(409, "AI_RESEARCH_TURN_UNCERTAIN")
+                conn.execute("DELETE FROM ai_report_reservations WHERE id=?", (request_id,))
+            reserved = False
             return {**({"state": "completed"} if turn_id else {}), "item": {**row, "review_saved_at": None}}
         except ResearchProblem as exc:
             if turn_id is not None:
@@ -433,6 +465,8 @@ class AiResearch:
                 raise ResearchProblem(500, "AI_RESEARCH_TURN_UNCERTAIN") from None
             raise
         finally:
+            if reserved:
+                self._release_report(request_id)
             if turn_id is not None:
                 with self._turn_lock:
                     self._active_turns.discard(turn_id)

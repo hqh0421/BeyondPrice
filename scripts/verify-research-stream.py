@@ -140,6 +140,82 @@ class HttpResearchStream(unittest.TestCase):
     def recovered(self):
         return self.json("/api/v1/ai-research/turn?turn_id=" + self.turn)
 
+    def test_last_report_slot_is_reserved_before_any_paid_request(self):
+        from beyondprice.ai_research import AiResearch
+        from contextlib import closing
+
+        payload = self.payload()
+        store = AiResearch(self.db.parent, None, None)
+        with closing(store._db()) as conn, conn:
+            conn.executemany("INSERT INTO ai_reports VALUES (?,?,?)",
+                             ((uuid4().hex, "EDUCATION", "{}") for _ in range(1999)))
+        first_conn, first = self.begin(payload)
+        second_id = uuid4().hex
+        _, second = self.connect(STREAM, {**payload, "turn_id": second_id})
+        terminal = json.loads(second.readline())
+        self.assertEqual({"type": "error", "code": "AI_RESEARCH_STORAGE_FULL"}, terminal)
+        self.assertEqual(b"", second.readline())
+        self.assertEqual(1, len(self.mock.calls), "capacity denial must happen before model dispatch")
+        # An old non-streaming caller must participate in exactly the same quota.
+        legacy = {k: v for k, v in payload.items() if k != "turn_id"}
+        self.json("/api/v1/ai-research", legacy, status=409)
+        self.assertEqual(1, len(self.mock.calls))
+        self.mock.finish.set()
+        self.assertEqual("result", [json.loads(line) for line in first][-1]["type"])
+        first_conn.close()
+        self.assertEqual("completed", self.recovered()["state"])
+        with closing(store._db()) as conn:
+            self.assertEqual(2000, conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0])
+            self.assertEqual(0, conn.execute("SELECT count(*) FROM ai_report_reservations").fetchone()[0])
+        _, replay = self.connect(STREAM, payload)
+        self.assertEqual("result", [json.loads(line) for line in replay][-1]["type"])
+        self.assertEqual(1, len(self.mock.calls))
+
+    def test_failed_generation_releases_slot_but_preserves_original_receipt(self):
+        from beyondprice.ai_research import AiResearch
+        from contextlib import closing
+
+        payload = self.payload()
+        store = AiResearch(self.db.parent, None, None)
+        with closing(store._db()) as conn, conn:
+            conn.executemany("INSERT INTO ai_reports VALUES (?,?,?)",
+                             ((uuid4().hex, "EDUCATION", "{}") for _ in range(1999)))
+        self.mock.variant = "invalid-citation"
+        self.mock.finish.set()
+        _, first = self.connect(STREAM, payload)
+        self.assertEqual("AI_RESEARCH_INVALID_RESULT", [json.loads(line) for line in first][-1].get("code"))
+        with closing(store._db()) as conn:
+            self.assertEqual(1999, conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0])
+            self.assertEqual(0, conn.execute("SELECT count(*) FROM ai_report_reservations").fetchone()[0])
+        self.mock.variant = "success"
+        _, second = self.connect(STREAM, {**payload, "turn_id": uuid4().hex})
+        self.assertEqual("result", [json.loads(line) for line in second][-1]["type"])
+        _, replay = self.connect(STREAM, payload)
+        self.assertEqual("AI_RESEARCH_INVALID_RESULT", [json.loads(line) for line in replay][-1].get("code"))
+        self.assertEqual(2, len(self.mock.calls))
+
+    def test_reopened_store_retains_unresolved_slot_without_model_dispatch(self):
+        from beyondprice.ai_research import AiResearch
+        from contextlib import closing
+
+        payload = self.payload()
+        store = AiResearch(self.db.parent, None, None)
+        orphan = uuid4().hex
+        with closing(store._db()) as conn, conn:
+            conn.executemany("INSERT INTO ai_reports VALUES (?,?,?)",
+                             ((uuid4().hex, "EDUCATION", "{}") for _ in range(1999)))
+        # Simulate another process persisting a reservation then disappearing.
+        with closing(store._db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            store._reserve_report(conn, orphan)
+        del store
+        with closing(AiResearch(self.db.parent, None, None)._db()) as conn:
+            self.assertEqual(orphan, conn.execute("SELECT id FROM ai_report_reservations").fetchone()[0])
+        _, response = self.connect(STREAM, payload)
+        self.assertEqual({"type": "error", "code": "AI_RESEARCH_STORAGE_FULL"},
+                         [json.loads(line) for line in response][-1])
+        self.assertEqual([], self.mock.calls)
+
     def test_conversation_restores_ancestry_and_sends_only_bounded_context(self):
         import beyondprice.ai_research as research
 
