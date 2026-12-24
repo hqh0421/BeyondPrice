@@ -3,6 +3,7 @@
   const endpoint = '/api/v1/live/settings';
   const providers = {
     hithink: [window.BPDisplay.copy('同花顺'), window.BPDisplay.copy('A 股行情与研究数据'), 'A', 'hithink_market'],
+    public_ashare: [window.BPDisplay.copy('A 股公开备源'), window.BPDisplay.tr('腾讯 → 新浪 → 东方财富（仅报价/不复权日线/指数）','Tencent → Sina → Eastmoney (quotes, unadjusted daily prices and indices)'), window.BPDisplay.tr('备','B'), 'public_ashare_standby'],
     okx_public: [window.BPDisplay.copy('OKX 公共行情'), window.BPDisplay.copy('加密货币 · BTC/USDT 现货 K 线'), 'K', 'okx_public']
   };
   const origins = {vault:window.BPDisplay.tr('已加密保存','Saved encrypted'),session:window.BPDisplay.copy('本次服务设置'), managed:window.BPDisplay.copy('部署端设置'), none:window.BPDisplay.copy('无启动配置')};
@@ -18,11 +19,11 @@
     const q=s=>root.querySelector(s);
     const row=(key)=>{
       const [name,desc,mark]=providers[key];
-      const fields=key==='hithink'?field('key',window.BPDisplay.tr('行情接口密钥','Market data API key')):window.BPDisplay.copy('<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 BTC/USDT 公共行情</label>');
-      const help=key==='hithink'?window.BPDisplay.copy('行情密钥不授予券商账户权限。'):window.BPDisplay.copy('无需账户或密钥。关闭后不再通过这一来源取行情。');
-      return '<article class="bp-pref-source"><button type="button" class="bp-pref-row" data-pref-open="'+key+'" aria-expanded="false" aria-controls="pref-'+key+'"><span class="bp-pref-mark" aria-hidden="true">'+mark+'</span><span class="bp-pref-identity"><strong>'+name+'</strong><small>'+desc+'</small></span><span class="bp-pref-tag" data-pref-origin="'+key+window.BPDisplay.copy('">状态待查</span><span class="bp-pref-chevron" aria-hidden="true">›</span></button><form hidden id="pref-')+key+'" data-pref-form="'+key+'" autocomplete="off"><p class="bp-pref-help">'+help+'</p><div class="bp-pref-fields">'+fields+window.BPDisplay.copy('</div><div class="bp-pref-actions"><button type="submit">保存')+(key==='hithink'?window.BPDisplay.copy('行情密钥'):key==='okx_public'?window.BPDisplay.copy('行情开关'):window.BPDisplay.copy('只读配置'))+window.BPDisplay.copy('</button><button type="button" data-pref-close>取消</button><button type="button" class="bp-pref-reset" data-pref-reset="')+key+window.BPDisplay.copy('">恢复启动配置</button></div><p class="bp-pref-help" data-pref-scope="')+key+'"></p></form></article>';
+      const fields=key==='hithink'?field('key',window.BPDisplay.tr('行情接口密钥','Market data API key')):key==='public_ashare'?window.BPDisplay.copy('<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 A 股公开备源链（腾讯 → 新浪 → 东财）</label>'):window.BPDisplay.copy('<label class="bp-pref-check"><input name="enabled" type="checkbox">启用 BTC/USDT 公共行情</label>');
+      const help=key==='hithink'?window.BPDisplay.copy('行情密钥不授予券商账户权限。'):key==='public_ashare'?window.BPDisplay.copy('免密钥、仅在主源未配置/限流/暂不可用时按稳定性自动切换；不提供财报、公告或持仓。'):window.BPDisplay.copy('无需账户或密钥。关闭后不再通过这一来源取行情。');
+      return '<article class="bp-pref-source"><button type="button" class="bp-pref-row" data-pref-open="'+key+'" aria-expanded="false" aria-controls="pref-'+key+'"><span class="bp-pref-mark" aria-hidden="true">'+mark+'</span><span class="bp-pref-identity"><strong>'+name+'</strong><small>'+desc+'</small></span><span class="bp-pref-tag" data-pref-origin="'+key+window.BPDisplay.copy('">状态待查</span><span class="bp-pref-chevron" aria-hidden="true">›</span></button><form hidden id="pref-')+key+'" data-pref-form="'+key+'" autocomplete="off"><p class="bp-pref-help">'+help+'</p><div class="bp-pref-fields">'+fields+window.BPDisplay.copy('</div><div class="bp-pref-actions"><button type="submit">保存')+(key==='hithink'?window.BPDisplay.copy('行情密钥'):key==='okx_public'||key==='public_ashare'?window.BPDisplay.copy('行情开关'):window.BPDisplay.copy('只读配置'))+window.BPDisplay.copy('</button><button type="button" data-pref-close>取消</button><button type="button" class="bp-pref-reset" data-pref-reset="')+key+window.BPDisplay.copy('">恢复启动配置</button></div><p class="bp-pref-help" data-pref-scope="')+key+'"></p></form></article>';
     };
-    root.innerHTML=window.BPDisplay.copy('<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>行情来源</h2><p>选择来源，查看配置或更新密钥。</p></div><button type="button" data-pref-refresh>刷新状态</button></div>')+row('hithink')+row('okx_public')+window.BPDisplay.copy('<details class="bp-pref-backup"><summary>备用来源与行情留存</summary><dl><div><dt>银河 · 盘中快照</dt><dd data-pref-galaxy>待查</dd></div><div><dt>BaoStock · 盘后日线</dt><dd data-pref-bao>待查</dd></div><div><dt>行情留存</dt><dd data-pref-capture>待查</dd></div></dl></details></section><div class="bp-pref-footer"><p>密钥不会回显或存入浏览器。此处更改在刷新后保留，重启服务后恢复部署端设置。</p><p data-pref-status role="status" aria-live="polite"></p></div>');
+    root.innerHTML=window.BPDisplay.copy('<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>行情来源</h2><p>选择来源，查看配置或更新密钥。</p></div><button type="button" data-pref-refresh>刷新状态</button></div>')+row('hithink')+row('public_ashare')+row('okx_public')+window.BPDisplay.copy('<details class="bp-pref-backup"><summary>备用来源与行情留存</summary><dl><div><dt>银河 · 盘中快照</dt><dd data-pref-galaxy>待查</dd></div><div><dt>BaoStock · 盘后日线</dt><dd data-pref-bao>待查</dd></div><div><dt>公开备源顺位</dt><dd data-pref-public-order>待查</dd></div><div><dt>行情留存</dt><dd data-pref-capture>待查</dd></div></dl></details></section><div class="bp-pref-footer"><p>密钥不会回显或存入浏览器。此处更改在刷新后保留，重启服务后恢复部署端设置。</p><p data-pref-status role="status" aria-live="polite"></p></div>');
     const status=q('[data-pref-status]'),tr=window.BPDisplay.tr;
     q('.bp-pref-footer p').textContent=tr('密钥不回显，空白表示未输入新值。临时设置重启后失效，届时优先恢复已加密保存的配置。','Keys are never shown. Blank means no new input. Temporary overrides expire on restart, restoring saved settings first.');
     const choice=document.createElement('select');
@@ -46,7 +47,10 @@
         btn.setAttribute('aria-expanded',String(open));form.hidden=!open;
         if(!open) {form.reset();form.querySelectorAll('[type=password]').forEach(i=>i.value='');}
       }
-      if(info)q('[name=enabled]').checked=info.okx_public;
+      if(info){
+        q('#pref-okx_public [name=enabled]').checked=info.okx_public;
+        q('#pref-public_ashare [name=enabled]').checked=info.public_ashare_standby;
+      }
       opened=key;
       if(focus&&key) q('[data-pref-open="'+key+'"]').focus({preventScroll:true});
     }
@@ -57,13 +61,16 @@
       choice.replaceChildren(new Option(available?tr('加密保存到本机','Save encrypted locally'):d.vault_state==='locked'?tr('已锁定，无法持久保存','Locked, cannot persist'):tr('未启用加密保存','Encrypted storage unavailable'),available?'vault':'',true,true),new Option(tr('仅本次服务（重启失效）','Until restart'),'session'));
       for(const [key,v] of Object.entries(providers)){
         const on=d[v[3]],origin=Object.hasOwn(origins,d.origins[key])?d.origins[key]:'none',tag=q('[data-pref-origin="'+key+'"]');
-        tag.textContent=key==='okx_public'?(on?window.BPDisplay.copy('已启用'):window.BPDisplay.copy('未启用')):(on?window.BPDisplay.copy('已配置，未验证'):window.BPDisplay.copy('未配置'));tag.dataset.on=String(on);
+        tag.textContent=(key==='okx_public'||key==='public_ashare')?(on?window.BPDisplay.copy('已启用'):window.BPDisplay.copy('未启用')):(on?window.BPDisplay.copy('已配置，未验证'):window.BPDisplay.copy('未配置'));tag.dataset.on=String(on);
         q('[data-pref-scope="'+key+'"]').textContent=window.BPDisplay.copy('配置来源：')+origins[origin]+window.BPDisplay.copy('。保存仅更新本地服务，不代表上游已连通。');
         q('[data-pref-reset="'+key+'"]').dataset.active=String(origin==='session'||origin==='vault');
       }
-      q('[name=enabled]').checked=d.okx_public;
+      q('#pref-okx_public [name=enabled]').checked=d.okx_public;
+      q('#pref-public_ashare [name=enabled]').checked=d.public_ashare_standby;
       q('[data-pref-galaxy]').textContent=d.galaxy_quote_standby_configured===true?window.BPDisplay.copy('已配置本机目录；须校验快照时间'):window.BPDisplay.copy('未启用');
       q('[data-pref-bao]').textContent=d.baostock_daily===true?window.BPDisplay.copy('已配置本机档案；须校验标的和日期'):window.BPDisplay.copy('未配置本机档案');
+      const order=d.public_ashare_order?.a_daily;
+      q('[data-pref-public-order]').textContent=Array.isArray(order)?order.map(v=>window.BPDisplay.copy(({'HiThink Financial-API':window.BPDisplay.tr('同花顺金融数据','HiThink Financial-API'),'Galaxy AmazingData':window.BPDisplay.tr('银河行情','Galaxy AmazingData'),'BaoStock':'BaoStock','Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'})[v]||window.BPDisplay.tr('未知','Unknown'))).join(' → '):window.BPDisplay.tr('腾讯 → 新浪 → 东方财富','Tencent → Sina → Eastmoney');
       q('[data-pref-capture]').textContent=d.market_capture?window.BPDisplay.copy('部署端已启用'):window.BPDisplay.copy('未启用');
     }
     async function update(payload){
@@ -79,7 +86,7 @@
       }catch(err){
         ready=false;info=null;
         root.querySelectorAll('[data-pref-origin]').forEach(el=>{el.textContent=window.BPDisplay.copy('状态待确认');delete el.dataset.on;});
-        root.querySelectorAll('[data-pref-galaxy],[data-pref-bao],[data-pref-capture]').forEach(el=>el.textContent=window.BPDisplay.copy('待查'));
+        root.querySelectorAll('[data-pref-galaxy],[data-pref-bao],[data-pref-public-order],[data-pref-capture]').forEach(el=>el.textContent=window.BPDisplay.copy('待查'));
         announce(err.message==='403'?window.BPDisplay.copy('此环境未授权该操作；请刷新状态或联系部署管理员。'):err.message==='400'||err.message==='422'?window.BPDisplay.copy('配置未保存，请刷新状态后检查字段。'):window.BPDisplay.copy('无法确认配置状态，请检查本地服务后点「刷新状态」。'),true);
       }finally{busy=false;controls();}
     }
@@ -96,7 +103,7 @@
       const passwords=[...f.querySelectorAll('input[type=password]')];
       const invalid=passwords.find(i=>!i.value.trim());if(invalid){invalid.focus();announce(window.BPDisplay.copy('请填写有效的密钥字段。'),true);return;}
       const v=new FormData(f),k=f.dataset.prefForm;
-      const payload=k==='hithink'?{action:'set_hithink',storage:v.get('storage'),key:v.get('key').trim()}:{action:'set_okx_public',enabled:v.has('enabled')};
+      const payload=k==='hithink'?{action:'set_hithink',storage:v.get('storage'),key:v.get('key').trim()}:k==='public_ashare'?{action:'set_public_ashare',enabled:v.has('enabled')}:{action:'set_okx_public',enabled:v.has('enabled')};
       passwords.forEach(i=>i.value='');void update(payload);
     });
     show(requested,!!requested);requested=null;void update();

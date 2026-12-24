@@ -38,6 +38,14 @@ from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
 from .local_voice_stream import OnlineVoice, STREAM_MAX_CHUNK_BYTES
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
+from .factor_pool import FactorError, FactorPool
+from .stock_analytics import compute_chip_distribution, compute_industry_valuation, fetch_company_profile_and_holders, fetch_klines, fetch_market_sentiment
+from .stock_backtest import compute_xirr, run_stock_backtest
+from .stock_desk import StockDesk, compute_sell_targets, evaluate_time_stop, send_webhook
+from .crypto_strategy import run_crypto_backtest
+from .crypto_intel import CRYPTO_TOOLS, CryptoWarehouse, execute_crypto_tool
+from .crypto_evolution import EvolutionStore
+from .crypto_bot import CryptoBotManager
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,6 +77,7 @@ DESKTOP_ASSETS = frozenset(
         "ai-research.js", "turn-rail.js", "turn-rail.css", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
+        "quant-workbench.css", "quant-backtest.js", "quant-desk.js", "factor-pool.js",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
         "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
     )
@@ -80,6 +89,16 @@ class LocalHTTPServer(ThreadingHTTPServer):
         cache = getattr(self.RequestHandlerClass, "account_cache", None)
         if cache:
             cache.stop.set()
+        for attr in ("stock_desk", "crypto_bot"):
+            svc = getattr(self.RequestHandlerClass, attr, None)
+            if svc:
+                try:
+                    if hasattr(svc, "stop_daemon"):
+                        svc.stop_daemon()
+                    if hasattr(svc, "stop_loop"):
+                        svc.stop_loop()
+                except Exception:
+                    pass
         super().server_close()
 
     def handle_error(self, request, client_address):
@@ -98,8 +117,13 @@ def make_handler(
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
+    ws_dir = repo.path.parent
+    factor_pool = FactorPool(ws_dir)
+    stock_desk = StockDesk(ws_dir)
+    crypto_warehouse = CryptoWarehouse(ws_dir)
+    crypto_evo = EvolutionStore(ws_dir)
+    crypto_bot = CryptoBotManager(ws_dir, crypto_warehouse, crypto_evo)
     global_context = GlobalContext()
-    ai_research = AiResearch(repo.path.parent, live, models, global_context=global_context if desktop_only else None)
     ai_attachments = AiAttachments()
     local_voice = LocalVoice()
     online_voice = OnlineVoice()
@@ -109,6 +133,47 @@ def make_handler(
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
     cache = AccountCache(live, ledger, ledger_oauth) if desktop_only else None
+
+    def _quant_context(*, symbol: str, mode: str, question: str) -> list[dict]:
+        rows: list[dict] = []
+        now_s = ""
+        if symbol == "BTC-USDT":
+            b = crypto_warehouse.board()
+            wh = b.get("warehouse") or {}
+            rows.append({
+                "label": "BTC 本地行情仓库与情绪快照",
+                "source": "BeyondPrice_CryptoWarehouse",
+                "value": json.dumps({"warehouse": wh, "fng": (b.get("intel") or {}).get("fng", {}).get("latest")}, ensure_ascii=False),
+                "as_of": now_s or "latest",
+                "kind": "crypto_intel",
+                "symbol": "BTC-USDT",
+            })
+            st = crypto_bot.status()
+            rows.append({
+                "label": "BTC 策略档位与风控护栏状态",
+                "source": "BeyondPrice_CryptoBot",
+                "value": json.dumps({"gears": st.get("gears"), "guardrails": st.get("guardrails"), "live_mode": (st.get("live") or {}).get("mode")}, ensure_ascii=False),
+                "as_of": now_s or "latest",
+                "kind": "crypto_bot_status",
+                "symbol": "BTC-USDT",
+            })
+        if mode in ("review", "daily", "sell", "doctor", "risk"):
+            ov = stock_desk.overview()
+            rows.append({
+                "label": "A 股台账配置、风险护栏与绩效摘要",
+                "source": "BeyondPrice_StockDesk",
+                "value": json.dumps({"allocation": ov.get("allocation"), "stats": ov.get("stats"), "risk_guard": ov.get("risk_guard")}, ensure_ascii=False),
+                "as_of": now_s or "latest",
+                "kind": "stock_desk_snapshot",
+                "symbol": symbol,
+            })
+        return rows
+
+    ai_research = AiResearch(
+        repo.path.parent, live, models,
+        global_context=global_context if desktop_only else None,
+        quant_context_fn=_quant_context,
+    )
     class Handler(BaseHTTPRequestHandler):
         server_version = "BeyondPriceLocal/0.1"
         sys_version = ""
@@ -332,9 +397,22 @@ def make_handler(
                     return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-research", "action"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"],
+                ["factors"], ["stock", "analytics"], ["stock", "backtest"], ["stock", "desk"],
+                ["crypto", "intel"], ["crypto", "evolution"], ["crypto", "bot"],
+                ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
+            if desktop_only and tail in (
+                ["factors"], ["stock", "analytics"], ["stock", "backtest"], ["stock", "desk"],
+                ["crypto", "intel"], ["crypto", "evolution"], ["crypto", "bot"], ["ai-research", "action"],
+            ):
+                if method == "POST":
+                    host = self.headers.get("Host", "")
+                    if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                        raise Problem(403, "CROSS_ORIGIN", "请从本机工作台发起操作。")
+                body = self._read_json(strict=True, max_bytes=65536) if method == "POST" else {}
+                return self._quant_route(method, tail, body)
             if stream_route:
                 if qs or method != "POST":
                     raise Problem(405, "METHOD_NOT_ALLOWED", "此语音操作只支持本机 POST 请求。")
@@ -984,6 +1062,178 @@ def make_handler(
             finally:
                 detached.set()
 
+        def _quant_route(self, method, tail, body):
+            try:
+                if tail == ["factors"]:
+                    if method == "GET":
+                        return 200, factor_pool.list_factors()
+                    action = body.get("action")
+                    if action == "mine":
+                        return 200, factor_pool.mine_with_ai(
+                            prompt=str(body.get("prompt") or ""),
+                            symbol=str(body.get("symbol") or "600519.SH"),
+                            models=models, profile_id=body.get("profile_id"),
+                        )
+                    if action == "evaluate":
+                        return 200, factor_pool.validate_factor(
+                            str(body.get("code") or body.get("id") or ""),
+                            str(body.get("symbol") or "600519.SH"),
+                            horizon=int(body.get("horizon") or 5),
+                        )
+                    if action == "composite":
+                        return 200, factor_pool.create_composite(body)
+                    if action == "single":
+                        return 200, factor_pool.create_single(body)
+                    if action == "correlation":
+                        return 200, factor_pool.correlation_matrix(
+                            list(body.get("codes") or []), str(body.get("symbol") or "600519.SH"),
+                        )
+                    if action == "delete":
+                        return 200, factor_pool.delete_factor(str(body.get("code") or body.get("id") or ""))
+                    return 422, {"ok": False, "error": "未知因子操作"}
+                if tail == ["stock", "analytics"] and method == "POST":
+                    act = body.get("action")
+                    sym = body.get("symbol") or "600519.SH"
+                    if act == "klines":
+                        return 200, fetch_klines(sym, body.get("frequency", "1d"), int(body.get("limit") or 320))
+                    if act == "chip":
+                        return 200, compute_chip_distribution(sym)
+                    if act == "profile_holders":
+                        return 200, fetch_company_profile_and_holders(ws_dir, sym, int(body.get("days") or 90))
+                    if act == "industry_valuation":
+                        return 200, compute_industry_valuation(ws_dir, sym)
+                    if act == "sentiment":
+                        return 200, fetch_market_sentiment(ws_dir)
+                    return 422, {"ok": False, "error": "未知分析操作"}
+                if tail == ["stock", "backtest"]:
+                    if method == "GET":
+                        return 200, {"ok": True, "strategies": stock_desk.strategies.list()}
+                    act = body.get("action", "run")
+                    if act == "run":
+                        return 200, run_stock_backtest(body)
+                    if act == "save_strategy":
+                        return 200, stock_desk.strategies.save(body)
+                    if act == "delete_strategy":
+                        return 200, stock_desk.strategies.delete(body.get("id", ""))
+                    if act == "xirr":
+                        return 200, {"ok": True, "xirr_pct": compute_xirr(body.get("cashflows") or [])}
+                    return 422, {"ok": False, "error": "未知回测操作"}
+                if tail == ["stock", "desk"]:
+                    if method == "GET":
+                        return 200, stock_desk.overview()
+                    act = body.get("action")
+                    if act == "holding":
+                        return 200, stock_desk.upsert_holding(body)
+                    if act == "trade":
+                        return 200, stock_desk.apply_trade(body)
+                    if act == "sync_position":
+                        return 200, stock_desk.sync_position(body)
+                    if act == "import_trades":
+                        results = [stock_desk.apply_trade(row) for row in (body.get("rows") or [])[:200]]
+                        return 200, {"ok": True, "imported": sum(1 for r in results if r.get("ok")), "results": results}
+                    if act == "sell_targets":
+                        sym = body.get("symbol") or "600519.SH"
+                        kres = fetch_klines(sym, "1d", 250)
+                        bars = kres.get("bars") or []
+                        chip = compute_chip_distribution(sym, bars) if bars else None
+                        ind = compute_industry_valuation(ws_dir, sym)
+                        return 200, compute_sell_targets(
+                            sym, bars, cost=float(body.get("cost") or 0), shares=int(body.get("shares") or 0),
+                            style=body.get("style", "mid_long"), chip=chip, industry_val=ind,
+                            adjustments=body.get("adjustments"),
+                        )
+                    if act == "time_stop_override":
+                        if body.get("clear"):
+                            return 200, stock_desk.clear_override(body.get("symbol", ""))
+                        return 200, stock_desk.record_override(
+                            body.get("symbol", ""), body.get("reason", ""), body.get("basis", ""), int(body.get("days") or 20)
+                        )
+                    if act == "alert_rules":
+                        if body.get("delete_id"):
+                            return 200, stock_desk.delete_alert_rule(body["delete_id"])
+                        return 200, stock_desk.save_alert_rule(body)
+                    if act == "scan_now":
+                        return 200, stock_desk.scan_once(respect_trading_hours=False)
+                    if act == "test_notify":
+                        s = stock_desk.get_settings()
+                        return 200, send_webhook(s.get("notify_channel", "dingtalk"),
+                                                 body.get("webhook_url") or s.get("webhook_url", ""),
+                                                 "价格之外 · 推送测试", "通知渠道连接正常。",
+                                                 secret=body.get("webhook_secret") or s.get("webhook_secret", ""))
+                    if act == "settings":
+                        return 200, {"ok": True, "settings": stock_desk.save_settings(body.get("settings") or {})}
+                    if act == "backup":
+                        return 200, stock_desk.backup_dbs()
+                    return 422, {"ok": False, "error": "未知台账操作"}
+                if tail == ["crypto", "intel"]:
+                    if method == "GET":
+                        return 200, {**crypto_warehouse.board(), "tools_count": len(CRYPTO_TOOLS), "tools": CRYPTO_TOOLS}
+                    act = body.get("action")
+                    if act == "collect":
+                        return 200, crypto_warehouse.collect_snapshot()
+                    if act == "tool":
+                        return 200, execute_crypto_tool(
+                            str(body.get("tool") or ""), crypto_warehouse, crypto_evo, crypto_bot, body.get("params") or {},
+                        )
+                    if act == "backtest":
+                        bar = body.get("bar", "1H")
+                        kbars = crypto_warehouse.get_bars(bar, limit=300)
+                        if len(kbars) < 30:
+                            try:
+                                kbars = crypto_warehouse.okx.candles("BTC-USDT-SWAP", bar, 300)
+                            except Exception:
+                                pass
+                        stops = tuple(body["stops"]) if isinstance(body.get("stops"), list) and len(body["stops"]) == 2 else (1.0, 2.0)
+                        return 200, run_crypto_backtest(
+                            kbars, body.get("key", "ma_cross:both"), body.get("params") or {},
+                            stops=(float(stops[0]), float(stops[1])), reverse=bool(body.get("reverse", False)),
+                        )
+                    return 422, {"ok": False, "error": "未知情报操作"}
+                if tail == ["crypto", "evolution"]:
+                    if method == "GET":
+                        return 200, crypto_evo.overview()
+                    act = body.get("action")
+                    if act == "run_cycle":
+                        return 200, crypto_evo.run_cycle(crypto_warehouse)
+                    if act == "propose":
+                        return 200, crypto_evo.propose(body)
+                    if act == "select_gear":
+                        return 200, crypto_evo.select_gear(body.get("scope", "demo"), body.get("selected_key"), body.get("reason", ""))
+                    return 422, {"ok": False, "error": "未知进化操作"}
+                if tail == ["crypto", "bot"]:
+                    if method == "GET":
+                        return 200, crypto_bot.status()
+                    act = body.get("action")
+                    if act == "save_keys":
+                        return 200, crypto_bot.save_keys(body.get("env", "demo"), body)
+                    if act == "probe_keys":
+                        return 200, crypto_bot.probe_keys(body.get("env", "demo"))
+                    if act == "demo_control":
+                        return 200, crypto_bot.set_demo_running(bool(body.get("running", False)))
+                    if act == "live_mode":
+                        return 200, crypto_bot.set_live_mode(body.get("mode", "standby"))
+                    if act == "run_once":
+                        return 200, crypto_bot.run_once(body.get("env", "demo"))
+                    if act == "clear_halt":
+                        return 200, crypto_bot.clear_halt(body.get("env", "demo"))
+                    if act == "flatten":
+                        return 200, crypto_bot.flatten(body.get("env", "demo"), reason=str(body.get("reason") or "人工一键保护平仓"))
+                    return 422, {"ok": False, "error": "未知机器人操作"}
+                if tail == ["ai-research", "action"] and method == "POST":
+                    act = body.get("action")
+                    if act == "record_trade":
+                        return 200, stock_desk.apply_trade(body)
+                    if act == "set_alert":
+                        return 200, stock_desk.save_alert_rule(body)
+                    if act == "propose_strategy":
+                        return 200, crypto_evo.propose(body)
+                    return 422, {"ok": False, "error": "未知动作"}
+                return 404, {"ok": False, "error": "接口不存在"}
+            except FactorError as exc:
+                return exc.status, {"ok": False, "code": exc.code, "error": exc.message}
+            except (ValueError, TypeError) as exc:
+                return 422, {"ok": False, "error": str(exc)}
+
         def _json(self, status, obj):
             data = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
             self._reply(status, "application/json; charset=utf-8", data, head=self.command == "HEAD")
@@ -1006,6 +1256,8 @@ def make_handler(
                 self.wfile.write(data)
 
     Handler.account_cache = cache
+    Handler.stock_desk = stock_desk
+    Handler.crypto_bot = crypto_bot
     return Handler
 
 
@@ -1054,6 +1306,13 @@ def serve(db: Path, port: int, *, bind_host: str = "127.0.0.1",
     try:
         server, _ = create_server(db, port, bind_host=bind_host, operational=operational,
                                   desktop_only=True)
+        for attr, fn in (("stock_desk", "start_daemon"), ("crypto_bot", "start_loop")):
+            svc = getattr(server.RequestHandlerClass, attr, None)
+            if svc and hasattr(svc, fn):
+                try:
+                    getattr(svc, fn)()
+                except Exception:
+                    pass
         print(f"BeyondPrice 0.1.0 · desktop · http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever(poll_interval=0.1)

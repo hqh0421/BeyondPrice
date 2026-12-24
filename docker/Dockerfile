@@ -13,9 +13,12 @@ COPY app/beyondprice/account_cache.py app/beyondprice/credential_vault.py ./app/
 COPY app/beyondprice/ai_research.py ./app/beyondprice/
 COPY app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py app/beyondprice/ai_macro_tools.py ./app/beyondprice/
 COPY app/beyondprice/ai_attachments.py ./app/beyondprice/
+COPY app/beyondprice/factor_budget.py app/beyondprice/factor_pool.py ./app/beyondprice/
+COPY app/beyondprice/stock_analytics.py app/beyondprice/stock_backtest.py app/beyondprice/stock_desk.py ./app/beyondprice/
+COPY app/beyondprice/crypto_strategy.py app/beyondprice/crypto_intel.py app/beyondprice/crypto_evolution.py app/beyondprice/crypto_bot.py ./app/beyondprice/
 COPY app/beyondprice/local_voice.py app/beyondprice/local_voice_stream.py ./app/beyondprice/
 COPY app/beyondprice/data/hithink_ledger_oauth.py ./app/beyondprice/data/
-COPY app/beyondprice/data/__init__.py app/beyondprice/data/catalog.py app/beyondprice/data/fixtures.py app/beyondprice/data/local_pack.py app/beyondprice/data/local_repo.py app/beyondprice/data/local_service.py app/beyondprice/data/source_normalize.py app/beyondprice/data/okx_public.py app/beyondprice/data/okx_derivatives.py app/beyondprice/data/hithink_live.py app/beyondprice/data/hithink_events.py app/beyondprice/data/disclosure_versions.py app/beyondprice/data/hithink_statements.py app/beyondprice/data/baostock_daily.py app/beyondprice/data/ashare_failover.py app/beyondprice/data/exchange_calendar.py app/beyondprice/data/okx_account.py app/beyondprice/data/hithink_ledger.py app/beyondprice/data/global_context.py app/beyondprice/data/index_quotes.py ./app/beyondprice/data/
+COPY app/beyondprice/data/__init__.py app/beyondprice/data/catalog.py app/beyondprice/data/fixtures.py app/beyondprice/data/local_pack.py app/beyondprice/data/local_repo.py app/beyondprice/data/local_service.py app/beyondprice/data/source_normalize.py app/beyondprice/data/okx_public.py app/beyondprice/data/okx_derivatives.py app/beyondprice/data/hithink_live.py app/beyondprice/data/hithink_events.py app/beyondprice/data/disclosure_versions.py app/beyondprice/data/hithink_statements.py app/beyondprice/data/baostock_daily.py app/beyondprice/data/ashare_failover.py app/beyondprice/data/ashare_public.py app/beyondprice/data/ashare_research.py app/beyondprice/data/ttl_cache.py app/beyondprice/data/valuation_engine.py app/beyondprice/data/exchange_calendar.py app/beyondprice/data/okx_account.py app/beyondprice/data/hithink_ledger.py app/beyondprice/data/global_context.py app/beyondprice/data/index_quotes.py ./app/beyondprice/data/
 COPY app/beyondprice/jobs/__init__.py ./app/beyondprice/jobs/
 COPY app/beyondprice/research/__init__.py ./app/beyondprice/research/
 
@@ -26,6 +29,7 @@ COPY frontend/workbench/turn-rail.js frontend/workbench/turn-rail.css ./frontend
 COPY frontend/workbench/ai-tools.js frontend/workbench/ai-tools.css frontend/workbench/ai-history.js frontend/workbench/ai-history.css ./frontend/workbench/
 COPY frontend/workbench/ai-voice.js frontend/workbench/ai-voice-worklet.js frontend/workbench/ai-voice.css ./frontend/workbench/
 COPY frontend/workbench/page-sections.js frontend/workbench/page-sections.css ./frontend/workbench/
+COPY frontend/workbench/quant-workbench.css frontend/workbench/quant-backtest.js frontend/workbench/quant-desk.js frontend/workbench/factor-pool.js ./frontend/workbench/
 
 USER 10001:10001
 STOPSIGNAL SIGINT

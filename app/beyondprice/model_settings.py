@@ -63,13 +63,14 @@ class _PinnedHTTPS(HTTPSConnection):
 
 _PROBE_WORKERS = BoundedSemaphore(4)
 _RESEARCH_WORKERS = BoundedSemaphore(2)
-_RESEARCH_TIMEOUT = 15
-_STREAM_RESEARCH_TIMEOUT = 90
-_MAX_STREAM_BYTES = 1_048_576
+_RESEARCH_TIMEOUT = 30
+_REPORT_TIMEOUT = 110
+_STREAM_RESEARCH_TIMEOUT = 120
+_MAX_STREAM_BYTES = 2_097_152
 _MAX_STREAM_EVENT = 65_536
-_MAX_STREAM_ANSWER = 6_000
+_MAX_STREAM_ANSWER = 16_000
 _PROBE_TIMEOUT = 15
-_MAX_RESEARCH_RESPONSE = 131072
+_MAX_RESEARCH_RESPONSE = 262144
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
 _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
                            "unreachable", "blocked", "missing_key", "rate_limited",
@@ -166,7 +167,7 @@ def _provider_http_error(resp, ollama):
     return "endpoint_error"
 
 
-def _research_payload(profile, messages, *, probe=False, stream=False):
+def _research_payload(profile, messages, *, probe=False, stream=False, max_tokens=None):
     if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 8:
         raise ModelSettingsError()
     for index, message in enumerate(messages):
@@ -177,16 +178,17 @@ def _research_payload(profile, messages, *, probe=False, stream=False):
     if messages[-1]["role"] != "user":
         raise ModelSettingsError()
     payload = {"model": profile["model"], "messages": messages, "stream": stream}
+    token_cap = 32 if probe else (int(max_tokens) if max_tokens and 128 <= int(max_tokens) <= 4096 else 1024)
     if profile["provider"] == "ollama":
-        payload["options"] = {"num_predict": 32 if probe else 768}
+        payload["options"] = {"num_predict": token_cap}
     else:
-        payload["max_tokens"] = 32 if probe else 768
+        payload["max_tokens"] = token_cap
         if stream:
             payload["stream_options"] = {"include_usage": True}
         if re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
             payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(body) > 24576:
+    if len(body) > 65536:
         raise ModelSettingsError()
     return body
 
@@ -216,7 +218,7 @@ def _provider_reply(data, ollama, *, probe=False, allow_incomplete=False):
     answer = msg.get("content")
     if answer is None or isinstance(answer, str) and not answer.strip():
         raise error_class("empty_response", counts=counts)
-    if not isinstance(answer, str) or len(answer) > 12000:
+    if not isinstance(answer, str) or len(answer) > 24000:
         raise error_class("unsupported", counts=counts)
     try:
         answer.encode("utf-8")
@@ -653,7 +655,7 @@ class ModelSettings:
         return status
 
 
-    def generate_research(self, profile_id, messages, call_id, *, on_delta=None):
+    def generate_research(self, profile_id, messages, call_id, *, on_delta=None, max_tokens=None, timeout_sec=None):
         """Generate once using the explicitly selected profile, with no fallback."""
         if (not isinstance(profile_id, str) or not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)
                 or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
@@ -667,7 +669,7 @@ class ModelSettings:
                 key = self._credential(profile, db)
                 if profile["credential"] != "none" and not key:
                     raise ModelSettingsError("missing_key")
-            body = _research_payload(profile, messages, stream=on_delta is not None)
+            body = _research_payload(profile, messages, stream=on_delta is not None, max_tokens=max_tokens)
         except ModelSettingsError:
             raise
         except (OSError, ValueError, sqlite3.Error):
@@ -675,7 +677,9 @@ class ModelSettings:
         if not _RESEARCH_WORKERS.acquire(blocking=False):
             raise ModelSettingsError("busy")
         result = []
-        deadline = monotonic() + (_RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT)
+        default_limit = _RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT
+        limit_sec = float(timeout_sec) if timeout_sec and 10 <= float(timeout_sec) <= 180 else default_limit
+        deadline = monotonic() + limit_sec
 
         def run():
             try:

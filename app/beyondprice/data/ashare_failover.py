@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 
+from .ashare_public import ASharePublicFallback, PublicAShareError
 from .baostock_daily import BaoStockDailyError, read_daily
 from .exchange_calendar import market_day
 from .source_normalize import CST, UTC
@@ -100,14 +101,41 @@ def _bao_daily(path, symbol, venue, now):
 
 
 class AShareStandby:
-    def __init__(self, *, galaxy_dir=None, baostock_path=None, clock=lambda: datetime.now(UTC)):
-        self.galaxy_dir, self.baostock_path, self._clock = galaxy_dir, baostock_path, clock
+    def __init__(self, *, galaxy_dir=None, baostock_path=None,
+                 public_fallback=None, clock=lambda: datetime.now(UTC)):
+        self.galaxy_dir = galaxy_dir
+        self.baostock_path = baostock_path
+        self.public_fallback = public_fallback
+        self._clock = clock
 
     def read(self, action, symbol, venue, reason):
         now = self._clock()
+        # Tier 1: explicitly mounted local verified evidence (Galaxy / BaoStock).
         record = (_galaxy_quote(self.galaxy_dir, symbol, venue, now) if action == "a_quote"
                   else _bao_daily(self.baostock_path, symbol, venue, now) if action == "a_daily"
                   else None)
         if record is not None:
             return {**record, "fallback_source": "provider_failover", "fallback_reason": reason}
+        # Tier 2: opt-in unauthenticated public sources in stability order
+        # (Tencent -> Sina -> Eastmoney), never stitched with primary data.
+        if self.public_fallback is not None:
+            try:
+                if action == "a_quote":
+                    record = self.public_fallback.quote(symbol)
+                elif action == "a_daily":
+                    record = self.public_fallback.daily(symbol)
+            except PublicAShareError:
+                record = None
+            if record is not None:
+                return {**record, "fallback_source": "provider_failover", "fallback_reason": reason}
         return None
+
+    def read_index(self, symbol, reason):
+        if self.public_fallback is None:
+            return None
+        try:
+            record = (self.public_fallback.index_snapshot() if symbol is None
+                      else self.public_fallback.index_daily(symbol))
+        except PublicAShareError:
+            return None
+        return {**record, "fallback_source": "provider_failover", "fallback_reason": reason}

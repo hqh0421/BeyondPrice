@@ -12,7 +12,8 @@ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
 const num=x=>typeof x==='string'&&/^-?\d{1,31}(\.\d{1,30})?$/.test(x)?Number(x):null;
 const tm=x=>Number.isFinite(Date.parse(x))?stamp(x):'—';
 const fmt=(n,p=2)=>new Intl.NumberFormat(document.documentElement.lang,{maximumFractionDigits:p}).format(n);
-const entity=x=>x?.synthetic===false&&x.source==='HiThink Financial-API'&&x.market==='CN_A_INDEX';
+const allowedIndexSources=new Set(['HiThink Financial-API','Tencent Quote','Sina Finance','Eastmoney']);
+const entity=x=>x?.synthetic===false&&allowedIndexSources.has(x.source)&&x.market==='CN_A_INDEX';
 function verify(k,d){
  if(k==='index'){
   if(!entity(d)||d.kind!=='index_snapshot'||!Array.isArray(d.items)||d.items.length!==3||new Set(d.items.map(x=>x?.thscode)).size!==3||!d.items.every(x=>Object.hasOwn(names,x?.thscode)&&x.venue===names[x.thscode][1]&&(x.status==='unavailable'||x.status==='reported'&&num(x.last_price)>0)))throw Error();

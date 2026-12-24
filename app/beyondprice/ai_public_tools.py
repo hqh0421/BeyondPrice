@@ -13,6 +13,7 @@ from .model_settings import ModelSettingsError
 _STOCK = re.compile(r"[0-9]{6}\.(?:SH|SZ)")
 _NUMBER = re.compile(r"-?[0-9]{1,32}(?:\.[0-9]{1,30})?")
 _BTC, _SWAP = "BTC-USDT", "BTC-USDT-SWAP"
+_PUBLIC_ASHARE = frozenset(("Tencent Quote", "Sina Finance", "Eastmoney"))
 _THS, _OKX = "HiThink Financial-API", "OKX_PUBLIC"
 _STATEMENTS = {
     "a_income": ("income", "利润表", ("operating_income", "operating_profit", "parent_holder_net_profit", "basic_eps")),
@@ -21,7 +22,13 @@ _STATEMENTS = {
 }
 _TOOLS = {
     "a_quote": "A股报价（提供商批次不是成交时间）",
+    "a_valuation": "A股估值与交易指标快照（PE/PB/市值/换手率/量比/振幅）",
     "a_daily": "A股最近不复权日线和成交量",
+    "a_minute": "A股最近交易日1分钟分时走势",
+    "a_money_flow": "A股近5日主力/超大/大/中/小单资金流（供应商估算分类）",
+    "a_dividend": "A股历史分红送转记录（除权除息日、每10股派息）",
+    "a_events": "A股业绩预告与限售解禁风险",
+    "a_sectors": "A股行业板块涨跌强弱与资金净流入前五/后五",
     "a_notices": "A股公告索引和有限的供应商解读，不含正文",
     "a_stock_news": "A股资讯标题索引，不含正文",
     "a_dragon_tiger": "A股龙虎榜单日或三日统计，不是所有资金流向",
@@ -32,6 +39,14 @@ _TOOLS = {
     **{key + "_quarterly": "A股合并季度期间" + spec[1] + "，流量项目口径未证实为单季"
        for key, spec in _STATEMENTS.items()},
 }
+_STANDALONE_RESEARCH = frozenset((
+    "a_valuation", "a_minute", "a_money_flow", "a_dividend", "a_events", "a_sectors",
+))
+_PUBLIC_COMPANY_FALLBACK = frozenset((
+    "a_income", "a_balance", "a_cash",
+    "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly",
+    "a_notices", "a_dragon_tiger",
+))
 _LIMITED = {"HITHINK_RATE_LIMIT", "HITHINK_NOT_CONFIGURED"}
 _PUBLIC_FAILURES = (HiThinkError, OKXPublicError, LiveError)
 
@@ -104,12 +119,25 @@ def _fallback(question, available):
     selected = []
     if asks("股价", "报价", "现价", "最新价", "行情", "价格", "涨跌", "price", "quote"):
         selected += ["a_quote", "btc_ticker"]
+    if asks("估值", "性价比", "市盈率", "市净率", "市值", "换手", "量比", "振幅", "贵不贵", "便宜",
+            "pe", "pb", "valuation", "market cap"):
+        selected += ["a_valuation"]
+    if asks("分时", "盘中", "早盘", "尾盘", "分钟", "intraday", "minute"):
+        selected += ["a_minute"]
     if asks("趋势", "成交量", "量能", "历史", "k线", "回测", "走势", "ohlc", "history"):
         selected += ["a_daily", "btc_spot"]
+    if asks("资金流", "主力", "超大单", "大单", "净流入", "净流出", "money flow"):
+        selected += ["a_money_flow"]
+    if asks("分红", "股息", "派息", "送转", "除权", "除息", "dividend"):
+        selected += ["a_dividend"]
+    if asks("解禁", "业绩预告", "预告", "风险", "雷", "利空", "unlock", "forecast", "risk"):
+        selected += ["a_events"]
+    if asks("板块", "行业", "轮动", "主线", "领涨", "领跌", "热点", "sector"):
+        selected += ["a_sectors"]
     if asks("季报", "季度", "中报", "半年报", "q1", "q2", "q3", "q4", "quarter"):
         selected += [x + "_quarterly" for x in _financial_tools(asks)]
     elif asks("估值", "性价比", "财报", "年报", "三表", "财务", "盈利", "利润", "营收", "现金", "负债", "基本面", "收入",
-              "fundamentals", "financial", "valuation", "revenue"):
+              "值不值得", "分析", "fundamentals", "financial", "valuation", "revenue"):
         selected += _financial_tools(asks)
     if _wants_filings(question):
         selected.insert(0, "a_notices")
@@ -207,7 +235,13 @@ def _project(action, symbol, record, *, question=""):
             or record.get("freshness") == "stale" or record.get("fallback") is True or record.get("stale") is True):
         return []
     configured_standby = record.get("fallback_source") == "provider_failover"
-    if configured_standby and action == "a_quote" and record.get("freshness") == "source_timestamp_validated":
+    if action in _STANDALONE_RESEARCH and record.get("source") in _PUBLIC_ASHARE:
+        source = record["source"]
+    elif configured_standby and record.get("source") in _PUBLIC_ASHARE and (
+        action in ("a_quote", "a_daily") or action in _PUBLIC_COMPANY_FALLBACK
+    ):
+        source = record["source"]
+    elif configured_standby and action == "a_quote" and record.get("freshness") == "source_timestamp_validated":
         source = "Galaxy AmazingData"
     elif configured_standby and action == "a_daily":
         source = "BaoStock"
@@ -217,7 +251,9 @@ def _project(action, symbol, record, *, question=""):
         instrument, product = (_SWAP, "SWAP") if action == "btc_derivatives" else (_BTC, "SPOT")
         if record.get("instrument") != instrument or record.get("product") != product:
             return []
-    elif record.get("instrument_id") != symbol or record.get("market") != "CN_A":
+    elif action != "a_sectors" and (record.get("instrument_id") != symbol or record.get("market") != "CN_A"):
+        return []
+    elif action == "a_sectors" and record.get("market") != "CN_A":
         return []
     facts = []
 
@@ -226,12 +262,66 @@ def _project(action, symbol, record, *, question=""):
             facts.append({"label": label, "source": source, "value": value,
                           "as_of": as_of, "kind": kind, "symbol": symbol, **meta})
 
-    if action == "a_quote" and record.get("currency") == "CNY" and record.get("kind") == "quote" and record.get("quote_state") == "reported":
+    if action == "a_valuation" and record.get("kind") == "valuation":
+        vals = {k: record.get(k) for k in (
+            "last_price", "change_pct", "pe_dynamic", "pe_ttm", "pe_static",
+            "pb", "turnover_rate_pct", "volume_ratio", "amplitude_pct",
+            "float_market_cap_yi", "total_market_cap_yi", "turnover_amount_cny",
+        ) if record.get(k) is not None}
+        if vals:
+            add("估值与交易快照（PE/PB/市值亿元/换手率%/振幅%）",
+                json.dumps(vals, ensure_ascii=False, separators=(",", ":")),
+                _time(record.get("symbol_time")) or _time(record.get("received_at")),
+                "valuation_snapshot")
+    elif action == "a_minute" and record.get("kind") == "minute":
+        summary = {k: record.get(k) for k in (
+            "trade_date", "point_count", "open_price", "high_price",
+            "low_price", "last_price", "total_volume_shares", "total_turnover_cny",
+        ) if record.get(k) is not None}
+        summary["samples"] = list(_rows(record.get("items"), 8))
+        add("最近交易日1分钟分时采样（CNY，成交量单位股）",
+            json.dumps(summary, ensure_ascii=False, separators=(",", ":")),
+            _time(record.get("trade_date"), day=True) or _time(record.get("received_at")),
+            "intraday_minute_sampled")
+    elif action == "a_money_flow" and record.get("kind") == "money_flow":
+        rows = list(_rows(record.get("items"), 5, tail=True))
+        if rows:
+            add("近5日资金流向（CNY，供应商估算分类，不代表实际机构持仓）",
+                json.dumps(rows, ensure_ascii=False, separators=(",", ":")),
+                _time(rows[-1].get("trade_date"), day=True) or _time(record.get("received_at")),
+                "money_flow_estimate")
+    elif action == "a_dividend" and record.get("kind") == "dividend":
+        for row in _rows(record.get("items"), 4):
+            add("历史分红送转明细（税前，每10股派息 CNY）",
+                json.dumps(row, ensure_ascii=False, separators=(",", ":")),
+                _time(row.get("ex_dividend_date") or row.get("report_date"), day=True) or _time(record.get("received_at")),
+                "dividend_history")
+    elif action == "a_events" and record.get("kind") == "events":
+        payload = {"forecasts": list(_rows(record.get("forecasts"), 3)),
+                   "unlocks": list(_rows(record.get("unlocks"), 4))}
+        if payload["forecasts"] or payload["unlocks"]:
+            add("业绩预告与限售解禁风险",
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                _time(record.get("received_at")),
+                "event_risk_index")
+    elif action == "a_sectors" and record.get("kind") == "sectors":
+        payload = {"leaders": list(_rows(record.get("leaders"), 5)),
+                   "laggards": list(_rows(record.get("laggards"), 5))}
+        if payload["leaders"] or payload["laggards"]:
+            add("行业板块强弱榜前五/后五（涨跌幅%，主力净流入 CNY）",
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                _time(record.get("received_at")),
+                "sector_strength_snapshot")
+    elif action == "a_quote" and record.get("currency") == "CNY" and record.get("kind") == "quote" and record.get("quote_state") == "reported":
         stamp = _time(record.get("provider_batch_at"))
         raw = _num(record.get("last_price"))
         if raw and float(raw) > 0:
             if configured_standby and source == "Galaxy AmazingData":
                 add("银河备用行情报价", f"{raw} CNY", _time(record.get("symbol_time")), "standby_symbol_at")
+            elif configured_standby and source in _PUBLIC_ASHARE:
+                sym_at = _time(record.get("symbol_time"))
+                add("公开备用行情报价", f"{raw} CNY", sym_at or _time(record.get("received_at")),
+                    "standby_symbol_at" if sym_at else "received_not_trade")
             else:
                 add("官方接口返回价格", f"{raw} CNY", stamp or _time(record.get("received_at")),
                     "provider_batch_not_trade" if stamp else "received_not_trade")
@@ -310,8 +400,72 @@ def _project(action, symbol, record, *, question=""):
     return facts
 
 
+def _replan(question, symbols, remaining_tools, facts, failed_keys, models, profile, call_id_factory):
+    """Magentic-One style bounded outer-loop check: decide if 1-2 follow-up tools are needed."""
+    if not remaining_tools:
+        return [], "ledger:complete"
+    ledger = {
+        "question": question,
+        "symbols": symbols,
+        "collected_summary": [
+            {"id": f.get("id"), "symbol": f.get("symbol"), "kind": f.get("kind"), "source": f.get("source")}
+            for f in facts[:16]
+        ],
+        "failed_lookups": failed_keys[:8],
+    }
+    messages = [
+        {"role": "system", "content": (
+            "You are the progress ledger reviewer in a bounded two-round research loop. "
+            "Given what evidence has already been collected and which lookups failed, "
+            "return JSON only: {\"follow_up_ids\":[\"id\", ...]}. "
+            "Return an empty list [] if current evidence is already sufficient to answer responsibly. "
+            "Otherwise select up to 2 high-value tool IDs from the remaining allowlist to close critical gaps "
+            "(e.g., cash flow, valuation, event risks, dividends, money flow, or filings). "
+            "Do not repeat already collected tools. Remaining tools: "
+            + json.dumps(remaining_tools, ensure_ascii=False)
+        )},
+        {"role": "user", "content": json.dumps(ledger, ensure_ascii=False)},
+    ]
+    try:
+        answer = models.generate_research(profile, messages, call_id_factory())
+        raw = answer.get("answer")
+        if answer.get("incomplete") is True or not isinstance(raw, str) or len(raw) > 512:
+            raise ValueError("invalid replan")
+        obj = json.loads(raw, object_pairs_hook=_unique_object)
+        if type(obj) is not dict or set(obj) != {"follow_up_ids"}:
+            raise ValueError("invalid replan")
+        ids = obj["follow_up_ids"]
+        if (type(ids) is not list or len(ids) > 2
+                or any(type(x) is not str or x not in remaining_tools for x in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("invalid replan")
+        return ids, ("ledger:replan" if ids else "ledger:sufficient")
+    except (ModelSettingsError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+        # Deterministic fallback: patch obvious high-value gaps on analysis/risk/valuation questions.
+        q = question.casefold()
+        have_kinds = {f.get("kind") for f in facts}
+        gap_ids = []
+        if any(w in q for w in ("估值", "值不值得", "性价比", "分析", "风险", "基本面", "全面", "研报")):
+            for candidate, needed in (
+                ("a_valuation", "valuation_snapshot"),
+                ("a_events", "event_risk_index"),
+                ("a_cash", "annual_statement_period_not_pit"),
+                ("a_dividend", "dividend_history"),
+            ):
+                if candidate in remaining_tools and needed not in have_kinds:
+                    gap_ids.append(candidate)
+                if len(gap_ids) >= 2:
+                    break
+        return gap_ids, ("ledger:fallback_gap" if gap_ids else "ledger:sufficient")
+
+
 def collect_public_tools(live, symbols, question, models, profile, call_id_factory):
-    """Execute a strict, bounded plan; projections never include private fields."""
+    """Execute a bounded two-round Plan-Execute-Ledger-Replan loop.
+
+    Round 1 runs the planned primary evidence tools. Then a Magentic-One style
+    progress ledger inspects collected facts and failures, optionally issuing
+    up to 2 targeted follow-up calls within the remaining budget before synthesis.
+    """
     symbols = list(dict.fromkeys(s for s in symbols if isinstance(s, str) and
                                 (s == _BTC or _STOCK.fullmatch(s))))[:3]
     if not symbols:
@@ -322,9 +476,12 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
     if "a_notices" in available and _wants_filings(question):
         actions = ["a_notices", *(action for action in actions if action != "a_notices")]
     per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]
-    trace, facts, budget, next_ths, blocked_ths = [planner], [], 5, 0.0, False
+    trace, facts, budget, next_ths, blocked_ths = [planner], [], 6, 0.0, False
+    public_standby = bool(getattr(live, "status", lambda: {})().get("public_ashare_standby"))
     detail_candidates = []
     detail_done = False
+    attempted_keys = set()
+    failed_keys = []
 
     def wait_hithink():
         nonlocal next_ths
@@ -332,6 +489,49 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
         if pause > 0:
             sleep(pause)
         next_ths = monotonic() + 1.05
+
+    def run_tool(action, symbol):
+        nonlocal budget, blocked_ths
+        cost = 2 if action == "btc_derivatives" else 1
+        key = f"{action}:{symbol}"
+        if key in attempted_keys:
+            return
+        if cost > budget:
+            trace.append(f"{key}:budget")
+            return
+        is_ths = action.startswith("a_")
+        can_standby = public_standby and (
+            action in ("a_quote", "a_daily")
+            or action in _STANDALONE_RESEARCH
+            or action in _PUBLIC_COMPANY_FALLBACK
+        )
+        if is_ths and blocked_ths and not can_standby:
+            trace.append(f"{key}:provider_unavailable")
+            failed_keys.append(key)
+            return
+        attempted_keys.add(key)
+        if is_ths and action not in _STANDALONE_RESEARCH and not (blocked_ths and can_standby):
+            wait_hithink()
+        budget -= cost
+        try:
+            query_symbol = None if (not is_ths or action == "a_sectors") else symbol
+            record = live.query(action, query_symbol)
+        except _PUBLIC_FAILURES as exc:
+            if is_ths and exc.code in _LIMITED and not can_standby:
+                blocked_ths = True
+            trace.append(f"{key}:unavailable")
+            failed_keys.append(key)
+            return
+        rows = _project(action, symbol, record, question=question)
+        if action == "a_notices" and rows and _wants_filings(question):
+            _, candidate = _ordered_notices(question, record.get("items"))
+            if candidate:
+                detail_candidates.append((symbol, candidate))
+        trace.append(f"{key}:{'ok' if rows else 'no_evidence'}")
+        if not rows:
+            failed_keys.append(key)
+        for row in rows:
+            facts.append({"id": f"E{len(facts) + 1}", **row})
 
     def append_detail():
         nonlocal budget, blocked_ths, detail_done
@@ -372,40 +572,31 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
                       "as_of": notice["published_on"], "symbol": symbol,
                       "kind": "announcement_provider_interpretation", **_filing_metadata(notice)})
 
-    # First try the highest-priority applicable tool for every symbol. Only
-    # then spend the remaining budget deepening evidence for earlier symbols.
+    # Round 1: execute planned primary evidence tools across all resolved symbols.
     for i in range(max(map(len, per_symbol), default=0)):
         if i == 1:
             append_detail()
         for symbol, group in zip(symbols, per_symbol):
-            if i >= len(group):
-                continue
-            action = group[i]
-            cost = 2 if action == "btc_derivatives" else 1
-            key = f"{action}:{symbol}"
-            if cost > budget:
-                trace.append(f"{key}:budget")
-                continue
-            is_ths = action.startswith("a_")
-            if is_ths and blocked_ths:
-                trace.append(f"{key}:provider_unavailable")
-                continue
-            if is_ths:
-                wait_hithink()
-            budget -= cost
-            try:
-                record = live.query(action, symbol if is_ths else None)
-            except _PUBLIC_FAILURES as exc:
-                blocked_ths = blocked_ths or (is_ths and exc.code in _LIMITED)
-                trace.append(f"{key}:unavailable")
-                continue
-            rows = _project(action, symbol, record, question=question)
-            if action == "a_notices" and rows and _wants_filings(question):
-                _, candidate = _ordered_notices(question, record.get("items"))
-                if candidate:
-                    detail_candidates.append((symbol, candidate))
-            trace.append(f"{key}:{'ok' if rows else 'no_evidence'}")
-            for row in rows:
-                facts.append({"id": f"E{len(facts) + 1}", **row})
+            if i < len(group):
+                run_tool(group[i], symbol)
     append_detail()
+
+    # Round 2 (bounded outer-loop progress ledger): inspect gaps & patch up to 2 tools.
+    if budget > 0 and symbols:
+        used_actions = {k.split(":", 1)[0] for k in attempted_keys}
+        remaining = {
+            act: desc for act, desc in available.items()
+            if act not in used_actions
+            and (public_standby or not act.startswith("a_") or not blocked_ths)
+        }
+        follow_ups, ledger_status = _replan(
+            question, symbols, remaining, facts, failed_keys, models, profile, call_id_factory
+        )
+        trace.append(ledger_status)
+        primary_a = next((s for s in symbols if s != _BTC), None)
+        primary_btc = next((s for s in symbols if s == _BTC), None)
+        for act in follow_ups:
+            target = primary_btc if act.startswith("btc_") else (primary_a or symbols[0])
+            if target:
+                run_tool(act, target)
     return facts, trace

@@ -273,9 +273,17 @@ window.MakeAIResearch=function(){
    const actions=el('div',null,'bp-chat-review-action');
    const review=button(null,'bp-chat-review-button');review.dataset.reviewToggle='';
    updateReviewButton(review,s,row);
+   const exportBtn=button(t('导出 Markdown','Export Markdown'),'bp-chat-review-button');
+   exportBtn.addEventListener('click',()=>{
+    const md='# '+row.symbol+' · '+(row.mode||'chat')+'\n\n> '+row.question+'\n\n'+row.answer+'\n';
+    const blob=new Blob([md],{type:'text/markdown;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download='beyondprice-'+row.symbol+'-'+row.id.slice(0,8)+'.md';
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   });
    const status=el('small',null,'sub');status.dataset.reviewStatus='';status.setAttribute('role','status');
    review.addEventListener('click',()=>void changeReview(s,row));
-   actions.append(review,status);d.append(actions);
+   actions.append(review,exportBtn,status);d.append(actions);
   }
   turn.append(d);return turn;
  }
@@ -573,7 +581,12 @@ window.MakeAIResearch=function(){
   const dismissButton=button(t('不再等待','Stop waiting'),'bp-chat-utility');
   turnActions.append(recoverButton,dismissButton);
   const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,turnActions,profileState:'loading',items:[],openReports:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
-  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,setup,reload);
+  const modePicker=el('select');modePicker.id='bp-research-mode';modePicker.setAttribute('aria-label',t('研究模式','Research mode'));
+  for(const [val,label] of [['chat',t('对话','Chat')],['report',t('机构研报','Report')],['review',t('信号复核','Review')],['daily',t('盘后复盘','Daily')],['sell',t('卖出纪律','Sell')],['doctor',t('策略诊断','Doctor')],['risk',t('组合风控','Risk')]]){
+   const o=el('option',label);o.value=val;modePicker.append(o);
+  }
+  s.modePicker=modePicker;
+  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,modePicker,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
   const sendActions=el('div',null,'bp-chat-send-actions');
@@ -670,11 +683,13 @@ window.MakeAIResearch=function(){
     status.textContent=symbol==='GENERAL'?t('开放研究 · 交给模型分析','Open research · analyzing with model'):
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):t('研究范围：'+symbols.join(' / '),'Scope: '+symbols.join(' / '));
     history(s);
-    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,...(parentId?{parent_id:parentId}:{})},packet=>{
+    const activeMode=s.modePicker?.value||'chat';
+    const previewCap=activeMode==='report'?16000:6000;
+    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,...(activeMode!=='chat'?{mode:activeMode}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
      if(packet.type==='status'&&['evidence','generating'].includes(packet.stage))s.previewStage=packet.stage;
      if(packet.type==='delta'&&typeof packet.text==='string'){
       s.previewStage='generating';
-      s.previewText+=packet.text.slice(0,Math.max(0,6000-s.previewText.length));
+      s.previewText+=packet.text.slice(0,Math.max(0,previewCap-s.previewText.length));
      }
      queuePending(s);
     });
