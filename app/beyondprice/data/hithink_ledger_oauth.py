@@ -94,7 +94,11 @@ class LedgerOAuth:
             if self._vault.state != "ready":
                 raise LedgerError("LEDGER_AUTH_REQUIRED")
             item = self._vault.unseal(_BINDING, row[0])
-            if (not isinstance(item, dict) or set(item) != {"id", "access", "refresh", "expires_at"}
+            if (not isinstance(item, dict) or set(item) not in (
+                    {"id", "access", "refresh", "expires_at"},
+                    {"id", "access", "refresh", "expires_at", "generation"})
+                    or ("generation" in item and (not isinstance(item["generation"], str)
+                        or not re.fullmatch(r"[0-9a-f]{32}", item["generation"])))
                     or not _clean(item["id"]) or not _clean(item["access"])
                     or (item["refresh"] is not None and not _clean(item["refresh"]))
                     or type(item["expires_at"]) is not int):
@@ -103,7 +107,7 @@ class LedgerOAuth:
         except (VaultError, sqlite3.Error, OSError, ValueError):
             raise LedgerError("LEDGER_AUTH_REQUIRED") from None
 
-    def _save(self, client_id, response, previous_refresh=None):
+    def _save(self, client_id, response, previous_refresh=None, *, generation=None):
         if not isinstance(response, dict):
             raise LedgerError("LEDGER_BAD_RESPONSE")
         token, seconds = response.get("access_token"), response.get("expires_in")
@@ -117,6 +121,10 @@ class LedgerOAuth:
             raise LedgerError("LEDGER_BAD_RESPONSE")
         material = {"id": client_id, "access": token, "refresh": refresh,
                     "expires_at": int(self._wall()) + int(seconds)}
+        if generation is not None:
+            if not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{32}", generation):
+                raise LedgerError("LEDGER_BAD_RESPONSE")
+            material["generation"] = generation
         try:
             sealed = self._vault.seal(_BINDING, material)
             with closing(self._vault.connect()) as db, db:
@@ -206,7 +214,9 @@ class LedgerOAuth:
                     "grant_type": "authorization_code", "code": code, "redirect_uri": self._redirect,
                     "client_id": pending["id"], "code_verifier": pending["verifier"],
                 })
-                self._save(pending["id"], response)
+                # A provider client ID identifies an application, not a grant.
+                # Renew the local authorization generation only on a new grant.
+                self._save(pending["id"], response, generation=secrets.token_hex(16))
             except LedgerError:
                 return False
             with self._state_lock:
@@ -251,6 +261,7 @@ class LedgerOAuth:
             response = self._post("/oauth2/token", {
                 "grant_type": "refresh_token", "refresh_token": item["refresh"], "client_id": item["id"],
             })
-            return self._save(item["id"], response, item["refresh"])
+            return self._save(item["id"], response, item["refresh"],
+                              generation=item.get("generation"))
         finally:
             self._operation.release()

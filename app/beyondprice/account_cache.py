@@ -59,6 +59,9 @@ class AccountCache:
     def identity(self):
         item = self.oauth._load() if self.oauth else None
         if item:
+            if "generation" in item:
+                return "oauth-grant:" + item["generation"]
+            # Legacy encrypted records retain their old binding until a new grant.
             return "oauth:" + item["id"]
         if self.ledger.status()["configured"]:
             return "file:" + sha256(self.ledger._key().encode()).hexdigest()
@@ -166,6 +169,15 @@ class AccountCache:
         row = self.records.get("ledger", {})
         if row.get("paused"):
             return {"paused": True, "snapshot": None}
+        if row:
+            # Never disclose a cached ledger whose local grant cannot be verified.
+            # Keep the encrypted snapshot on ambiguous failure for later recovery.
+            try:
+                verified = self.identity() == row.get("version")
+            except LedgerError:
+                verified = False
+            if not verified:
+                return {"snapshot": None, "stale": True, "choices": [], "paused": False, "binding": None}
         selected = row.get("selection")
         choices = [{**info, "id": key, "selected": selection == selected}
                    for key, (selection, info) in self.catalog.items()]
