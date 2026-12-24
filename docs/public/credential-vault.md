@@ -30,3 +30,16 @@ docker compose -f docker/compose.yaml -f docker/compose.vault.yaml up -d --no-bu
 - 加密主要防止仅取得业务数据库或业务备份的人读取 Key。它不防拥有 Docker/主机管理员权限者或已控制工作台进程者。不要把本地工作台和它的凭据 API 暴露到非回环网络。
 - 从工作台移除或替换连接不会更改第三方授权；如怀疑泄露，应在提供商侧直接撤销或轮换。历史备份可能仍存旧密文，应按保留规则清理。
 - 本功能不含密钥轮换、Windows EXE 的 DPAPI 密钥托管、Sa​​aS 的 KMS 或同花顺授权迁移。
+
+
+### 隔离恢复回归
+
+初代 BPV1 就包含账户核心表；打开已有保险库时，该表缺失或不能读取必需列会保持锁定，不会自动重建并宣称可用。锁定时普通工作区仍可读取，已保存凭据不会被替换。此检查不是对全部数据表、记录完整性或备份一致性的保证。
+
+开发验收使用已有缓存的基础镜像、断网和合成数据，例如在项目根目录运行（只读挂载源码，不挂业务卷或实际主密钥）：
+
+```console
+docker run --rm --pull never --network none --mount "type=bind,source=<project-root>,target=/src,readonly" --entrypoint python beyondprice-workspace:latest -B /src/scripts/verify-vault-restore.py
+```
+
+脚本通过本机 HTTP 接口验证正确/错误/缺失主密钥、缺表和错误核心表结构、普通工作区导入边界；不运行模型探测，不连接真实账户。备份与恢复操作仍按上文停服、独立保存主密钥和隔离验证的要求执行。

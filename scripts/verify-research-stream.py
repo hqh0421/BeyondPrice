@@ -65,7 +65,7 @@ class MockProvider:
                     return
                 if mock.variant == "truncated":
                     return
-                text = " test [E99]" if mock.variant == "invalid-citation" else " test"
+                text = {"invalid-citation": " test [E99]", "valid-citation": " test [E1]"}.get(mock.variant, " test")
                 write(delta(text, "length" if mock.variant == "length" else "stop"))
                 if not ollama:
                     write({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}})
@@ -140,6 +140,82 @@ class HttpResearchStream(unittest.TestCase):
     def recovered(self):
         return self.json("/api/v1/ai-research/turn?turn_id=" + self.turn)
 
+    def test_last_report_slot_is_reserved_before_any_paid_request(self):
+        from beyondprice.ai_research import AiResearch
+        from contextlib import closing
+
+        payload = self.payload()
+        store = AiResearch(self.db.parent, None, None)
+        with closing(store._db()) as conn, conn:
+            conn.executemany("INSERT INTO ai_reports VALUES (?,?,?)",
+                             ((uuid4().hex, "EDUCATION", "{}") for _ in range(1999)))
+        first_conn, first = self.begin(payload)
+        second_id = uuid4().hex
+        _, second = self.connect(STREAM, {**payload, "turn_id": second_id})
+        terminal = json.loads(second.readline())
+        self.assertEqual({"type": "error", "code": "AI_RESEARCH_STORAGE_FULL"}, terminal)
+        self.assertEqual(b"", second.readline())
+        self.assertEqual(1, len(self.mock.calls), "capacity denial must happen before model dispatch")
+        # An old non-streaming caller must participate in exactly the same quota.
+        legacy = {k: v for k, v in payload.items() if k != "turn_id"}
+        self.json("/api/v1/ai-research", legacy, status=409)
+        self.assertEqual(1, len(self.mock.calls))
+        self.mock.finish.set()
+        self.assertEqual("result", [json.loads(line) for line in first][-1]["type"])
+        first_conn.close()
+        self.assertEqual("completed", self.recovered()["state"])
+        with closing(store._db()) as conn:
+            self.assertEqual(2000, conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0])
+            self.assertEqual(0, conn.execute("SELECT count(*) FROM ai_report_reservations").fetchone()[0])
+        _, replay = self.connect(STREAM, payload)
+        self.assertEqual("result", [json.loads(line) for line in replay][-1]["type"])
+        self.assertEqual(1, len(self.mock.calls))
+
+    def test_failed_generation_releases_slot_but_preserves_original_receipt(self):
+        from beyondprice.ai_research import AiResearch
+        from contextlib import closing
+
+        payload = self.payload()
+        store = AiResearch(self.db.parent, None, None)
+        with closing(store._db()) as conn, conn:
+            conn.executemany("INSERT INTO ai_reports VALUES (?,?,?)",
+                             ((uuid4().hex, "EDUCATION", "{}") for _ in range(1999)))
+        self.mock.variant = "invalid-citation"
+        self.mock.finish.set()
+        _, first = self.connect(STREAM, payload)
+        self.assertEqual("AI_RESEARCH_INVALID_RESULT", [json.loads(line) for line in first][-1].get("code"))
+        with closing(store._db()) as conn:
+            self.assertEqual(1999, conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0])
+            self.assertEqual(0, conn.execute("SELECT count(*) FROM ai_report_reservations").fetchone()[0])
+        self.mock.variant = "success"
+        _, second = self.connect(STREAM, {**payload, "turn_id": uuid4().hex})
+        self.assertEqual("result", [json.loads(line) for line in second][-1]["type"])
+        _, replay = self.connect(STREAM, payload)
+        self.assertEqual("AI_RESEARCH_INVALID_RESULT", [json.loads(line) for line in replay][-1].get("code"))
+        self.assertEqual(2, len(self.mock.calls))
+
+    def test_reopened_store_retains_unresolved_slot_without_model_dispatch(self):
+        from beyondprice.ai_research import AiResearch
+        from contextlib import closing
+
+        payload = self.payload()
+        store = AiResearch(self.db.parent, None, None)
+        orphan = uuid4().hex
+        with closing(store._db()) as conn, conn:
+            conn.executemany("INSERT INTO ai_reports VALUES (?,?,?)",
+                             ((uuid4().hex, "EDUCATION", "{}") for _ in range(1999)))
+        # Simulate another process persisting a reservation then disappearing.
+        with closing(store._db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            store._reserve_report(conn, orphan)
+        del store
+        with closing(AiResearch(self.db.parent, None, None)._db()) as conn:
+            self.assertEqual(orphan, conn.execute("SELECT id FROM ai_report_reservations").fetchone()[0])
+        _, response = self.connect(STREAM, payload)
+        self.assertEqual({"type": "error", "code": "AI_RESEARCH_STORAGE_FULL"},
+                         [json.loads(line) for line in response][-1])
+        self.assertEqual([], self.mock.calls)
+
     def test_conversation_restores_ancestry_and_sends_only_bounded_context(self):
         import beyondprice.ai_research as research
 
@@ -183,6 +259,48 @@ class HttpResearchStream(unittest.TestCase):
         self.assertEqual("AI_RESEARCH_NOT_FOUND", invalid["code"])
         self.assertEqual(6, len(self.mock.calls))
         self.json("/api/v1/ai-research/conversation?tail_id=" + uuid4().hex, status=404)
+
+    def test_frozen_evidence_replays_after_source_changes_and_reopen(self):
+        from beyondprice.ai_research import AiResearch
+
+        self.mock.variant = "valid-citation"
+        self.mock.finish.set()
+        payload = {**self.payload(), "symbol": "GENERAL", "question": "What is the dollar index?"}
+        old_source = {"id": "E1", "label": "Broad dollar index", "source": "FRED",
+                      "value": "101.2 index points", "as_of": "2026-12-18",
+                      "time_kind": "official_macro_observation",
+                      "source_url": "https://fred.stlouisfed.org/series/DTWEXBGS"}
+        new_source = {**old_source, "value": "105.3 index points", "as_of": "2026-12-21"}
+        conversation = "/api/v1/ai-research/conversation?tail_id="
+
+        def generate(data):
+            _, response = self.connect(STREAM, data)
+            return [json.loads(line) for line in response][-1]
+
+        with patch("beyondprice.ai_macro_tools.collect_macro_evidence",
+                   side_effect=[([old_source], ["global_context"]), ([new_source], ["global_context"])]) as source:
+            original = generate(payload)
+            self.assertEqual("result", original["type"], original)
+            self.assertEqual([old_source], original["item"]["evidence"])
+            self.assertIn("[E1]", original["item"]["answer"])
+            self.assertEqual([old_source], json.loads(self.mock.calls[0][1]["messages"][-1]["content"])["evidence"])
+
+            duplicate = generate(payload)
+            self.assertEqual([old_source], duplicate["item"]["evidence"])
+            self.assertEqual([old_source], self.recovered()["item"]["evidence"])
+            self.assertEqual(1, source.call_count)
+            self.assertEqual(1, len(self.mock.calls))
+
+            second = uuid4().hex
+            followup = generate({**payload, "turn_id": second, "parent_id": self.turn})
+            self.assertEqual("result", followup["type"], followup)
+            self.assertEqual([new_source], followup["item"]["evidence"])
+            reopened = AiResearch(self.db.parent, None, None)
+            for items in (self.json(conversation + second)["items"], reopened.conversation(second)["items"]):
+                self.assertEqual([self.turn, second], [item["id"] for item in items])
+                self.assertEqual([[old_source], [new_source]], [item["evidence"] for item in items])
+            self.assertEqual(2, source.call_count)
+            self.assertEqual(2, len(self.mock.calls))
 
     def test_openai_delivers_delta_before_completion_then_saves_usage_and_answer(self):
         payload = self.payload()

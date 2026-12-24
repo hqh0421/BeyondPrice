@@ -120,9 +120,20 @@ class CredentialVault:
                                     db.rollback()
                                     return
                     db.execute("INSERT INTO vault_key_verifier VALUES (1,?)", (check,))
-                db.execute("CREATE TABLE IF NOT EXISTS vault_okx_accounts ("
-                           "id TEXT PRIMARY KEY, label TEXT NOT NULL, region TEXT NOT NULL, "
-                           "version TEXT NOT NULL, sealed BLOB NOT NULL)")
+                # This table has been mandatory since BPV1. A correct key is not
+                # enough to trust an incomplete/corrupt backup; never create its
+                # missing account table on reopen, or other callers can report
+                # the vault ready despite lost account records.
+                if persisted:
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                      "AND name='vault_okx_accounts'").fetchone():
+                        db.rollback()
+                        return
+                    db.execute("SELECT id,label,region,version,sealed FROM vault_okx_accounts LIMIT 0")
+                else:
+                    db.execute("CREATE TABLE IF NOT EXISTS vault_okx_accounts ("
+                               "id TEXT PRIMARY KEY, label TEXT NOT NULL, region TEXT NOT NULL, "
+                               "version TEXT NOT NULL, sealed BLOB NOT NULL)")
             self._lib, self._key = crypto, digest(master, b"BeyondPrice local vault AES-256-GCM v1", "sha256")
             self.state = "ready"
         except (OSError, sqlite3.Error, AttributeError, ValueError):
