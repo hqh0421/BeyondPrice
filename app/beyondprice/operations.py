@@ -117,11 +117,23 @@ FIELDS = {
     "attempt": lambda value: _is_int(value, 1, 2**31-1),
     "duration_ms": lambda value: _is_int(value, 0, 86_400_000),
     "error_code": lambda value: _choice(value, ERROR_CODES),
-    "market_action": lambda value: _choice(value, {"a_quote", "a_daily", "btc_spot", "btc_spot_1m", "btc_ticker", "btc_derivatives", "a_income", "a_balance", "a_cash", "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly", "a_notices", "a_baostock_daily", "a_dragon_tiger", "a_stock_news"}),
+    "market_action": lambda value: _choice(value, {
+        "a_quote", "a_daily", "a_valuation", "a_minute", "a_money_flow",
+        "a_dividend", "a_events", "a_sectors",
+        "btc_spot", "btc_spot_1m", "btc_ticker", "btc_derivatives",
+        "a_income", "a_balance", "a_cash",
+        "a_income_quarterly", "a_balance_quarterly", "a_cash_quarterly",
+        "a_notices", "a_baostock_daily", "a_dragon_tiger", "a_stock_news",
+    }),
     "market_endpoint": lambda value: _choice(value, {"candles", "history-candles", "ticker"}),
     "market_quality": lambda value: _choice(value, {"returned", "no_quote", "gap", "old", "last_good", "failure", "standby", "partial"}),
-    "market_source": lambda value: _choice(value, {"HiThink Financial-API", "Galaxy AmazingData", "BaoStock", "OKX_PUBLIC"}),
-    "market_switch_reason": lambda value: _choice(value, {"HITHINK_UNAVAILABLE", "HITHINK_RATE_LIMIT"}),
+    "market_source": lambda value: _choice(value, {
+        "HiThink Financial-API", "Galaxy AmazingData", "BaoStock",
+        "Tencent Quote", "Sina Finance", "Eastmoney", "OKX_PUBLIC",
+    }),
+    "market_switch_reason": lambda value: _choice(value, {
+        "HITHINK_UNAVAILABLE", "HITHINK_RATE_LIMIT", "HITHINK_NOT_CONFIGURED",
+    }),
 }
 ALLOWED = {
     ("http", "request"): ("request_id", "run_id", "job_id", "route", "method", "status", "duration_ms",

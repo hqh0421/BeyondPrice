@@ -12,7 +12,8 @@ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
 const num=x=>typeof x==='string'&&/^-?\d{1,31}(\.\d{1,30})?$/.test(x)?Number(x):null;
 const tm=x=>Number.isFinite(Date.parse(x))?stamp(x):'—';
 const fmt=(n,p=2)=>new Intl.NumberFormat(document.documentElement.lang,{maximumFractionDigits:p}).format(n);
-const entity=x=>x?.synthetic===false&&x.source==='HiThink Financial-API'&&x.market==='CN_A_INDEX';
+const allowedIndexSources=new Set(['HiThink Financial-API','Tencent Quote','Sina Finance','Eastmoney']);
+const entity=x=>x?.synthetic===false&&allowedIndexSources.has(x.source)&&x.market==='CN_A_INDEX';
 function verify(k,d){
  if(k==='index'){
   if(!entity(d)||d.kind!=='index_snapshot'||!Array.isArray(d.items)||d.items.length!==3||new Set(d.items.map(x=>x?.thscode)).size!==3||!d.items.every(x=>Object.hasOwn(names,x?.thscode)&&x.venue===names[x.thscode][1]&&(x.status==='unavailable'||x.status==='reported'&&num(x.last_price)>0)))throw Error();
@@ -30,7 +31,7 @@ function verify(k,d){
   if(rows.some((r,i)=>i>0&&rows[i-1].t>=r.t))throw Error();
   const c=d.calendar_coverage;
   const calendar=c?.scope==='scheduled_exchange_sessions_only'&&c.venue===d.venue&&Array.isArray(c.candidate_missing_dates)&&Array.isArray(c.unexpected_dates)&&c.candidate_missing_dates.every(day)&&c.unexpected_dates.every(day)?{complete:c.coverage_complete===true,missing:c.candidate_missing_dates,unexpected:c.unexpected_dates}:null;
-  return {rows,calendar};
+  return {rows,calendar,source:d.source};
  }
  return d;
 }
@@ -51,7 +52,7 @@ function paint(part='all'){
    const prefs=window.BPDisplay.prefs, volume=num(isBtc?quote?.volume_24h_btc:quote?.volume), turnover=num(isBtc?quote?.turnover_24h_usdt:quote?.turnover);
    m.amounts.hidden=!(prefs.volume||prefs.turnover);
    m.amounts.textContent=[prefs.volume?t('量 ','Vol ')+(volume===null?'—':fmt(volume,2)+' '+(isBtc?'BTC':t('股','shares'))):'',prefs.turnover?t('额 ','Turnover ')+(turnover===null?'—':fmt(turnover,2)+' '+(isBtc?'USDT':'CNY')):''].filter(Boolean).join(' · ');
-   m.detail.textContent=(isBtc?'OKX':t('同花顺批次','HiThink batch'))+(d?.data?' · '+tm(isBtc?d.data.ticker_generated_at:d.data.provider_batch_at):'')+(d?.error&&d.data?prior:'')+(isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>90000)?t(' · 已过时',' · Stale'):'');
+   m.detail.textContent=(isBtc?'OKX':d?.data?.source??t('指数','Index'))+(d?.data?' · '+(isBtc?tm(d.data.ticker_generated_at):d.data.provider_batch_at?t('批次 ','Batch ')+tm(d.data.provider_batch_at):t('接收 ','Received ')+tm(d.data.received_at)):'')+(d?.error&&d.data?prior:'')+(isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>90000)?t(' · 已过时',' · Stale'):'');
   }
  }
  if(part==='all'||part==='macro'){
@@ -67,7 +68,7 @@ function paint(part='all'){
   w.plot.hidden=selected===btc;if(selected===btc){w.plot.replaceChildren();return;}
   const k='daily:'+selected, d=cache.get(k), close=d?.data?.rows.at(-1);
   w.plot.replaceChildren(el('h3',names[selected][0]+t(' · 日线',' · Daily bars')));
-  w.plot.append(el('p',close?t('最近收盘 ','Last close ')+close.t+' · '+fmt(+close.c)+(d.error?prior:''):d?.data?t('无可用日线','No bars'):cache.get('index')?.error?status('index'):status(k),'sub'));
+  w.plot.append(el('p',close?t('最近收盘 ','Last close ')+close.t+' · '+fmt(+close.c)+' · '+d.data.source+(d.error?prior:''):d?.data?t('无可用日线','No bars'):cache.get('index')?.error?status('index'):status(k),'sub'));
   if(close&&window.BPMarketChart){const chart=el('div');chart.innerHTML=window.BPMarketChart.render(d.data.rows,{btc:false,calendar:d.data.calendar,volumeUnit:null,turnoverUnit:null});w.plot.append(chart);}
  }
 }
@@ -134,7 +135,7 @@ function mount(root){
  for(const [id,[name,,,url]] of Object.entries(macro)){
   const card=el('article',undefined,'bp-board-card'),link=el('a',name,'bp-board-name'),price=el('strong','—'),detail=el('small');link.href=url;link.target='_blank';link.rel='noopener noreferrer';card.append(link,price,detail);mg.append(card);stats[id]={price,detail};
  }
- root.classList.add('bp-market-board');root.append(el('h2',t('市场概览','Market overview')),el('p',t('进入即加载。A 股为同花顺批次，BTC 为 OKX 现货快照；均非逐笔实时。','Loads automatically. HiThink batch quotes and OKX spot snapshots are not live trade ticks.'),'sub'),grid,plot);
+ root.classList.add('bp-market-board');root.append(el('h2',t('市场概览','Market overview')),el('p',t('进入即加载。A 股为已配置来源快照，BTC 为 OKX 现货快照；均非逐笔实时。','Loads automatically. Index snapshots and OKX spot snapshots are not live trade ticks.'),'sub'),grid,plot);
  const data=root.closest('[data-page-sections]')?.querySelector('[data-market-macro]');
  data?.classList.add('bp-market-board');
  data?.append(el('h2',t('全球宏观背景','Global macro context')),el('p',t('日度数据，非即时汇率；各指标观测日期可能不同。','Daily data, not live FX. Observation dates may differ.'),'sub'),mg);
@@ -147,6 +148,7 @@ function scan(){
  if(!mounts.has(node))mount(node);
  paint();cycle();
 }
+document.addEventListener('bp:live-settings-changed',()=>{pause();cache.clear();gate=0;if(visible()){paint();cycle();}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else{paint();cycle();}});
 main.addEventListener('bp:page-section',e=>{if(e.detail.group==='market'){paint();cycle();}});
 new MutationObserver(scan).observe(main,{childList:true,subtree:true});scan();

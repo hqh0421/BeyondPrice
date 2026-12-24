@@ -16,6 +16,9 @@
  }
  const tr=(zh,en)=>prefs.language==='en-US'?en:zh;
  const strings={
+ "启用 A 股公开备源链（腾讯 → 新浪 → 东财）":"Enable A-share backup quotes (Tencent → Sina → Eastmoney)",
+ "公开备源顺位":"Backup source order",
+ "开启后可为行情、财报和公告提供备源，估值等研究工具与因子历史验证可直接查询公开来源。不读取账户。":"Enables backup quotes and filings. Research tools and factor validation may query public sources directly. No account access.",
  "AI 投研": "AI Research",
  "标的档案": "Instrument Profile",
  "观察清单": "Watchlist",
@@ -292,6 +295,12 @@
  "OKX 官方公开行情": "OKX public market data",
  "银河 · AmazingData": "Galaxy · AmazingData",
  "同花顺 Financial-API": "HiThink Financial-API",
+ "腾讯行情": "Tencent Quote",
+ "新浪财经": "Sina Finance",
+ "东方财富": "Eastmoney",
+ "主源未配置": "Primary not configured",
+ "公开备源": "public standby",
+ "A 股公开备源": "A-share public standby",
  "· 本机文件取数时间": "· Local file captured at ",
  "· 获取于": "· Retrieved at ",
  "· 行情时间": "· Quote time ",

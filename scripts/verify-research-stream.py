@@ -140,6 +140,35 @@ class HttpResearchStream(unittest.TestCase):
     def recovered(self):
         return self.json("/api/v1/ai-research/turn?turn_id=" + self.turn)
 
+    def test_report_stream_replay_citations_and_mode_conflict(self):
+        payload = {**self.payload(), "mode": "report", "symbol": "600000.SH", "symbols": ["600000.SH"]}
+        self.mock.variant = "valid-citation"
+        quote = dict(synthetic=False, source="HiThink Financial-API", instrument_id="600000.SH",
+                     market="CN_A", kind="quote", quote_state="reported", currency="CNY",
+                     last_price="10", received_at="2026-01-05T08:00:00Z")
+        with patch("beyondprice.live.LiveSources.query", side_effect=[quote, {}, {}, {}, {}]) as reads:
+            _, response = self.begin(payload)
+            self.mock.finish.set()
+            terminal = [json.loads(line) for line in response][-1]
+            self.assertEqual(terminal["type"], "result")
+            self.assertEqual(terminal["item"]["report_mode"], "report")
+            self.assertIn("[E1]", terminal["item"]["answer"])
+            self.assertEqual(self.recovered()["item"]["evidence"][0]["value"], "10 CNY")
+            _, replay = self.connect(STREAM, payload)
+            self.assertEqual(json.loads(replay.readline())["item"]["id"], self.turn)
+            _, conflict = self.connect(STREAM, {**payload, "mode": "brief"})
+            self.assertEqual(json.loads(conflict.readline())["code"], "AI_RESEARCH_TURN_CONFLICT")
+            self.assertEqual(reads.call_count, 5)
+            self.assertEqual(len(self.mock.calls), 1)
+
+    def test_explicit_brief_replays_legacy_fingerprint(self):
+        payload = self.payload()
+        self.mock.finish.set()
+        for data in (payload, {**payload, "mode": "brief"}):
+            _, response = self.connect(STREAM, data)
+            self.assertEqual([json.loads(line) for line in response][-1]["item"]["id"], self.turn)
+        self.assertEqual(len(self.mock.calls), 1)
+
     def test_last_report_slot_is_reserved_before_any_paid_request(self):
         from beyondprice.ai_research import AiResearch
         from contextlib import closing

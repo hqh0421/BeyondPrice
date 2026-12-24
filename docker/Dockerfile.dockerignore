@@ -25,12 +25,16 @@
 !frontend/workbench/brand/mark-mono.svg
 !app/beyondprice/live.py
 !app/beyondprice/data/source_normalize.py
+!app/beyondprice/data/ttl_cache.py
 !app/beyondprice/data/okx_public.py
 !app/beyondprice/data/okx_derivatives.py
 !app/beyondprice/data/hithink_live.py
 !app/beyondprice/data/hithink_events.py
 !app/beyondprice/data/hithink_statements.py
 !app/beyondprice/data/baostock_daily.py
+!app/beyondprice/data/ashare_public.py
+!app/beyondprice/data/ashare_research.py
+!app/beyondprice/data/valuation_engine.py
 !app/beyondprice/data/ashare_failover.py
 !app/beyondprice/data/exchange_calendar.py
 !frontend/workbench/inline-settings.js
@@ -41,6 +45,7 @@
 !app/beyondprice/data/disclosure_versions.py
 !app/beyondprice/model_settings.py
 !app/beyondprice/ai_research.py
+!app/beyondprice/factor_pool.py
 !app/beyondprice/ai_intent.py
 !app/beyondprice/ai_public_tools.py
 !app/beyondprice/ai_macro_tools.py
@@ -50,6 +55,7 @@
 !frontend/workbench/ai-research.js
 !frontend/workbench/turn-rail.js
 !frontend/workbench/turn-rail.css
+!frontend/workbench/factor-pool.js
 !frontend/workbench/ai-tools.js
 !frontend/workbench/ai-tools.css
 !frontend/workbench/ai-history.js

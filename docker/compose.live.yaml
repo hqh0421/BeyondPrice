@@ -4,6 +4,7 @@ services:
     environment:
       BP_HITHINK_KEY_FILE: /run/secrets/bp_hithink_market
       BP_ENABLE_OKX_PUBLIC: "${BP_ENABLE_OKX_PUBLIC:-0}"
+      BP_ENABLE_PUBLIC_ASHARE_STANDBY: "${BP_ENABLE_PUBLIC_ASHARE_STANDBY:-0}"
       BP_LIVE_MARKET_RETENTION_APPROVED: "${BP_LIVE_MARKET_RETENTION_APPROVED:-0}"
     secrets:
       - bp_hithink_market

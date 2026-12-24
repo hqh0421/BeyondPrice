@@ -44,7 +44,8 @@ def exercise(port, recreate, read_operational):
         require(request(alias) == shell, f"stale or alternate desktop {alias}")
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
                  "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
-                 "ai-research.js", "ai-tools.js", "ai-history.js"):
+                 "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css",
+                 "factor-pool.js", "workspace.js", "ai-tools.css"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     for path in ("/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
                  "/workbench/session.js", "/.git/config"):
@@ -64,7 +65,13 @@ def exercise(port, recreate, read_operational):
     require(request(f"/api/v1/ai-research/turn?turn_id={unseen_turn}", status=404)["code"]
             == "AI_RESEARCH_TURN_NOT_FOUND", "missing read-only paid turn recovery route")
     require(not any(request("/api/v1/live/status").values()), "default image connected a provider")
+    require(request("/api/v1/factors")["items"], "missing offline factor pool")
     headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+    request("/api/v1/live/settings", body={"action": "set_public_ashare", "enabled": True},
+            headers=headers, status=422)
+    request("/api/v1/factors/mine", body={"profile_id": "legacy"}, headers=headers, status=403)
+    request("/api/v1/factors", body={"name": "fixture", "code": "qa_sample", "expression": "close"},
+            headers=headers)
     for payload, code in (({"action": "a_quote", "symbol": "600000.SH"}, "HITHINK_NOT_CONFIGURED"),
                           ({"action": "btc_spot"}, "OKX_PUBLIC_NOT_ENABLED"),
                           ({"action": "okx_balance"}, "OKX_READ_NOT_CONFIGURED")):
@@ -88,6 +95,8 @@ def exercise(port, recreate, read_operational):
     require(result["origins"]["hithink"] == "session" and sentinel not in json.dumps(result),
             "session key was not masked/configured correctly")
     recreate()
+    require(any(f["code"] == "qa_sample" for f in request("/api/v1/factors")["items"]),
+            "factor definition lost on recreation")
     require(not request("/api/v1/live/status")["hithink_market"], "session key survived restart")
     fail_id = request("/api/v1/nonexistent?probe=" + sentinel, status=404)["request_id"]
     deadline = time.monotonic() + 8

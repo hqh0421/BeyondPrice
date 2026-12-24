@@ -37,45 +37,246 @@
    for(const b of tabs.children){b.classList.toggle('primary',b.dataset.section===section);b.setAttribute('aria-pressed',String(b.dataset.section===section));}
    report.hidden=section!=='positions';extra.hidden=!report.hidden;
   }
+  const indexNames={
+   '1A0001':t('上证指数','SSE'),
+   '399001':t('深证成指','SZSE'),
+   '1B0300':t('沪深300','CSI 300'),
+   '1B0905':t('中证500','CSI 500'),
+   '1B0016':t('上证50','SSE 50'),
+   '399006':t('创业板指','ChiNext'),
+   '399101':t('中小100','SME 100'),
+   HSI:t('恒生指数','HSI'),
+   shIndex:t('上证指数','SSE'),
+   szComponentIndex:t('深证成指','SZSE'),
+   hs300:t('沪深300','CSI 300'),
+   zz500:t('中证500','CSI 500'),
+   sz50:t('上证50','SSE 50'),
+   chinextIndex:t('创业板指','ChiNext'),
+   smeIndex:t('中小100','SME 100'),
+   hsi:t('恒生指数','HSI'),
+  };
   const fieldNames={
    stockName:t('证券名称','Security'),stockCode:t('证券代码','Symbol'),securityName:t('证券名称','Security'),securityCode:t('证券代码','Symbol'),
+   code:t('代码','Code'),name:t('名称','Name'),
    profit:t('盈亏','P&L'),totalProfit:t('总盈亏','Total P&L'),profitRate:t('收益率','Return'),date:t('日期','Date'),amount:t('金额','Amount'),
    price:t('价格','Price'),quantity:t('数量','Quantity'),fee:t('费用','Fee'),closeDate:t('清仓日期','Closed'),openDate:t('建仓日期','Opened'),
-   dailyProfit:t('当日盈亏','Daily P&L'),netValue:t('净值','Net value'),totalAsset:t('资产','Assets'),totalLiability:t('负债','Liabilities'),
+   holdDays:t('持股天数','Hold days'),buyPrice:t('买入价','Buy price'),sellPrice:t('卖出价','Sell price'),
+   dailyProfit:t('当日盈亏','Daily P&L'),dailyProfitLoss:t('当日盈亏','Daily P&L'),dailyReturnRate:t('当日收益率','Daily return'),
+   netValue:t('净值','Net value'),netValueIndex:t('单位净值','Unit NAV'),totalNetValueIndex:t('累计净值','Accum NAV'),
+   totalAsset:t('总资产','Total assets'),netAsset:t('净资产','Net assets'),totalLiability:t('总负债','Liabilities'),
+   positionRatio:t('仓位占比','Position %'),
+   totalReturnRate:t('累计收益率','Total return'),totalProfitLoss:t('累计盈亏','Total P&L'),
+   profitLoss:t('总盈亏','Total P&L'),profitLossRate:t('总收益率','Total return'),
+   stockProfit:t('股票盈亏','Stock P&L'),stockRate:t('股票收益率','Stock return'),
+   fundProfit:t('基金盈亏','Fund P&L'),fundRate:t('基金收益率','Fund return'),
    tradeDate:t('交易日期','Trade date'),tradeType:t('交易类型','Trade type'),tradeAmount:t('交易金额','Trade value'),tradePrice:t('成交价','Trade price'),
    tradeTime:t('交易时间','Trade time'),tradeQuantity:t('交易数量','Trade size'),side:t('买卖方向','Side'),direction:t('方向','Direction'),
    commission:t('佣金','Commission'),stampDuty:t('印花税','Stamp duty'),marketValue:t('市值','Market value'),costPrice:t('成本价','Cost'),
    holdQuantity:t('持仓量','Quantity held'),currentPrice:t('账本报价','Ledger price'),type:t('类型','Type'),page:t('页码','Page'),
-   status:t('状态','Status'),accountMode:t('账户模式','Account mode'),balance:t('余额','Balance'),currency:t('币种','Currency'),count:t('数量','Count'),
+   maxPage:t('总页数','Total pages'),
+   status:t('状态','Status'),accountMode:t('账户模式','Account mode'),balance:t('余额','Balance'),currency:t('币种','Currency'),count:t('条数','Count'),
    total:t('合计','Total'),buyAmount:t('买入金额','Purchases'),sellAmount:t('卖出金额','Sales'),income:t('收益','Income'),dayProfit:t('当日盈亏','Daily P&L'),
-   time:t('时间','Time'),profitLoss:t('盈亏','P&L'),returnRate:t('收益率','Return'),totalCount:t('记录数','Records')
+   time:t('日期','Date'),returnRate:t('收益率','Return'),totalCount:t('记录数','Records'),
+   ...indexNames
+  };
+  const pctFields=new Set([
+   'totalReturnRate','dailyReturnRate','profitRate','profitLossRate','returnRate',
+   'stockRate','fundRate','positionRatio',
+   '1A0001','399001','1B0300','1B0905','1B0016','399006','399101','HSI',
+  ]);
+  const fmtLevel=v=>{
+   const n=Number(v);
+   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
+   return n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  };
+  const fmtDate=v=>{
+   const s=String(v??'').trim();
+   return /^\d{8}$/.test(s)?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:s;
+  };
+  const fmtPct=v=>{
+   const n=Number(v);
+   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
+   return String(v)+t('（原值）',' (raw)');
+  };
+  const fmtMoney=v=>{
+   const n=Number(v);
+   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
+   return n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
   };
   const types={buy:t('买入','Buy'),sell:t('卖出','Sell'),买入:t('买入','Buy'),卖出:t('卖出','Sell'),证券买入:t('证券买入','Buy'),证券卖出:t('证券卖出','Sell'),
    dividend:t('分红','Dividend'),transfer:t('转账','Transfer'),cash:t('现金','Cash'),margin:t('融资融券','Margin'),closed:t('已清仓','Closed'),open:t('持有中','Open')};
   const fieldKey=x=>String(x).replace(/_([a-z])/g,(_,c)=>c.toUpperCase());
   const filters={};
+  const safePath=path=>!path.some(k=>/error|message|token|secret|password|passphrase|api.?key|credential|authorization|密钥|口令/i.test(String(k)));
+  function summaryGrid(items){
+   if(!items.length)return null;
+   const grid=el('div',undefined,'bp-ap-kpis');
+   grid.style.margin='8px 0 12px';
+   for(const [label,value] of items){
+    const card=el('div',undefined,'bp-ap-kpi');
+    card.append(el('small',label),el('strong',value));
+    grid.append(card);
+   }
+   return grid;
+  }
+  function renderCalendar(data,key){
+   const cols=[], rowCells=new Map(), profitMap={}, totalIndex={};
+   for(const [path,raw] of data.entries){
+    if(!safePath(path))continue;
+    if(path[0]==='profit_loss_list'&&path[1]==='columns'&&typeof path[2]==='number'){
+     cols[path[2]-1]=String(raw);
+    }else if(path[0]==='profit_loss_list'&&path[1]==='rows'&&typeof path[2]==='number'&&typeof path[3]==='number'){
+     const rIdx=path[2]-1, cIdx=path[3]-1;
+     if(!rowCells.has(rIdx))rowCells.set(rIdx,new Map());
+     const cellMap=rowCells.get(rIdx);
+     if(path.length===4){
+      cellMap.set(cIdx,raw);
+     }else if(path.length===5){
+      const prev=cellMap.get(cIdx);
+      const obj=(prev&&typeof prev==='object')?prev:{};
+      obj[String(path[4])]=raw;
+      cellMap.set(cIdx,obj);
+     }
+    }else if(path[0]==='profit_map'&&path.length===2){
+     profitMap[fieldKey(path[1])]=raw;
+    }else if(path[0]==='total_index'&&path.length===2){
+     totalIndex[String(path[1])]=raw;
+    }
+   }
+   // Horizontal monthly summary KPIs + benchmark comparisons
+   const cards=[];
+   if(profitMap.profitLoss!==undefined)cards.push([t('区间总盈亏','Period P&L'),fmtMoney(profitMap.profitLoss)]);
+   if(profitMap.profitLossRate!==undefined)cards.push([t('区间收益率','Period Return'),fmtPct(profitMap.profitLossRate)]);
+   if(profitMap.stockProfit!==undefined)cards.push([t('股票盈亏','Stock P&L'),fmtMoney(profitMap.stockProfit)]);
+   if(profitMap.stockRate!==undefined)cards.push([t('股票收益率','Stock Return'),fmtPct(profitMap.stockRate)]);
+   if(profitMap.fundProfit!==undefined)cards.push([t('基金盈亏','Fund P&L'),fmtMoney(profitMap.fundProfit)]);
+   for(const code of ['1A0001','1B0300','399006','1B0905']){
+    if(totalIndex[code]!==undefined)cards.push([indexNames[code]+t(' 同期',' Period'),fmtPct(totalIndex[code])]);
+   }
+   const grid=summaryGrid(cards);
+   if(grid)extra.append(grid);
+   // Build clean daily rows aligned to columns
+   const rows=[];
+   for(const rIdx of [...rowCells.keys()].sort((a,b)=>a-b)){
+    const cellMap=rowCells.get(rIdx), obj={};
+    cols.forEach((colName,cIdx)=>{
+     const val=cellMap.get(cIdx);
+     if(colName==='index'&&val&&typeof val==='object'){
+      for(const [k,v] of Object.entries(val))obj[k]=v;
+     }else if(colName){
+      obj[fieldKey(colName)]=val;
+     }
+    });
+    if(obj.date)rows.push(obj);
+   }
+   rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+   if(!rows.length){extra.append(el('p',t('该区间未返回每日盈亏记录。','No daily P&L records for this period.')));return;}
+   const displayCols=[
+    ['date',t('日期','Date'),fmtDate],
+    ['profitLoss',t('总盈亏（元）','Total P&L'),fmtMoney],
+    ['profitLossRate',t('总收益率','Total %'),fmtPct],
+    ['stockProfit',t('股票盈亏（元）','Stock P&L'),fmtMoney],
+    ['stockRate',t('股票收益率','Stock %'),fmtPct],
+    ['fundProfit',t('基金盈亏（元）','Fund P&L'),fmtMoney],
+    ['fundRate',t('基金收益率','Fund %'),fmtPct],
+    ['1A0001',indexNames['1A0001'],fmtPct],
+    ['1B0300',indexNames['1B0300'],fmtPct],
+    ['399006',indexNames['399006'],fmtPct],
+    ['1B0905',indexNames['1B0905'],fmtPct],
+   ].filter(([k])=>rows.some(r=>r[k]!==undefined&&r[k]!==null&&r[k]!==''));
+   const scroller=el('div',undefined,'conn-scroll'),table=el('table'),header=table.createTHead().insertRow(),body=table.createTBody();
+   for(const [,label] of displayCols)header.append(el('th',label));
+   for(const item of rows){
+    const tr=body.insertRow();
+    for(const [k,,fmt] of displayCols)tr.append(el('td',item[k]===undefined||item[k]===null||item[k]===''?'—':fmt(item[k])));
+   }
+   scroller.append(table);extra.append(scroller);
+   window.BPDisplay.filterTable(table,[[0,t('日期','Date'),'search','date']],filters[key]??={});
+  }
+  function renderProfit(data,key){
+   let totalReturn=null,totalPnl=null;
+   const byDate=new Map();
+   for(const [path,raw] of data.entries){
+    if(!safePath(path))continue;
+    if(path.length===1&&path[0]==='totalReturnRate')totalReturn=raw;
+    else if(path.length===1&&path[0]==='totalProfitLoss')totalPnl=raw;
+    else if((path[0]==='netValueTrend'||path[0]==='shIndexTrend')&&typeof path[1]==='number'&&path.length===3){
+     const groupKey=path[0]+':'+path[1];
+     if(!byDate.has(groupKey))byDate.set(groupKey,{__kind:path[0]});
+     byDate.get(groupKey)[String(path[2])]=raw;
+    }
+   }
+   const merged=new Map();
+   for(const row of byDate.values()){
+    const d=fmtDate(row.time||'');
+    if(!d)continue;
+    if(!merged.has(d))merged.set(d,{time:d});
+    if(row.__kind==='shIndexTrend'){
+     for(const k of ['shIndex','hs300','chinextIndex'])if(row[k]!=null)merged.get(d)[k]=row[k];
+    }else Object.assign(merged.get(d),row,{time:d});
+   }
+   const cards=[];
+   if(totalPnl!==null)cards.push([t('区间总盈亏','Period P&L'),fmtMoney(totalPnl)]);
+   if(totalReturn!==null)cards.push([t('区间总收益率','Period Return'),fmtPct(totalReturn)]);
+   const latest=[...merged.values()].sort((a,b)=>b.time.localeCompare(a.time))[0];
+   if(latest?.totalAsset!==undefined)cards.push([t('最新总资产','Total Assets'),fmtMoney(latest.totalAsset)]);
+   if(latest?.netAsset!==undefined)cards.push([t('最新净资产','Net Assets'),fmtMoney(latest.netAsset)]);
+   if(latest?.positionRatio!==undefined)cards.push([t('最新仓位占比','Position %'),fmtPct(latest.positionRatio)]);
+   const grid=summaryGrid(cards);
+   if(grid)extra.append(grid);
+   const rows=[...merged.values()].sort((a,b)=>b.time.localeCompare(a.time));
+   if(!rows.length){extra.append(el('p',t('该区间未返回净值走势记录。','No return trend records for this period.')));return;}
+   const fmtPosPct=fmtPct;
+   const displayCols=[
+    ['time',t('日期','Date'),fmtDate],
+    ['dailyProfitLoss',t('当日盈亏（元）','Daily P&L'),fmtMoney],
+    ['dailyReturnRate',t('当日收益率','Daily %'),fmtPct],
+    ['totalAsset',t('总资产（元）','Total Assets'),fmtMoney],
+    ['netAsset',t('净资产（元）','Net Assets'),fmtMoney],
+    ['positionRatio',t('仓位占比','Position %'),fmtPosPct],
+    ['totalReturnRate',t('累计收益率','Total %'),fmtPct],
+    ['netValueIndex',t('净值指数','NAV Index'),v=>Number.isFinite(Number(v))?Number(v).toFixed(4):String(v??'—')],
+    ['shIndex',indexNames.shIndex+t('（点）',' (pts)'),fmtLevel],
+    ['hs300',indexNames.hs300+t('（点）',' (pts)'),fmtLevel],
+    ['chinextIndex',indexNames.chinextIndex+t('（点）',' (pts)'),fmtLevel],
+   ].filter(([k])=>rows.some(r=>r[k]!==undefined&&r[k]!==null&&r[k]!==''));
+   const scroller=el('div',undefined,'conn-scroll'),table=el('table'),header=table.createTHead().insertRow(),body=table.createTBody();
+   for(const [,label] of displayCols)header.append(el('th',label));
+   for(const item of rows){
+    const tr=body.insertRow();
+    for(const [k,,fmt] of displayCols)tr.append(el('td',item[k]===undefined||item[k]===null||item[k]===''?'—':fmt(item[k])));
+   }
+   scroller.append(table);extra.append(scroller);
+   window.BPDisplay.filterTable(table,[[0,t('日期','Date'),'search','time']],filters[key]??={});
+  }
   function records(data,key){
-   const groups=new Map(), unknown=t('未知','Unknown');
+   if(key==='calendar'){renderCalendar(data,key);return;}
+   if(key==='profit'){renderProfit(data,key);return;}
+   const groups=new Map(), unknown=t('未知','Unknown'), paging=new Set(['page','count','maxPage']);
    for(const [path,raw] of data.entries){
     const leaf=fieldKey(path.at(-1)),dated=/^\d{4}-?\d{2}-?\d{2}$/.test(leaf);
-    if(path.some(k=>/error|message|token|secret|password|passphrase|api.?key|credential|authorization|密钥|口令/i.test(k)))continue;
+    if(!safePath(path)||paging.has(leaf)&&path.length===1)continue;
     const field=dated?'dailyProfit':leaf;
     const knownField=Object.hasOwn(fieldNames,field);
     if(!knownField&&typeof raw!=='number'&&!/^-?\d+(\.\d+)?%?$/.test(String(raw)))continue;
     const group=JSON.stringify(path.slice(0,dated?undefined:-1));
     if(!groups.has(group))groups.set(group,new Map());
     const row=groups.get(group);
-    if(dated)row.set('date',leaf);
+    if(dated)row.set('date',fmtDate(leaf));
     let value=raw==null||raw===''?'—':String(raw);
     if(['side','direction','tradeType','type','status','accountMode'].includes(field)&&value!=='—'){
-     const k=value.toLowerCase();value=Object.hasOwn(types,k)?types[k]:unknown;
+     const k=value.toLowerCase();value=Object.hasOwn(types,k)?types[k]:value;
+    }else if(pctFields.has(field)&&value!=='—'){
+     value=fmtPct(raw);
+    }else if(['date','tradeDate','closeDate','openDate'].includes(field)&&value!=='—'){
+     value=fmtDate(raw);
     }
     if(['time','tradeTime'].includes(field)&&/T.*(Z|[+-]\d\d:\d\d)$/.test(value))value=window.BPDisplay.time(value);
     row.set(field,value);
    }
-   if(!groups.size){extra.append(el('p',data.entries.length?t('未识别到可展示的字段。','No supported fields returned.'):t('该区间未返回记录。','No records for this period.')));return;}
+   if(!groups.size){extra.append(el('p',data.entries.length?t('当前页暂无业务记录。','No records on this page.'):t('该区间未返回记录。','No records for this period.')));return;}
    const rows=Array.from(groups.values()),columns=[...new Set(rows.flatMap(r=>Array.from(r.keys())))];
-   const heading=k=>Object.hasOwn(fieldNames,k)?fieldNames[k]:unknown+' '+(columns.indexOf(k)+1);
+   const heading=k=>Object.hasOwn(fieldNames,k)?fieldNames[k]:k;
    const scroller=el('div',undefined,'conn-scroll'),table=el('table'),header=table.createTHead().insertRow(),body=table.createTBody();
    for(const col of columns)header.append(el('th',heading(col)));
    for(const item of rows){

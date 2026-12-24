@@ -13,11 +13,12 @@
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const url='https://fuyao.aicubes.cn/docs/api-reference/a-share-index/';
  const msg=code=>code===429?t('查询过于频繁，请稍后再试。','Too many requests. Try later.'):code===503?t('指数行情源暂不可用，或未配置同花顺行情。','Index source unavailable or not configured.'):code===403?t('当前同花顺密钥未获指数数据授权。','This HiThink key is not authorized for index data.'):t('本次未取得可核验的指数数据。','No verifiable index data returned.');
+ const allowedSources=new Set(['HiThink Financial-API','Tencent Quote','Sina Finance','Eastmoney']);
  async function request(suffix){
   const r=await fetch('/api/v1/'+suffix,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
   if(!r.ok)throw Error(String(r.status));
   const d=await r.json();
-  if(d?.synthetic!==false||d.source!=='HiThink Financial-API'||d.market!=='CN_A_INDEX')throw Error();
+  if(d?.synthetic!==false||!allowedSources.has(d.source)||d.market!=='CN_A_INDEX')throw Error();
   return d;
  }
  function mount(node){
@@ -80,7 +81,8 @@
      const cell=el('td'), action=el('button',t('看日线','Daily bars'),'outline');action.type='button';action.addEventListener('click',()=>void hist(r.thscode));cell.append(action);row.append(cell);data.append(row);
     }
     head.append(columns);table.append(head,data);holder.append(table);quotes.replaceChildren(holder);
-    scope.textContent=t('同花顺批次：','HiThink batch: ')+time(d.provider_batch_at)+t(' · 获取：',' · Retrieved: ')+time(d.received_at);
+    const srcLabel={'HiThink Financial-API':t('同花顺批次：','HiThink batch: '),'Tencent Quote':t('腾讯备源：','Tencent standby: '),'Eastmoney':t('东财备源：','Eastmoney standby: '),'Sina Finance':t('新浪备源：','Sina standby: ')}[d.source]||t('来源：','Source: ');
+    scope.textContent=srcLabel+time(d.provider_batch_at??d.received_at)+t(' · 获取：',' · Retrieved: ')+time(d.received_at);
     button.textContent=t('刷新指数快照','Refresh index snapshots');
    }catch(e){if(node.isConnected)scope.textContent=msg(Number(e.message));}
    finally{reading=false;button.disabled=false;}

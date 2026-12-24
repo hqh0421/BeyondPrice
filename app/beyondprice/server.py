@@ -28,11 +28,13 @@ from .data.disclosure_versions import filing_version
 from .live import BaoStockDailyError, COMPANY_ACTIONS, LiveSources, LiveError, HiThinkError, OKXPublicError, OKXAccountError
 from .worker import ResearchWorker, SCOPE
 from .data.global_context import GlobalContext
+from .data.ashare_research import STANDALONE_ACTIONS as RESEARCH_ACTIONS
 from .account_cache import AccountCache
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .ai_research import AiResearch, ResearchProblem
+from .factor_pool import FactorPool, FactorError
 from .ai_intent import resolve_intent
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
@@ -67,6 +69,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "ai-research.js", "turn-rail.js", "turn-rail.css", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
+        "factor-pool.js",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
@@ -100,6 +103,7 @@ def make_handler(
     models = ModelSettings(repo.path)
     global_context = GlobalContext()
     ai_research = AiResearch(repo.path.parent, live, models, global_context=global_context if desktop_only else None)
+    factor_pool = FactorPool(repo.path.parent, history_reader=live.factor_history) if desktop_only else None
     ai_attachments = AiAttachments()
     local_voice = LocalVoice()
     online_voice = OnlineVoice()
@@ -332,7 +336,7 @@ def make_handler(
                     return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -509,6 +513,59 @@ def make_handler(
                 finally:
                     self.connection.settimeout(timeout)
                     ai_attachments.ingest.release()
+            if tail[:1] == ["factors"] and factor_pool is not None:
+                try:
+                    if tail == ["factors"] and method == "GET" and not qs:
+                        return 200, factor_pool.list_factors()
+                    if method != "POST" or qs:
+                        raise Problem(405, "METHOD_NOT_ALLOWED", "不支持此因子操作。")
+                    host = self.headers.get("Host", "")
+                    if not host or self.headers.get("Origin", "").lower() != f"http://{host.lower()}":
+                        raise Problem(403, "CROSS_ORIGIN", "请从本机策略页面发起操作。")
+                    body = self._read_json(strict=True, max_bytes=8192)
+                    fields = {
+                        "factors": {"code", "name", "category", "direction", "expression", "hypothesis"},
+                        "validate": {"code", "symbol", "horizon"},
+                        "composite": {"code", "name", "symbol", "horizon", "hypothesis", "components", "weight_mode"},
+                        "correlate": {"codes", "symbol"},
+                        "delete": {"code"},
+                        "mine": {"symbol", "horizon"},
+                    }
+                    if "profile_id" in body:
+                        raise FactorError(403, "FACTOR_MODEL_DISABLED", "因子模型调用已禁用。")
+                    if (set(body) - fields[tail[-1]] or any(
+                            not isinstance(value, str) or not value.strip()
+                            for key, value in body.items()
+                            if key not in {"components", "codes", "direction", "horizon", "category", "hypothesis"})
+                            or any(not isinstance(body.get(k, ""), str) for k in ("category", "hypothesis"))
+                            or (tail[-1] in ("mine", "validate", "correlate") and "symbol" not in body)):
+                        raise FactorError(422, "FACTOR_INVALID", "请核对因子参数。")
+                    if tail == ["factors"]:
+                        return 200, factor_pool.create_single(body)
+                    if tail == ["factors", "composite"]:
+                        return 200, factor_pool.create_composite(body)
+                    if tail == ["factors", "validate"]:
+                        return 200, factor_pool.validate_factor(
+                            str(body.get("code") or ""),
+                            str(body.get("symbol") or "600000.SH"),
+                            horizon=body.get("horizon", 5),
+                        )
+                    if tail == ["factors", "correlate"]:
+                        return 200, factor_pool.correlation_matrix(
+                            body.get("codes") or [],
+                            str(body.get("symbol") or "600000.SH"),
+                        )
+                    if tail == ["factors", "delete"]:
+                        return 200, factor_pool.delete_factor(str(body.get("code") or ""))
+                    if tail == ["factors", "mine"]:
+                        return 200, factor_pool.mine_templates(
+                            symbol=body["symbol"], horizon=body.get("horizon", 5),
+                        )
+                    raise Problem(404, "NOT_FOUND", "没有此因子接口。")
+                except FactorError as exc:
+                    raise Problem(exc.status, exc.code, str(exc)) from None
+                except (TypeError, ValueError, ArithmeticError):
+                    raise Problem(422, "FACTOR_INVALID", "请核对因子参数。") from None
             if tail == ["ai-research"] and desktop_only:
                 try:
                     if method == "GET":
@@ -709,8 +766,9 @@ def make_handler(
                     raise Problem(400, "UNEXPECTED_QUERY", "实时接口不接受查询参数。")
                 body = self._read_json(strict=True)
                 action = body.get("action")
+                symbol_actions = {"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS | (RESEARCH_ACTIONS - {"a_sectors"})
                 if (not isinstance(action, str) or set(body) !=
-                        ({"action", "symbol"} if action in ({"a_quote", "a_daily", "a_baostock_daily"} | COMPANY_ACTIONS) else {"action", "account_id"} if action == "okx_balance" and "account_id" in body
+                        ({"action", "symbol"} if action in symbol_actions else {"action", "account_id"} if action == "okx_balance" and "account_id" in body
                          else {"action"})):
                     raise Problem(422, "LIVE_INVALID_ACTION", "没有这个只读查询。")
                 account_id = body.get("account_id")
@@ -720,7 +778,7 @@ def make_handler(
                         raise Problem(403, "CROSS_ORIGIN", "请在本机账户连接页操作。")
                     if not isinstance(account_id, str) or len(account_id) > 32 or not account_id:
                         raise Problem(422, "LIVE_INVALID_ACTION", "账户标识无效。")
-                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_spot_1m", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS)
+                public_market = action in ({"a_quote", "a_daily", "btc_spot", "btc_spot_1m", "btc_ticker", "btc_derivatives", "a_baostock_daily"} | COMPANY_ACTIONS | RESEARCH_ACTIONS)
                 if public_market:
                     self._op_ids.update(market_action=action, market_quality="failure")
                 try:
@@ -743,6 +801,7 @@ def make_handler(
                     return 200, result
                 except (LiveError, HiThinkError, OKXPublicError, OKXAccountError, BaoStockDailyError) as exc:
                     descriptions = {
+                        "PUBLIC_ASHARE_NOT_ENABLED": (403, "未授权或未启用 A 股公开备源。"),
                         "BAOSTOCK_DAILY_UNAVAILABLE": (404, "没有当前标的的 BaoStock 日线文件。"),
                         "BAOSTOCK_DAILY_STALE": (410, "本机 BaoStock 日线取数超过三天，请更新文件。"),
                         "BAOSTOCK_DAILY_INVALID": (422, "本机 BaoStock 文件未通过标的、日期或不复权口径校验。"),
