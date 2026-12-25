@@ -37,39 +37,84 @@ function verify(k,d){
 }
 const status=k=>{const e=cache.get(k)?.error;return e===429?t('来源限流','Rate limited'):e===403?t('来源未授权','Not authorized'):e?t('暂无可用数据','Data unavailable'):t('正在加载…','Loading…');};
 const prior=t(' · 上次成功值',' · Last successful');
+const sourceName=s=>({'HiThink Financial-API':t('同花顺','HiThink'),'Tencent Quote':t('腾讯行情','Tencent Quote'),
+ 'Sina Finance':t('新浪财经','Sina Finance'),Eastmoney:t('东方财富','Eastmoney'),OKX_PUBLIC:'OKX'}[s]||s||t('来源待确认','Source unconfirmed'));
+const compact=n=>new Intl.NumberFormat(document.documentElement.lang,{notation:'compact',maximumFractionDigits:2}).format(n);
+const sign=(n,p=2)=>n===null?'—':(n>0?'+':'')+fmt(n,p);
+const sourceTime=(isBtc,d)=>!d?.data?'':isBtc?t('快照 ','Snapshot ')+tm(d.data.ticker_generated_at):
+ d.data.provider_batch_at?t('批次 ','Batch ')+tm(d.data.provider_batch_at):t('接收 ','Received ')+tm(d.data.received_at);
+function marketRow(id){
+ const isBtc=id===btc,k=isBtc?'btc':'index',d=cache.get(k);
+ const item=d?.data?.items?.find(x=>x.thscode===id), quote=isBtc?d?.data:item?.status==='reported'?item:null;
+ const price=num(quote?.last_price),base=num(quote?.open_24h);
+ const delta=isBtc&&base>0&&price>0?100*(price/base-1):isBtc?null:num(quote?.price_change_ratio_pct);
+ const change=isBtc&&base>0&&price>0?price-base:isBtc?null:num(quote?.price_change);
+ const volume=num(isBtc?quote?.volume_24h_btc:quote?.volume),turnover=num(isBtc?quote?.turnover_24h_usdt:quote?.turnover);
+ const old=isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>=60000);
+ const state=d?.error&&d.data?t('上次成功','Last successful'):price===null?(d?.data?t('无有效报价','No valid quote'):status(k)):
+  old?t('已过时','Stale'):isBtc?t('现货快照','Spot snapshot'):t('指数快照','Index snapshot');
+ return {isBtc,k,d,quote,price,delta,change,volume,turnover,old,state,source:sourceName(isBtc?'OKX_PUBLIC':d?.data?.source),time:sourceTime(isBtc,d)};
+}
+function colour(node,delta){node.classList.toggle('is-up',delta>0);node.classList.toggle('is-down',delta<0);}
 function paint(part='all'){
  const w=mounts.get(node);if(!w||!node.isConnected)return;
  if(['all','index','btc'].includes(part)){
+  const prefs=window.BPDisplay.prefs;
   for(const id of ids){
-   const m=w.cards[id], isBtc=id===btc, k=isBtc?'btc':'index', d=cache.get(k);
-   m.button.setAttribute('aria-pressed',String(id===selected));
-   const item=d?.data?.items?.find(x=>x.thscode===id), quote=isBtc?d?.data:item?.status==='reported'?item:null;
-   const price=num(quote?.last_price), base=num(quote?.open_24h);
-   const delta=isBtc&&base>0&&price>0?100*(price/base-1):isBtc?null:num(quote?.price_change_ratio_pct);
-   m.price.textContent=price===null?'—':fmt(price)+(isBtc?' USDT':'');
-   m.delta.textContent=delta===null?(price===null?(d?.data?t('暂无报价','No quote'):status(k)):'—'):(delta>0?'+':'')+fmt(delta)+'%'+(isBtc?' · 24h':'');
-   m.delta.classList.toggle('is-up',delta>0);m.delta.classList.toggle('is-down',delta<0);
-   const prefs=window.BPDisplay.prefs, volume=num(isBtc?quote?.volume_24h_btc:quote?.volume), turnover=num(isBtc?quote?.turnover_24h_usdt:quote?.turnover);
-   m.amounts.hidden=!(prefs.volume||prefs.turnover);
-   m.amounts.textContent=[prefs.volume?t('量 ','Vol ')+(volume===null?'—':fmt(volume,2)+' '+(isBtc?'BTC':t('股','shares'))):'',prefs.turnover?t('额 ','Turnover ')+(turnover===null?'—':fmt(turnover,2)+' '+(isBtc?'USDT':'CNY')):''].filter(Boolean).join(' · ');
-   m.detail.textContent=(isBtc?'OKX':d?.data?.source??t('指数','Index'))+(d?.data?' · '+(isBtc?tm(d.data.ticker_generated_at):d.data.provider_batch_at?t('批次 ','Batch ')+tm(d.data.provider_batch_at):t('接收 ','Received ')+tm(d.data.received_at)):'')+(d?.error&&d.data?prior:'')+(isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>90000)?t(' · 已过时',' · Stale'):'')+(isBtc&&quote?.market_alert_check==='unavailable'?t(' · 提醒检查失败',' · Alert evaluation unavailable'):'');
+   const m=w.cards[id],r=marketRow(id);
+   m.button.setAttribute('aria-pressed',String(id===selected&&!r.isBtc));
+   m.row.dataset.selected=String(id===selected&&!r.isBtc);
+   m.price.textContent=r.price===null?'—':fmt(r.price)+(r.isBtc?' USDT':'');
+   m.delta.textContent=r.delta===null?'—':sign(r.delta)+'%'+(r.isBtc?' · 24h':'');
+   colour(m.delta,r.delta);
+   m.status.textContent=r.state;
+   m.detail.textContent=r.d?.data?r.source+' · '+r.time:'';
+   m.detail.title=m.detail.textContent;
+   m.volume.hidden=!prefs.volume;m.turnover.hidden=!prefs.turnover;
+   m.volume.textContent=r.volume===null?'—':compact(r.volume)+' '+(r.isBtc?'BTC':t('股','shares'));
+   m.volume.title=r.volume===null?'':fmt(r.volume,6)+' '+(r.isBtc?'BTC':t('股','shares'));
+   m.turnover.textContent=r.turnover===null?'—':compact(r.turnover)+' '+(r.isBtc?'USDT':'CNY');
+   m.turnover.title=r.turnover===null?'':fmt(r.turnover,6)+' '+(r.isBtc?'USDT':'CNY');
+   if(r.isBtc&&r.quote?.market_alert_check==='unavailable')m.status.textContent+=' · '+t('提醒检查失败','Alert evaluation unavailable');
   }
+  w.volHead.hidden=!prefs.volume;w.turnHead.hidden=!prefs.turnover;
+  const r=marketRow(selected),n=names[selected][0];
+  w.summaryName.textContent=n+' · '+selected;
+  w.summaryPrice.textContent=r.price===null?'—':fmt(r.price);
+  w.summaryDelta.textContent=r.delta===null?'—':sign(r.delta)+'%'+(r.change===null?'':'  ·  '+sign(r.change));
+  colour(w.summaryDelta,r.delta);
+  w.summaryStatus.textContent=r.state;
+  w.summaryTime.textContent=r.d?.data?r.source+' · '+r.time:'';
+  w.summaryVolume.hidden=!prefs.volume;w.summaryTurnover.hidden=!prefs.turnover;
+  w.summaryVolume.textContent=t('成交量 ','Volume ')+(r.volume===null?'—':fmt(r.volume,2)+' '+t('股','shares'));
+  w.summaryTurnover.textContent=t('成交额 ','Turnover ')+(r.turnover===null?'—':fmt(r.turnover,2)+' CNY');
  }
  if(part==='all'||part==='macro'){
   const src=cache.get('macro');
-  for(const [id,[,,unit]] of Object.entries(macro)){
-   const item=src?.data?.series.find(x=>x.id===id), m=w.stats[id];
+  for(const [id,[, ,unit]] of Object.entries(macro)){
+   const item=src?.data?.series.find(x=>x.id===id),m=w.stats[id];
    const n=item&&['available','stale'].includes(item.status)&&day(item.observation_date)?num(item.value):null;
    m.price.textContent=n===null?'—':fmt(n,4)+(unit==='%'?'%':'');
-   m.detail.textContent=n===null?(src?.data?t('暂无观测','No observation'):status('macro')):(unit==='%'?'':unit+' · ')+t('观测 ','Observed ')+item.observation_date+(day(item.release_date)?t(' · 发布 ',' · Released ')+item.release_date:'')+(item.status==='stale'?t(' · 较早',' · Older'):'')+(src?.error?prior:'');
+   m.unit.textContent=unit==='%'?'%':unit;
+   m.observed.textContent=n===null?'—':item.observation_date;
+   m.released.textContent=day(item?.release_date)?item.release_date:'—';
+   m.detail.textContent=n===null?(src?.data?t('暂无观测','No observation'):status('macro')):
+    (src?.error?t('上次成功','Last successful'):item.status==='stale'?t('较早观测','Older observation'):t('已返回','Reported'));
   }
  }
  if(part==='all'||part==='daily:'+selected){
-  w.plot.hidden=selected===btc;if(selected===btc){w.plot.replaceChildren();return;}
-  const k='daily:'+selected, d=cache.get(k), close=d?.data?.rows.at(-1);
-  w.plot.replaceChildren(el('h3',names[selected][0]+t(' · 日线',' · Daily bars')));
-  w.plot.append(el('p',close?t('最近收盘 ','Last close ')+close.t+' · '+fmt(+close.c)+' · '+d.data.source+(d.error?prior:''):d?.data?t('无可用日线','No bars'):cache.get('index')?.error?status('index'):status(k),'sub'));
-  if(close&&window.BPMarketChart){const chart=el('div');chart.innerHTML=window.BPMarketChart.render(d.data.rows,{btc:false,calendar:d.data.calendar,volumeUnit:null,turnoverUnit:null});w.plot.append(chart);}
+  const k='daily:'+selected,d=cache.get(k),close=d?.data?.rows.at(-1);
+  w.plot.replaceChildren();
+  const bar=el('div',undefined,'bp-terminal-plot-heading');
+  bar.append(el('h3',names[selected][0]+t(' · 日K',' · Daily bars')),el('span',t('已结束交易日','Closed sessions'),'bp-terminal-mode'));
+  w.plot.append(bar,el('p',close?t('最近收盘 ','Last close ')+close.t+' · '+fmt(+close.c)+' · '+sourceName(d.data.source)+(d.error?prior:''):
+   d?.data?t('无可用日线','No bars'):cache.get('index')?.error?status('index'):status(k),'sub bp-terminal-plot-source'));
+  if(close&&window.BPMarketChart){
+   const chart=el('div');chart.innerHTML=window.BPMarketChart.render(d.data.rows,{btc:false,calendar:d.data.calendar,volumeUnit:null,turnoverUnit:null,terminal:true});w.plot.append(chart);
+  }else{
+   const empty=el('p',t('等待已确认的日线数据，缺失时不绘制模拟走势。','Waiting for confirmed daily bars. Missing data never becomes a simulated chart.'),'bp-terminal-chart-empty');
+   w.plot.append(empty);
+  }
  }
 }
 const visible=()=>!!node?.isConnected&&!document.hidden;
@@ -122,24 +167,56 @@ function cycle(){
 }
 const active=()=>node?.closest('[data-page-sections]')?.querySelector('[data-section-tab][aria-selected=true]')?.dataset.sectionTab;
 function mount(root){
- const grid=el('div',undefined,'bp-board-grid'), cards={}, stats={}, plot=el('section',undefined,'bp-board-plot');
- plot.setAttribute('aria-live','polite');
+ const cards={},stats={};
+ const table=el('table',undefined,'bp-terminal-quote-table');
+ table.setAttribute('aria-label',t('指数与现货报价','Index and spot quotes'));
+ const head=el('thead'),headers=el('tr');
+ const labels=[t('市场 / 标的','Market / instrument'),t('最新价','Last'),t('涨跌幅','Change'),t('成交量','Volume'),t('成交额','Turnover'),t('状态 / 来源','Status / source')];
+ const th=labels.map((label,i)=>{const c=el('th',label,i>0&&i<5?'bp-terminal-num':'');c.scope='col';headers.append(c);return c;});
+ th[3].classList.add('bp-terminal-optional');th[4].classList.add('bp-terminal-optional');th[5].classList.add('bp-terminal-source-col');
+ head.append(headers);table.append(head);
+ const list=el('tbody');
  for(const id of ids){
-  const button=el('button',undefined,'bp-board-card');button.type='button';if(id===btc)button.dataset.boardBtc='';else button.dataset.boardIndex=id;
-  const price=el('strong','—'),delta=el('span',undefined,'bp-board-delta'),detail=el('small'),amounts=el('small');
-  button.append(el('span',id===btc?'BTC/USDT':names[id][0],'bp-board-name'),price,delta,amounts,detail);grid.append(button);
-  button.addEventListener('click',()=>{selected=id;paint();if(id===btc)document.dispatchEvent(new CustomEvent('bp:market-select-btc'));else cycle();});
-  cards[id]={button,price,delta,detail,amounts};
+  const row=el('tr'),isBtc=id===btc,nameCell=el('th'),button=el('button',undefined,'bp-board-symbol');
+  nameCell.scope='row';button.type='button';if(isBtc){button.dataset.boardBtc='';button.setAttribute('aria-label',t('查看 BTC/USDT 现货','Open BTC/USDT spot quotes'));}else button.dataset.boardIndex=id;
+  const code=el('small',isBtc?t('OKX 现货 · 24h','OKX spot · 24h'):id);
+  button.append(el('span',isBtc?'BTC/USDT':names[id][0],'bp-board-name'),code);
+  const price=el('td','—','bp-terminal-num bp-board-last'),delta=el('td','—','bp-terminal-num bp-board-delta');
+  const volume=el('td','—','bp-terminal-num bp-terminal-optional'),turnover=el('td','—','bp-terminal-num bp-terminal-optional');
+  const provenance=el('td',undefined,'bp-terminal-source-col'),status=el('span',undefined,'bp-terminal-source-state'),detail=el('small',undefined,'bp-terminal-source-time');
+  provenance.append(status,detail);nameCell.append(button);row.append(nameCell,price,delta,volume,turnover,provenance);list.append(row);
+  button.addEventListener('click',()=>{if(isBtc){document.dispatchEvent(new CustomEvent('bp:market-select-btc'));return;}selected=id;paint();cycle();});
+  row.addEventListener('click',e=>{if(!e.target.closest('button'))button.click();});
+  cards[id]={row,button,price,delta,volume,turnover,status,detail};
  }
- const mg=el('div',undefined,'bp-board-grid bp-board-macro');
+ table.append(list);
+ const quotePanel=el('section',undefined,'bp-terminal-panel bp-terminal-market-list'),quoteHead=el('div',undefined,'bp-terminal-panel-heading');
+ quoteHead.append(el('h2',t('市场横截面','Market snapshot')),el('span',t('非逐笔 · 独立比较基准','Not tick-by-tick · independent baselines'),'bp-terminal-mode'));
+ quotePanel.append(quoteHead,table);
+ const chartPanel=el('section',undefined,'bp-terminal-panel bp-terminal-chart-panel');
+ const summary=el('div',undefined,'bp-terminal-summary'),primary=el('div'),meta=el('div',undefined,'bp-terminal-summary-meta');
+ const summaryName=el('h2'),summaryPrice=el('strong','—'),summaryDelta=el('span','—','bp-board-delta'),summaryStatus=el('span',undefined,'bp-terminal-tag');
+ const price=el('div',undefined,'bp-terminal-hero-price');price.append(summaryPrice,el('span',t('点','pts'),'bp-terminal-unit'),summaryDelta);
+ primary.append(summaryName,price);const summaryTime=el('p',undefined,'sub'),summaryVolume=el('span'),summaryTurnover=el('span');
+ const metrics=el('div',undefined,'bp-terminal-summary-metrics');metrics.append(summaryVolume,summaryTurnover);
+ meta.append(summaryStatus,summaryTime,metrics);summary.append(primary,meta);
+ const plot=el('section',undefined,'bp-board-plot');chartPanel.append(summary,plot);
+ const macroTable=el('table',undefined,'bp-terminal-macro-table');
+ macroTable.setAttribute('aria-label',t('全球宏观观察','Global macro observations'));
+ const mh=el('thead'),mr=el('tr');for(const label of [t('指标','Indicator'),t('最新观测','Latest observation'),t('单位','Unit'),t('观察日','Observed'),t('发布日期','Released'),t('状态','Status')]){const col=el('th',label);col.scope='col';mr.append(col);}mh.append(mr);macroTable.append(mh);
+ const mb=el('tbody'),macroLabels=[t('最新观测','Latest observation'),t('单位','Unit'),t('观察日','Observed'),t('发布日期','Released'),t('状态','Status')];
  for(const [id,[name,,,url]] of Object.entries(macro)){
-  const card=el('article',undefined,'bp-board-card'),link=el('a',name,'bp-board-name'),price=el('strong','—'),detail=el('small');link.href=url;link.target='_blank';link.rel='noopener noreferrer';card.append(link,price,detail);mg.append(card);stats[id]={price,detail};
+  const row=el('tr'),title=el('th'),link=el('a',name,'bp-board-name');title.scope='row';link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+  title.append(link);const price=el('td','—','bp-terminal-num'),unit=el('td'),observed=el('td','—'),released=el('td','—'),detail=el('td');
+  [price,unit,observed,released,detail].forEach((cell,i)=>cell.dataset.label=macroLabels[i]);
+  row.append(title,price,unit,observed,released,detail);mb.append(row);stats[id]={price,unit,observed,released,detail};
  }
- root.classList.add('bp-market-board');root.append(el('h2',t('市场概览','Market overview')),el('p',t('进入即加载。A 股为已配置来源快照，BTC 为 OKX 现货快照；均非逐笔实时。','Loads automatically. Index snapshots and OKX spot snapshots are not live trade ticks.'),'sub'),grid,plot);
+ macroTable.append(mb);
+ root.classList.add('bp-market-board','bp-terminal-overview');root.append(quotePanel,chartPanel);
  const data=root.closest('[data-page-sections]')?.querySelector('[data-market-macro]');
  data?.classList.add('bp-market-board');
- data?.append(el('h2',t('全球宏观背景','Global macro context')),el('p',t('日度数据，非即时汇率；各指标观测日期可能不同。','Daily data, not live FX. Observation dates may differ.'),'sub'),mg);
- mounts.set(root,{cards,stats,plot});
+ if(data){const panel=el('section',undefined,'bp-terminal-panel'),header=el('div',undefined,'bp-terminal-panel-heading');header.append(el('h2',t('全球宏观观察','Global macro observations')),el('span',t('日度 · 非即时汇率','Daily · not live FX'),'bp-terminal-mode'));panel.append(header,macroTable);data.append(panel);}
+ mounts.set(root,{cards,stats,plot,volHead:th[3],turnHead:th[4],summaryName,summaryPrice,summaryDelta,summaryStatus,summaryTime,summaryVolume,summaryTurnover});
 }
 function pause(){clearTimeout(timer);for(const c of requests.values())c.abort();requests.clear();}
 function scan(){

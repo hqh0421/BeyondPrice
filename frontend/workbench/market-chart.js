@@ -29,17 +29,19 @@
   const svg=surface.querySelector('svg'), m=svg.getScreenCTM();
   if(!m)return;
   const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
-  if(p.x<12||p.x>592||p.y<0||p.y>165)return;
+  const end=Number(surface.dataset.plotEnd)||592;
+  if(p.x<12||p.x>end||p.y<0||p.y>(svg.viewBox?.baseVal?.height??167)-2)return;
   const n=surface.querySelectorAll('[data-chart-point]').length;
-  show(surface,Math.min(n-1,Math.floor((p.x-12)*n/580)));
+  show(surface,Math.min(n-1,Math.floor((p.x-12)*n/(end-12))));
  },{passive:true});
  document.addEventListener('pointerup',e=>{
   const surface=surfaceOf(e);if(!surface||e.pointerType!=='touch')return;
   const svg=surface.querySelector('svg'), m=svg.getScreenCTM();if(!m)return;
   const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
-  if(p.x<12||p.x>592||p.y<0||p.y>165)return;
+  const end=Number(surface.dataset.plotEnd)||592;
+  if(p.x<12||p.x>end||p.y<0||p.y>(svg.viewBox?.baseVal?.height??167)-2)return;
   const n=surface.querySelectorAll('[data-chart-point]').length;
-  show(surface,Math.min(n-1,Math.floor((p.x-12)*n/580)));
+  show(surface,Math.min(n-1,Math.floor((p.x-12)*n/(end-12))));
  },{passive:true});
  document.addEventListener('pointerout',e=>{
   const surface=surfaceOf(e);
@@ -67,10 +69,11 @@
   if(calendar&&(calendar.unexpected.includes(a.t)||calendar.unexpected.includes(b.t)||calendar.missing.some(day=>a.t<day&&day<b.t)))return true;
   return !calendar?.complete&&interval(a,b)!==86400000;
  }
- function render(rows,{btc=false,calendar=null,volumeUnit=null,turnoverUnit=null,barMs=3600000}={}){
+ function render(rows,{btc=false,calendar=null,volumeUnit=null,turnoverUnit=null,barMs=3600000,terminal=false}={}){
   const xrows=rows.filter(r=>r&&positive(r.c)&&Number.isFinite(Date.parse(r.t))).slice(btc&&barMs===60000?-120:-30);
   if(!xrows.length)return '';
-  const p=d.prefs, candle=p.chart==='candles', W=686, X1=12, X2=592, top=10, bottom=144;
+  const compact=terminal&&window.matchMedia?.('(max-width: 700px)').matches;
+  const p=d.prefs, candle=p.chart==='candles', W=terminal?(compact?460:900):686, X1=12, X2=W-(compact?83:94), top=10, bottom=terminal?(compact?192:168):144, height=bottom+23;
   const cols=xrows.length, dx=(X2-X1)/Math.max(1,cols);
   const point=i=>X1+dx*(i+.5);
   const full=r=>[r.o,r.h,r.l,r.c].every(positive)&&+r.l<=Math.min(+r.o,+r.c)&&+r.h>=Math.max(+r.o,+r.c);
@@ -78,7 +81,7 @@
   const lo=Math.min(...prices),hi=Math.max(...prices), delta=(hi-lo)||Math.max(hi*.01,1e-8), min=lo-delta*.04,max=hi+delta*.04;
   const y=n=>(bottom-(n-min)/(max-min)*(bottom-top)).toFixed(2);
   const x=i=>point(i).toFixed(2);
-  const grid=[0,.5,1].map(v=>{const yy=(top+v*(bottom-top)).toFixed(2);return '<line class="official-grid" x1="'+X1+'" x2="'+X2+'" y1="'+yy+'" y2="'+yy+'"/><text x="'+(X2+7)+'" y="'+(Number(yy)+4)+'">'+f(max-v*(max-min))+'</text>';}).join('');
+  const grid=(terminal?[0,.25,.5,.75,1]:[0,.5,1]).map(v=>{const yy=(top+v*(bottom-top)).toFixed(2);return '<line class="official-grid" x1="'+X1+'" x2="'+X2+'" y1="'+yy+'" y2="'+yy+'"/><text x="'+(X2+7)+'" y="'+(Number(yy)+4)+'">'+f(max-v*(max-min))+'</text>';}).join('');
   const segments=[];xrows.forEach((r,i)=>{if(breaks(xrows[i-1],r,btc,calendar,barMs))segments.push([]);segments.at(-1).push([r,i]);});
   const plot=(pts,cls)=>pts.length===1?'<circle class="'+cls+'" cx="'+pts[0][0]+'" cy="'+pts[0][1]+'" r="2.5"/>': '<polyline class="'+cls+'" fill="none" vector-effect="non-scaling-stroke" points="'+pts.map(v=>v.join(',')).join(' ')+'"/>';
   const polarity=r=>!full(r)||Number(r.o)===Number(r.c)?'flat':Number(r.c)>Number(r.o)?'up':'down';
@@ -119,12 +122,12 @@
    const anchor=all.length===1?'middle':j===0?'start':j===all.length-1?'end':'middle';
    const position=anchor==='start'?X1:anchor==='end'?X2:x(i);
    const label=btc?axisTime.format(new Date(xrows[i].t)):dayText(xrows[i].t);
-   return '<text x="'+position+'" y="162" text-anchor="'+anchor+'">'+esc(label)+'</text>';
+   return '<text x="'+position+'" y="'+(bottom+18)+'" text-anchor="'+anchor+'">'+esc(label)+'</text>';
   }).join('');
   const cursor='<g class="bp-chart-crosshair" data-chart-crosshair visibility="hidden" aria-hidden="true"><line y1="'+top+'" y2="'+bottom+'"/><line x1="'+X1+'" x2="'+X2+'"/><circle r="3"/></g>';
   const help=t('行情图。用方向键查看前后一根，Home 和 End 跳到首尾。','Market chart. Use arrow keys to inspect bars, Home and End to jump to the edges.');
   return '<figure class="bp-market-figure" data-chart-type="'+p.chart+'"><figcaption class="bp-chart-caption"><strong>'+title+'</strong>'+enabled.map(n=>'<span>'+n+'</span>').join('')+'</figcaption>'+readout+
-   '<div class="bp-chart-interaction" data-market-interaction data-chart-index="'+(cols-1)+'" tabindex="0" role="group" aria-label="'+esc(help)+'"><svg class="official-chart bp-price-chart" viewBox="0 0 '+W+' 167" role="img" aria-label="'+title+'">'+grid+primary+averages+labels+markers+cursor+'</svg></div>'+
+   '<div class="bp-chart-interaction" data-market-interaction data-plot-end="'+X2+'" data-chart-index="'+(cols-1)+'" tabindex="0" role="group" aria-label="'+esc(help)+'"><svg class="official-chart bp-price-chart" viewBox="0 0 '+W+' '+height+'" role="img" aria-label="'+title+'">'+grid+primary+averages+labels+markers+cursor+'</svg></div>'+
    (candle&&!primary?'<p class="sub">'+t('当前来源未返回完整开高低收，本图没有生成蜡烛。','The source did not return complete OHLC data. No candles drawn.')+'</p>':'')+
    (unavailable.length?'<p class="sub bp-ma-unavailable">'+unavailable.join(', ')+t('：连续历史不足。',': insufficient contiguous history.')+'</p>':'')+
    vol(p.volume,'q',t('成交量','Volume'),volumeUnit)+vol(p.turnover,'a',t('成交额','Turnover'),turnoverUnit)+'</figure>';
