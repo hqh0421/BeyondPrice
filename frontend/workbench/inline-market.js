@@ -484,6 +484,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  function quoteTop(title,price,unit,state,change=''){
   return '<header class="bp-quote-top"><div><h2>'+esc(title)+'</h2><p class="bp-quote-price"><strong>'+esc(quoteNumber(price))+'</strong>'+(price===null?'':' <span>'+esc(unit)+'</span>')+change+'</p></div><span class="bp-quote-state">'+esc(state)+'</span></header>';
  }
+ function alertCheck(q){return q?.market_alert_check==="unavailable"?'<p class="sub" role="status">'+t("本次行情已取得，但提醒规则检查失败。","Quote received; alert evaluation unavailable.")+'</p>':"";}
  function stockQuote(q,v,rs){
   const price=q?.quote_state==='reported'?marketValue(q.last_price,Number.MIN_VALUE):null;
   const hasQuote=price!==null, galaxy=q?.source==='Galaxy AmazingData';
@@ -503,7 +504,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     galaxy?t('盘中快照，不是逐笔行情。','Intraday snapshot, not tick-by-tick data.'):
     t('提供商批次不是个股报价时间。','The provider batch timestamp is not the instrument quote timestamp.');
   return '<section class="pro-card bp-quote bp-quote-professional">'+quoteTop(t('A 股报价','A-share quote'),price,'CNY',state)+
-   (q?label(q):'')+'<p class="sub">'+warning+' '+t('当前快照不提供可核验的当日涨跌、盘中开高低和盘口。','This snapshot does not provide verified session change, intraday OHLC or market depth.')+'</p>'+daily+'</section>';
+   (q?label(q):'')+'<p class="sub">'+warning+' '+t('当前快照不提供可核验的当日涨跌、盘中开高低和盘口。','This snapshot does not provide verified session change, intraday OHLC or market depth.')+'</p>'+alertCheck(q)+daily+'</section>';
  }
  function spotQuote(ticker){
   const price=marketValue(ticker.last_price,Number.MIN_VALUE), open=marketValue(ticker.open_24h,Number.MIN_VALUE);
@@ -523,7 +524,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     ...(prefs.volume?[[t('成交量','Volume'),marketValue(ticker.volume_24h_btc),'BTC']]:[]),
     ...(prefs.turnover?[[t('成交额','Turnover'),marketValue(ticker.turnover_24h_usdt),'USDT']]:[])
    ])+'<p class="sub">'+t('24 小时涨跌相对滚动开盘价，不是自然日涨跌；快照不等于逐笔成交或已闭合 K 线。',
-     '24h change is relative to the rolling open, not a calendar-day change. A snapshot is not a tick feed or a closed candle.')+'</p></section>';
+     '24h change is relative to the rolling open, not a calendar-day change. A snapshot is not a tick feed or a closed candle.')+'</p>'+alertCheck(ticker)+'</section>';
  }
  function paint(){
   const out=body.querySelector('#official-output');if(!out)return;

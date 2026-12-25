@@ -52,7 +52,7 @@ function paint(part='all'){
    const prefs=window.BPDisplay.prefs, volume=num(isBtc?quote?.volume_24h_btc:quote?.volume), turnover=num(isBtc?quote?.turnover_24h_usdt:quote?.turnover);
    m.amounts.hidden=!(prefs.volume||prefs.turnover);
    m.amounts.textContent=[prefs.volume?t('量 ','Vol ')+(volume===null?'—':fmt(volume,2)+' '+(isBtc?'BTC':t('股','shares'))):'',prefs.turnover?t('额 ','Turnover ')+(turnover===null?'—':fmt(turnover,2)+' '+(isBtc?'USDT':'CNY')):''].filter(Boolean).join(' · ');
-   m.detail.textContent=(isBtc?'OKX':d?.data?.source??t('指数','Index'))+(d?.data?' · '+(isBtc?tm(d.data.ticker_generated_at):d.data.provider_batch_at?t('批次 ','Batch ')+tm(d.data.provider_batch_at):t('接收 ','Received ')+tm(d.data.received_at)):'')+(d?.error&&d.data?prior:'')+(isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>90000)?t(' · 已过时',' · Stale'):'');
+   m.detail.textContent=(isBtc?'OKX':d?.data?.source??t('指数','Index'))+(d?.data?' · '+(isBtc?tm(d.data.ticker_generated_at):d.data.provider_batch_at?t('批次 ','Batch ')+tm(d.data.provider_batch_at):t('接收 ','Received ')+tm(d.data.received_at)):'')+(d?.error&&d.data?prior:'')+(isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>90000)?t(' · 已过时',' · Stale'):'')+(isBtc&&quote?.market_alert_check==='unavailable'?t(' · 提醒检查失败',' · Alert evaluation unavailable'):'');
   }
  }
  if(part==='all'||part==='macro'){

@@ -9,6 +9,7 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import BoundedSemaphore, Event, Thread
 import re
+import sqlite3
 import sys
 from time import perf_counter_ns
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -34,6 +35,7 @@ from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
 from .notifications import Notifications, NotificationError
+from .market_alerts import MarketAlerts, MarketAlertError
 from .credential_vault import VaultError
 from .ai_research import AiResearch, ResearchProblem
 from .factor_pool import FactorPool, FactorError
@@ -75,7 +77,7 @@ DESKTOP_ASSETS = frozenset(
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js", "notification-settings.js",
+        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js", "notification-settings.js", "market-alert-settings.js",
     )
 )
 
@@ -117,6 +119,7 @@ def make_handler(
     voice_ingest = BoundedSemaphore(1)
     research_streams = BoundedSemaphore(4)
     workspace = Workspace(repo.path)
+    market_alerts = MarketAlerts(notifications, workspace) if desktop_only else None
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
     cache = AccountCache(live, ledger, ledger_oauth) if desktop_only else None
@@ -177,7 +180,7 @@ def make_handler(
                 if path.startswith("/api/"):
                     if (path == "/api/v1/local-data" or path.startswith("/api/v1/local-data/")) and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "本机资料接口不接受查询参数。")
-                    if path.rstrip("/") == "/api/v1/notifications" and uri.query:
+                    if path.rstrip("/") in {"/api/v1/notifications", "/api/v1/market-alerts"} and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "Notifications do not accept query parameters.")
                     if path.rstrip("/") == "/api/v1/workspace" and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "Workspace does not accept query parameters.")
@@ -345,7 +348,7 @@ def make_handler(
                     return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["notifications"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["notifications"], ["market-alerts"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -593,11 +596,12 @@ def make_handler(
                     raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
                 except ResearchProblem as exc:
                     raise Problem(exc.status, exc.code, "未生成投研报告。") from None
-            if tail == ["notifications"] and desktop_only:
+            if tail in (["notifications"], ["market-alerts"]) and desktop_only:
+                service = notifications if tail[0] == "notifications" else market_alerts
                 if qs or self.headers.get_all("X-BP-Local", []) != ["1"]:
                     raise Problem(403, "LOCAL_ONLY", "Notifications require the local workbench.")
                 if method == "GET":
-                    return 200, notifications.status()
+                    return 200, service.status()
                 if method != "POST":
                     raise Problem(405, "METHOD_NOT_ALLOWED", "Notifications support GET and POST.")
                 if self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host', '').lower()}":
@@ -608,10 +612,10 @@ def make_handler(
                 try:
                     self.connection.settimeout(5)
                     body = self._read_json(max_bytes=2048, strict=True)
-                    return 200, notifications.apply(body)
+                    return 200, service.apply(body)
                 except TimeoutError:
                     raise Problem(408, "INVALID_BODY", "Notification request timed out.") from None
-                except NotificationError as exc:
+                except (NotificationError, MarketAlertError) as exc:
                     raise Problem(exc.status, exc.code, "Notification settings not changed.") from None
                 except VaultError:
                     raise Problem(409, "IM_VAULT_LOCKED", "Notification credentials unavailable.") from None
@@ -634,7 +638,14 @@ def make_handler(
                     body = self._read_json(max_bytes=2 * WORKSPACE_BYTES, strict=True)
                     if body.keys() != {"version", "changes"} or type(body["version"]) is not int or body["version"] != 1:
                         raise WorkspaceInvalid()
-                    return 200, workspace.write(body["changes"])
+                    result = workspace.write(body["changes"])
+                    if market_alerts is not None and "watch" in body["changes"]:
+                        try:
+                            market_alerts.reconcile_watch(set(result["sections"]["watch"]["value"]["symbols"]))
+                        except (sqlite3.Error, ValueError):
+                            # Watchlist remains saved; dispatch and evaluation recheck membership.
+                            pass
+                    return 200, result
                 except TimeoutError:
                     raise Problem(408, "INVALID_BODY", "Workspace request timed out.") from None
                 except WorkspaceInvalid:
@@ -831,6 +842,14 @@ def make_handler(
                                             market_source=result.get("source"),
                                             market_switch_reason=(result.get("fallback_reason")
                                                                   if quality == "standby" else None))
+                    if market_alerts is not None and action in {"a_quote", "btc_ticker"} and (
+                        self.headers.get("Origin", "").lower() == f"http://{self.headers.get('Host', '').lower()}"
+                    ):
+                        try:
+                            market_alerts.observe(action, body.get("symbol"), result)
+                        except (sqlite3.Error, ValueError, TypeError):
+                            # Optional alert evaluation cannot discard an authorized quote.
+                            result = {**result, "market_alert_check": "unavailable"}
                     return 200, result
                 except (LiveError, HiThinkError, OKXPublicError, OKXAccountError, BaoStockDailyError) as exc:
                     descriptions = {

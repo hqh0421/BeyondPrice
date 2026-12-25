@@ -70,6 +70,7 @@
 !frontend/workbench/display-preferences.js
 !frontend/workbench/model-settings.js
 !frontend/workbench/notification-settings.js
+!frontend/workbench/market-alert-settings.js
 !frontend/workbench/model-settings.css
 !frontend/workbench/hithink-ledger.js
 !app/beyondprice/data/global_context.py
@@ -82,3 +83,4 @@
 !app/beyondprice/account_cache.py
 !app/beyondprice/credential_vault.py
 !app/beyondprice/notifications.py
+!app/beyondprice/market_alerts.py

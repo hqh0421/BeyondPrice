@@ -26,6 +26,7 @@ CHANNELS = {
     "wecom": ("qyapi.weixin.qq.com", r"/cgi-bin/webhook/send\?key=[A-Za-z0-9_-]{8,160}"),
 }
 MESSAGES = {
+    "market_threshold": "BeyondPrice / 价格之外：一项自选公开行情达到本机设定的阈值，请回到本机查看。A public-market threshold was met. Open your local workspace.",
     "test": "BeyondPrice / 价格之外：IM 通道测试 · Notification test.",
     "research_completed": "BeyondPrice / 价格之外：一项投研已完成，请回到本机查看。Research complete. Open your local workspace.",
 }
@@ -190,6 +191,7 @@ class Notifications:
         self.stop = Event()
         self.wake = Event()
         self._thread = None
+        self.market_alerts = None
         with closing(self._db()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS im_channels (
@@ -231,6 +233,12 @@ class Notifications:
                 if key in CHANNELS:
                     channels[key] = {"channel": key, "configured": True, "version": version,
                                      "enabled": bool(enabled), "tested": bool(tested)}
+            if self.market_alerts is not None:
+                active = {key for key, in db.execute("SELECT DISTINCT a.channel FROM market_alert_channels a "
+                                                    "JOIN market_alert_rules r ON r.id=a.rule_id AND r.version=a.rule_version AND r.enabled=1 "
+                                                    "JOIN im_channels c ON c.channel=a.channel AND c.version=a.channel_version AND c.tested=1")}
+                for key, item in channels.items():
+                    item["market_subscribed"] = key in active
             history = [{"channel": channel, "event": event, "state": state,
                         "created_at": stamp(created), "updated_at": stamp(updated)}
                        for channel, event, state, created, updated in db.execute(
@@ -308,6 +316,8 @@ class Notifications:
                     self.vault.unseal(self._binding(channel, version), existing[3])
                     if not self._enqueue(db, channel, event_id, version, "test", now):
                         raise NotificationError(429, "IM_QUEUE_FULL")
+            if action in {"save", "delete", "disable"} and self.market_alerts is not None:
+                self.market_alerts.revoke_channel(db, channel, now)
         self.wake.set()
         return self.status()
 
@@ -350,6 +360,8 @@ class Notifications:
             db.execute("UPDATE im_deliveries SET state='uncertain',updated=? WHERE state='sending' AND updated<?", (now, now-30))
             db.execute("DELETE FROM im_deliveries WHERE rowid IN (SELECT rowid FROM im_deliveries "
                        "WHERE state NOT IN ('queued','sending') ORDER BY created DESC,rowid DESC LIMIT -1 OFFSET ?)", (MAX_HISTORY,))
+            if self.market_alerts is not None:
+                self.market_alerts.prune(db)
             row = db.execute("SELECT d.channel,d.event_id,d.version,d.event,c.version,c.enabled,c.sealed FROM im_deliveries d "
                              "LEFT JOIN im_channels c ON c.channel=d.channel WHERE d.state='queued' "
                              "AND NOT EXISTS(SELECT 1 FROM im_deliveries recent WHERE recent.channel=d.channel "
@@ -358,8 +370,13 @@ class Notifications:
             if not row:
                 return None
             channel, event_id, version, event, current, enabled, sealed = row
-            eligible = channel in CHANNELS and current == version and (event == "test" or enabled)
-            state = "sending" if eligible else "canceled"
+            state = "canceled"
+            if channel in CHANNELS and current == version:
+                if event == "market_threshold" and self.market_alerts is not None:
+                    state = self.market_alerts.dispatch_state(db, channel, event_id, version, now)
+                elif event == "test" or (event == "research_completed" and enabled):
+                    state = "sending"
+            eligible = state == "sending"
             db.execute("UPDATE im_deliveries SET state=?,updated=? WHERE channel=? AND event_id=?", (state, now, channel, event_id))
             if eligible:
                 return channel, event_id, version, event, sealed

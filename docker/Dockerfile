@@ -9,7 +9,7 @@ RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/beyondprice /var/log/beyondpri
 
 COPY LICENSE docker/entrypoint.py ./
 COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py app/beyondprice/operations.py app/beyondprice/live.py app/beyondprice/model_settings.py app/beyondprice/workspace.py ./app/beyondprice/
-COPY app/beyondprice/account_cache.py app/beyondprice/credential_vault.py app/beyondprice/notifications.py ./app/beyondprice/
+COPY app/beyondprice/account_cache.py app/beyondprice/credential_vault.py app/beyondprice/notifications.py app/beyondprice/market_alerts.py ./app/beyondprice/
 COPY app/beyondprice/ai_research.py app/beyondprice/factor_pool.py ./app/beyondprice/
 COPY app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py app/beyondprice/ai_macro_tools.py ./app/beyondprice/
 COPY app/beyondprice/ai_attachments.py ./app/beyondprice/
@@ -19,7 +19,7 @@ COPY app/beyondprice/data/__init__.py app/beyondprice/data/catalog.py app/beyond
 COPY app/beyondprice/jobs/__init__.py ./app/beyondprice/jobs/
 COPY app/beyondprice/research/__init__.py ./app/beyondprice/research/
 
-COPY frontend/workbench/index.html frontend/workbench/styles.css frontend/workbench/connections.css frontend/workbench/connections.js frontend/workbench/hithink-ledger.js frontend/workbench/global-context.js frontend/workbench/app.js frontend/workbench/workspace.js frontend/workbench/display-preferences.js frontend/workbench/model-settings.js frontend/workbench/model-settings.css frontend/workbench/notification-settings.js frontend/workbench/inline-settings.js frontend/workbench/inline-settings.css frontend/workbench/market-chart.js frontend/workbench/index-quotes.js frontend/workbench/market-board.js frontend/workbench/market-board.css frontend/workbench/inline-market.js frontend/workbench/inline-market.css ./frontend/workbench/
+COPY frontend/workbench/index.html frontend/workbench/styles.css frontend/workbench/connections.css frontend/workbench/connections.js frontend/workbench/hithink-ledger.js frontend/workbench/global-context.js frontend/workbench/app.js frontend/workbench/workspace.js frontend/workbench/display-preferences.js frontend/workbench/model-settings.js frontend/workbench/model-settings.css frontend/workbench/notification-settings.js frontend/workbench/market-alert-settings.js frontend/workbench/inline-settings.js frontend/workbench/inline-settings.css frontend/workbench/market-chart.js frontend/workbench/index-quotes.js frontend/workbench/market-board.js frontend/workbench/market-board.css frontend/workbench/inline-market.js frontend/workbench/inline-market.css ./frontend/workbench/
 COPY frontend/workbench/brand/mark-mono.svg ./frontend/workbench/brand/
 COPY frontend/workbench/ai-research.js ./frontend/workbench/
 COPY frontend/workbench/turn-rail.js frontend/workbench/turn-rail.css ./frontend/workbench/

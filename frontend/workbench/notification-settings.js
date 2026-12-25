@@ -10,7 +10,7 @@
     rejected:tr('平台拒绝','Rejected'),blocked:tr('安全门禁阻止','Blocked'),uncertain:tr('结果不确定，不自动重发','Uncertain; no automatic retry'),
     expired:tr('已过期','Expired'),canceled:tr('已取消','Canceled'),queue_full:tr('队列已满，未发送','Queue full; not sent')
   };
-  const events = {test:tr('通道测试','Channel test'),research_completed:tr('投研完成','Research completed')};
+  const events = {market_threshold:tr('行情阈值','Market threshold'),test:tr('通道测试','Channel test'),research_completed:tr('投研完成','Research completed')};
   const errors = {
     IM_VAULT_LOCKED:tr('本机加密库未解锁，不能保存或发送。','Unlock the local vault before saving or sending.'),
     IM_DELIVERY_DISABLED:tr('部署端尚未授权外发。','Outbound delivery is disabled by deployment policy.'),
@@ -20,6 +20,7 @@
     IM_QUEUE_FULL:tr('消息队列已满，未发送。','Queue full. Nothing was sent.'),
     IM_INVALID:tr('地址、签名或请求格式不符，请核对。','Invalid endpoint, signature or request format.')
   };
+  const refreshers=new WeakMap();
   function mount(root) {
     root.dataset.imMounted = 'true';
     root.classList.add('bp-live-pref');
@@ -62,7 +63,7 @@
         const visible = {
           test:configured&&vault&&allowed,
           enable:configured&&vault&&allowed&&s.tested&&!s.enabled,
-          disable:configured&&s.enabled,
+          disable:configured&&(s.enabled||s.market_subscribed),
           delete:configured
         };
         const actions=card.querySelector('[data-im-actions]');
@@ -81,11 +82,12 @@
       root.querySelectorAll('[data-im-channel]').forEach(card=>{
         const s=channelState(card.dataset.imChannel), label=card.querySelector('[data-im-state]');
         label.textContent=!s?.configured?tr('未配置','Not configured'):
-          s.enabled?(!data.delivery_allowed?tr('订阅保留，外发关闭','Subscribed; outbound off'):
+          (s.enabled||s.market_subscribed)?(!data.delivery_allowed?tr('订阅保留，外发关闭','Subscribed; outbound off'):
             data.vault_state!=='ready'?tr('订阅保留，凭据不可用','Subscribed; vault unavailable'):
-            tr('已订阅（投研完成）','Subscribed')):
+            s.enabled&&s.market_subscribed?tr('已订阅（投研/行情）','Research and market subscribed'):
+            s.market_subscribed?tr('已订阅（行情）','Market subscribed'):tr('已订阅（投研完成）','Research subscribed')):
           s.tested?tr('已测试，未订阅','Tested; off'):tr('已加密，待测试','Encrypted; untested');
-        label.dataset.on=String(!!s?.enabled && data.delivery_allowed && data.vault_state==='ready');
+        label.dataset.on=String(!!(s?.enabled||s?.market_subscribed) && data.delivery_allowed && data.vault_state==='ready');
       });
       q('[data-im-history-note]').hidden=true;
       const list=q('[data-im-history]');list.replaceChildren();
@@ -119,6 +121,7 @@
               card.querySelector('details').open=false;
               card.querySelector('summary').focus({preventScroll:true});
             }
+            document.dispatchEvent(new Event('bp:im-configuration-changed'));
             announce(payload.action==='test'?tr('测试请求已提交；以记录中的平台确认状态为准。','Test queued; check provider acceptance in the history.'):tr('本地配置已更新。','Local configuration updated.'));
           }
         }
@@ -163,8 +166,10 @@
       } else if(action==='delete'&&!window.confirm(tr('删除本机加密配置并取消排队消息？','Delete encrypted configuration and cancel queued alerts?')))return;
       void update(payload);
     });
+    refreshers.set(root,()=>{if(root.isConnected&&!busy)void update();});
     void update();
   }
   const find=()=>main.querySelectorAll('[data-notification-settings]:not([data-im-mounted])').forEach(mount);
+  document.addEventListener('bp:market-alerts-changed',()=>main.querySelectorAll('[data-notification-settings]').forEach(root=>refreshers.get(root)?.()));
   new MutationObserver(find).observe(main,{childList:true,subtree:true});find();
 })();
