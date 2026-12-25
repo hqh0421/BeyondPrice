@@ -70,9 +70,10 @@ _MAX_STREAM_EVENT = 65_536
 _MAX_STREAM_ANSWER = 6_000
 _PROBE_TIMEOUT = 15
 _MAX_RESEARCH_RESPONSE = 131072
+_FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
 _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
-                           "unreachable", "blocked", "missing_key", "rate_limited",
+                           "unreachable", "blocked", "dns_fake_ip", "dns_unavailable", "missing_key", "rate_limited",
                            "endpoint_error", "timeout", "empty_response"})
 
 
@@ -100,24 +101,46 @@ def _resolve_model_direct(host):
         raise OSError("Invalid model DNS reply") from None
 
 
+def _public_dns_host(host):
+    """Only an exact ordinary public DNS name may be sent to the external resolver."""
+    if not isinstance(host, str) or len(host) > 253 or "." not in host:
+        return False
+    if host.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa", ".test", ".invalid", ".example", ".onion")):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split("."))
+
+
+def _deployment_public_dns(host):
+    direct_hosts = {name.strip().lower() for name in os.getenv("BP_MODEL_DIRECT_DNS_HOSTS", "").split(",")}
+    return _public_dns_host(host) and host in direct_hosts
+
+
 def _pinned_target(profile):
-    """Return an exact destination; never resolve a hostname again during connect."""
+    """Resolve per call and return an exact destination; never resolve again during connect."""
     parsed = urlsplit(_endpoint(profile["endpoint"]))
     host, port = parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
     local = profile["provider"] == "ollama" and host in {"localhost", "127.0.0.1", "::1"} and port == 11434
     if not local:
         if parsed.scheme != "https":
             return None
-        direct_hosts = {name.strip().lower() for name in os.getenv("BP_MODEL_DIRECT_DNS_HOSTS", "").split(",")}
-        exact_host = re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host) and "." in host
-        if exact_host and host in direct_hosts:
-            addresses = _resolve_model_direct(host)
-        else:
-            addresses = [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
-        if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved or
-                                (ip.version == 6 and (ip.scope_id or ip.ipv4_mapped or ip.sixtofour or ip.teredo or
-                                                      any(ip in prefix for prefix in _NAT64_PREFIXES)))
-                                for ip in addresses):
+        direct = _public_dns_host(host) and (_deployment_public_dns(host) or profile.get("public_dns") is True)
+        try:
+            addresses = (_resolve_model_direct(host) if direct else
+                         [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)])
+        except (OSError, ValueError):
+            raise ModelSettingsError("dns_unavailable") from None
+        if not addresses:
+            raise ModelSettingsError("dns_unavailable")
+        # Fake-IP is a diagnostic, never an accepted route or permission to use a public resolver.
+        if all(ip.version == 4 and ip in _FAKE_IP_RANGE for ip in addresses):
+            raise ModelSettingsError("dns_fake_ip")
+        if any(not ip.is_global or ip.is_multicast or ip.is_reserved or
+               (ip.version == 6 and (ip.scope_id or ip.ipv4_mapped or ip.sixtofour or ip.teredo or
+                                     any(ip in prefix for prefix in _NAT64_PREFIXES))) for ip in addresses):
             return None
     else:
         addresses = [ipaddress.ip_address("::1" if host == "::1" else "127.0.0.1")]
@@ -339,7 +362,14 @@ def _stream_provider_reply(resp, ollama, deadline, on_delta):
 
 
 def _generate_once(profile, key, body, deadline, *, probe=False, on_delta=None):
-    target = _pinned_target(profile)
+    # Retry only an unsuccessful DNS resolution before connecting/sending any model data.
+    # Unsafe DNS answers and any transport/model failure are never retried automatically.
+    try:
+        target = _pinned_target(profile)
+    except ModelSettingsError as exc:
+        if exc.state != "dns_unavailable" or deadline - monotonic() <= 2:
+            raise
+        target = _pinned_target(profile)
     remaining = deadline - monotonic()
     if target is None or remaining <= 0:
         raise ModelSettingsError("timeout" if remaining <= 0 else "blocked")
@@ -431,6 +461,10 @@ class ModelSettings:
                 CREATE TABLE IF NOT EXISTS model_defaults (
                     id INTEGER PRIMARY KEY CHECK (id = 1), profile_id TEXT
                 );
+                CREATE TABLE IF NOT EXISTS model_network_policy (
+                    profile_id TEXT PRIMARY KEY, provider TEXT NOT NULL, endpoint TEXT NOT NULL,
+                    model TEXT NOT NULL, credential TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS model_vault_secrets (
                     profile_id TEXT PRIMARY KEY, sealed BLOB NOT NULL
                 );
@@ -460,7 +494,17 @@ class ModelSettings:
     def _get(self, db, profile_id):
         row = db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles WHERE id=?",
                          (profile_id,)).fetchone()
-        return dict(zip(self._fields, row)) if row else None
+        if not row:
+            return None
+        profile = dict(zip(self._fields, row))
+        profile["public_dns"] = self._public_dns_policy(profile, db)
+        return profile
+
+    @staticmethod
+    def _public_dns_policy(profile, db):
+        return db.execute("SELECT 1 FROM model_network_policy WHERE profile_id=? AND provider=? "
+                          "AND endpoint=? AND model=? AND credential=?",
+                          tuple(profile[k] for k in ("id", "provider", "endpoint", "model", "credential"))).fetchone() is not None
 
     @staticmethod
     def _binding(profile_id, provider, endpoint, model):
@@ -497,6 +541,9 @@ class ModelSettings:
             profiles = []
             for row in db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles ORDER BY rowid"):
                 profile = dict(zip(self._fields, row))
+                profile["public_dns"] = self._public_dns_policy(profile, db)
+                parsed = urlsplit(profile["endpoint"])
+                profile["public_dns_deployment"] = parsed.scheme == "https" and _deployment_public_dns(parsed.hostname)
                 profile["key_configured"] = bool(self._credential(profile, db))
                 profile["check"] = self._checks.get(profile["id"], {"status": "unchecked", "checked_at": None}).copy()
                 profiles.append(profile)
@@ -556,7 +603,7 @@ class ModelSettings:
                 raise ModelSettingsError()
             if action == "save":
                 required = {"action", "provider", "endpoint", "model", "credential", "api_key"}
-                if not required <= set(payload) <= required | {"id", "label"}:
+                if not required <= set(payload) <= required | {"id", "label", "public_dns"}:
                     raise ModelSettingsError()
                 legacy = set(payload) == required
                 if "id" not in payload:
@@ -587,6 +634,15 @@ class ModelSettings:
                     raise ModelSettingsError() from None
                 saved = profile_id or uuid4().hex
                 same = old and (provider, endpoint, model) == (old["provider"], old["endpoint"], old["model"])
+                identity_changed = not same or credential != old["credential"] or bool(api_key)
+                direct = payload.get("public_dns", bool(old and old["public_dns"] and not identity_changed))
+                if type(direct) is not bool:
+                    raise ModelSettingsError()
+                parsed_endpoint = urlsplit(endpoint)
+                if direct and (provider != "openai_compatible" or parsed_endpoint.scheme != "https"
+                               or not _public_dns_host(parsed_endpoint.hostname)):
+                    raise ModelSettingsError()
+                network_changed = old is not None and direct != old["public_dns"]
                 key = (api_key or (self._keys.get(saved) if same else None)) if credential == "session" else None
                 if credential == "vault":
                     if self._vault.state != "ready":
@@ -607,15 +663,21 @@ class ModelSettings:
                 db.execute("INSERT INTO model_profiles VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                            "label=excluded.label,provider=excluded.provider,endpoint=excluded.endpoint,"
                            "model=excluded.model,credential=excluded.credential", (saved, label, provider, endpoint, model, credential))
+                db.execute("DELETE FROM model_network_policy WHERE profile_id=?", (saved,))
+                if direct:
+                    db.execute("INSERT INTO model_network_policy VALUES(?,?,?,?,?)", (saved, provider, endpoint, model, credential))
                 if not default_id:
                     db.execute("UPDATE model_defaults SET profile_id=? WHERE id=1", (saved,))
                 db.commit()
                 self._keys.pop(saved, None)
                 if key:
                     self._keys[saved] = key
-                self._checks.pop(saved, None)
-                self._versions[saved] = object()
-                if not legacy:
+                if identity_changed or network_changed:
+                    self._checks.pop(saved, None)
+                    self._versions[saved] = object()
+                # New credentials/identity retain the explicit save-and-test contract.
+                # Label/network-only edit does not spend tokens or repeat last generation.
+                if not legacy and identity_changed:
                     profile = self._get(db, saved)
                     test = (profile, self._credential(profile, db), self._versions[saved])
             elif action in ("select", "clear", "delete", "test"):
@@ -637,6 +699,7 @@ class ModelSettings:
                     if profile["credential"] == "vault" and self._vault.state != "ready":
                         raise ModelSettingsError()
                     db.execute("DELETE FROM model_vault_secrets WHERE profile_id=?", (profile_id,))
+                    db.execute("DELETE FROM model_network_policy WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_profiles WHERE id=?", (profile_id,))
                     if default_id == profile_id:
                         db.execute("UPDATE model_defaults SET profile_id=(SELECT id FROM model_profiles ORDER BY rowid LIMIT 1) WHERE id=1")

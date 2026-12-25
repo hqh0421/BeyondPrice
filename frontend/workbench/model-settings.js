@@ -20,7 +20,7 @@
     root.dataset.modelMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
     const text=(a,b)=>esc(t(a,b));
     const issue={
-      unchecked:t('未试跑','Not tested'),available:t('已收到模型回复','Model reply received'),
+      unchecked:t('未主动验证（可直接调用）','Not tested (can still be used)'),available:t('已收到模型回复','Model reply received'),
       model_not_found:t('服务找不到这个模型 ID','The service did not recognize this model ID'),
       auth_failed:t('认证失败，检查密钥或授权','Authentication failed; check key or permissions'),
       unsupported:t('回复格式不兼容，检查接口类型','Incompatible reply; check the API type'),
@@ -29,13 +29,15 @@
       timeout:t('生成验证超时，模型未返回可用回复','Generation check timed out without a usable reply'),
       empty_response:t('服务未返回可用的正文','The service returned no usable assistant text'),
       blocked:t('此地址或凭据来源不允许自动检测','Endpoint or credential cannot be probed'),
+      dns_fake_ip:t('系统 DNS 返回代理虚拟地址；未发送测试请求','System DNS returned a proxy virtual address; no test request was sent'),
+      dns_unavailable:t('模型域名解析失败；未发送测试请求','Model DNS resolution failed; no test request was sent'),
       missing_key:t('当前没有可用密钥','No usable key configured'),
       rate_limited:t('服务限流，稍后重试','Rate limited; retry later'),
     };
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('保存或重新验证时，会向所选模型发送一条极短的测试消息。可能消耗少量词元，不会发送投研问题、附件或账户数据。','Saving or testing sends one short test message to the selected model. This may use a few tokens; it does not send research, attachments or account data.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('新增模型、修改模型身份或凭据、主动验证时发送一条极短测试消息，可能消耗少量词元。只改名称或 DNS 不验证；测试不发送投研问题、附件或账户数据。','Saving a new model or changing its identity or credentials, or explicitly testing, sends one short test and may use a few tokens. Name or DNS-only edits do not test. Research and account data are never sent in tests.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
       '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
       '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
       label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
@@ -44,7 +46,8 @@
       label('endpoint',text('接口基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
       label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
-      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存并验证','Save and test')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
+      '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
+      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
     let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled';
@@ -98,6 +101,8 @@
       selected=id;const p=active();
       q('[data-model-editor-title]').textContent=p?t('编辑模型','Edit model'):t('添加模型','Add model');
       fields.label.value=p?.label??'';fields.provider.value=p?.provider??'openai_compatible';fields.endpoint.value=p?.endpoint??'';fields.model.value=p?.model??'';
+      fields.public_dns.checked=p?.public_dns===true;
+      q('[data-model-dns-deployment]').hidden=p?.public_dns_deployment!==true;
       fields.credential.value=p?.credential??(vaultState==='ready'?'vault':'none');fields.api_key.value='';
       for(const k of ['label','model','endpoint','api_key'])error(k);
       cards();controls();
@@ -111,7 +116,7 @@
     async function settings(payload){
       if(busy)return;
       busy=true;controls();
-      if(payload?.action==='save'||payload?.action==='test')setStatus(t('正在发送简短测试，等待模型回复…','Sending a short test and waiting for a model reply…'));
+      if(payload?.action==='save'||payload?.action==='test')setStatus(t('正在保存或验证模型配置…','Saving or testing model settings…'));
       try{
         const out=await req('settings',payload);if(!root.isConnected)return;
         load(out,payload);
@@ -137,7 +142,8 @@
       return {model,endpoint};
     }
     ['model','endpoint','api_key'].forEach(k=>fields.namedItem(k).addEventListener('input',()=>error(k)));
-    fields.credential.addEventListener('change',keyState);
+    for(const k of ['provider','endpoint','model','api_key'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.public_dns.checked=false;if(k==='endpoint')q('[data-model-dns-deployment]').hidden=true;});
+    fields.credential.addEventListener('change',()=>{fields.public_dns.checked=false;keyState();});
     list.addEventListener('click',e=>{const b=e.target.closest('[data-model-id]');if(!busy&&b){open(b.dataset.modelId);list.querySelector('[aria-pressed=true]')?.focus();setStatus('');}});
     q('[data-model-add]').addEventListener('click',()=>{if(!busy){open(null);setStatus('');fields.label.focus();}});
     form.addEventListener('submit',ev=>{
@@ -147,7 +153,7 @@
       if(mode==='vault'&&vaultState!=='ready'){setStatus(t('本机加密库不可用，未保存。','The vault is unavailable; nothing was saved.'));return;}
       const api_key=['session','vault'].includes(mode)?fields.api_key.value:'';
       fields.api_key.value='';
-      void settings({action:'save',id:selected,label:fields.label.value.trim(),provider:fields.provider.value,...v,credential:fields.credential.value,api_key});
+      void settings({action:'save',id:selected,label:fields.label.value.trim(),provider:fields.provider.value,...v,credential:fields.credential.value,api_key,public_dns:fields.public_dns.checked});
     });
     q('[data-model-test]').addEventListener('click',()=>{if(active()&&!busy)void settings({action:'test',id:selected});});
     q('[data-model-default]').addEventListener('click',()=>{if(active()&&!busy)void settings({action:'select',id:selected});});

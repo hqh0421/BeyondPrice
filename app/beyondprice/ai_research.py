@@ -549,6 +549,8 @@ class AiResearch:
                     "endpoint_error": "AI_RESEARCH_MODEL_ENDPOINT_ERROR",
                     "unreachable": "AI_RESEARCH_MODEL_UNREACHABLE",
                     "blocked": "AI_RESEARCH_MODEL_BLOCKED",
+                    "dns_fake_ip": "AI_RESEARCH_MODEL_DNS_FAKE_IP",
+                    "dns_unavailable": "AI_RESEARCH_MODEL_DNS_UNAVAILABLE",
                     "busy": "AI_RESEARCH_MODEL_BUSY",
                     "empty_response": "AI_RESEARCH_MODEL_EMPTY_RESPONSE",
                     "truncated_response": "AI_RESEARCH_MODEL_TRUNCATED_RESPONSE",
