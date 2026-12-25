@@ -62,7 +62,8 @@ const prefsSections={
  display:[t('显示与图表','Display & charts'),'<div class="bp-live-pref">'+layoutSettings()+'<section class="bp-pref-panel" data-display-settings></section></div>'],
  sources:[window.BPDisplay.tr('行情来源','Data sources'),'<section data-live-settings></section>'],
  models:[window.BPDisplay.tr('模型配置','Models'),'<section data-model-settings></section>'],
- notifications:[t("消息提醒","Notifications"),'<section data-notification-settings></section><section data-market-alert-settings></section>'],
+ notifications:[t("消息提醒","Notifications"),'<section data-notification-settings></section>'],
+ marketAlerts:[t("行情提醒","Market alerts"),'<section data-market-alert-settings></section>'],
  backup:[t('工作区备份','Workspace backup'),'<div class="bp-live-pref"><section class="bp-pref-panel bp-workspace-tools" data-workspace-settings></section></div>']
 };
 function selectPrefs(key, focus=false){
@@ -131,7 +132,7 @@ document.addEventListener('click',e=>{
  if(button.dataset.page)go(button.dataset.page);
 });
 body.addEventListener('keydown',e=>{
- const b=e.target.closest('[data-settings-tab]');
+ const b=e.target.closest('.bp-settings-tabs [role=tab][data-settings-tab]');
  if(!b||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
  e.preventDefault();const all=Object.keys(prefsSections),i=all.indexOf(b.dataset.settingsTab);
  const next=e.key==='Home'?0:e.key==='End'?all.length-1:(i+(e.key==='ArrowLeft'?-1:1)+all.length)%all.length;

@@ -46,7 +46,11 @@
 .bp-im-record{display:grid;grid-template-columns:1fr 1fr minmax(0,1.5fr) minmax(0,1.5fr);gap:8px;border-top:1px solid var(--pref-line);font-size:12px;padding:9px 0;overflow-wrap:anywhere}
 @media(max-width:620px){.bp-im-policy,.bp-im-grid,.bp-im-history .bp-im-list,.bp-im-history-note{padding-inline:14px}.bp-im-grid,.bp-im-card{gap:8px}.bp-im-card{padding:10px}.bp-im-record{grid-template-columns:1fr 1fr}}
 
-[data-market-alert-settings]{margin-top:14px}
+.bp-market-alert-guide{padding:0 22px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.bp-market-alert-guide>div{flex:1 1 240px;min-width:0}
+.bp-market-alert-guide p{margin:0;overflow-wrap:anywhere}
+.bp-market-alert-guide p+p{margin-top:5px}
+.bp-market-alert-guide button{flex:none}
 .bp-market-alert-editor{margin:0 22px 14px;padding:10px 12px;border:1px solid var(--pref-line);border-radius:8px}
 .bp-market-alert-editor summary{font-size:13px;cursor:pointer}
 .bp-market-alert-editor fieldset{margin:10px 0;border:1px solid var(--pref-line);border-radius:8px;padding:7px 10px}
@@ -59,4 +63,4 @@
 .bp-market-alert-rule header{display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
 .bp-market-alert-rule p{margin:0}
 [data-market-alert-settings] .bp-pref-footer{padding:0 22px 10px}
-@media(max-width:620px){.bp-market-alert-editor{margin-inline:14px}.bp-market-alert-list,[data-market-alert-settings] .bp-pref-footer{padding-inline:14px}}
+@media(max-width:620px){.bp-settings-tabs{gap:2px}.bp-settings-tabs [role=tab]{padding-inline:9px;font-size:13px}.bp-market-alert-editor{margin-inline:14px}.bp-market-alert-guide,.bp-market-alert-list,[data-market-alert-settings] .bp-pref-footer{padding-inline:14px}}

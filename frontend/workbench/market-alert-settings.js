@@ -22,7 +22,9 @@
     root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+tr('自选行情提醒','Watchlist alerts')+
       '</h2><p>'+tr('只检查本机已经授权且实际查看的最新快照，无额外网络轮询。从已测试机器人中逐条授权。','Evaluate only current authorized snapshots already viewed in this workspace. No extra polling; authorize each rule.')+
       '</p></div><button type="button" data-market-refresh>'+tr('刷新','Refresh')+'</button></div>'+
-      '<p class="bp-im-policy" data-market-policy></p><details class="bp-market-alert-editor"><summary>'+tr('新增阈值规则','Add threshold rule')+'</summary>'+
+      '<div class="bp-market-alert-guide"><div><p data-market-policy></p><p>'+tr('请先在消息提醒中配置并测试群机器人；发送回执也在该标签查看。','Configure and test group bots in Notifications, where delivery receipts are also listed.')+
+      '</p></div><button type="button" data-settings-tab="notifications">'+tr('打开消息提醒','Open Notifications')+'</button></div>'+
+      '<details class="bp-market-alert-editor"><summary>'+tr('新增阈值规则','Add threshold rule')+'</summary>'+
       '<form autocomplete="off"><div class="bp-pref-fields"><label>'+tr('自选标的','Watchlist symbol')+'<select name="symbol" required></select></label>'+
       '<label>'+tr('指标','Metric')+'<select name="metric"><option value="price">'+tr('最新价','Last price')+'</option><option value="change_24h_pct">'+tr('24小时涨跌幅 (%)','24h change (%)')+'</option></select></label>'+
       '<label>'+tr('条件','Condition')+'<select name="operator"><option value="gte">≥</option><option value="lte">≤</option></select></label>'+

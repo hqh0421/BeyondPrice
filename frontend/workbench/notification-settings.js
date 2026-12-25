@@ -36,7 +36,7 @@
       '<button type="button" data-action="disable" hidden>'+tr('停止提醒','Stop')+'</button>'+
       '<button type="button" data-action="delete" hidden>'+tr('删除配置','Delete')+'</button></div></article>').join('');
     root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+tr('消息提醒','Notifications')+
-      '</h2><p>'+tr('三种群机器人可分别订阅。投研完成只发送固定提示，不发送报告、问题、账户或资产。','Subscribe channels separately. Completion alerts contain no report, question, account or holdings.')+
+      '</h2><p>'+tr('三种群机器人可分别订阅。投研完成只发送固定提示，不发送报告、问题、账户或资产。自选阈值规则在行情提醒标签配置。','Subscribe channels separately. Completion alerts contain no report, question, account or holdings. Configure watchlist threshold rules in Market alerts.')+
       '</p></div><button type="button" data-im-refresh>'+tr('刷新','Refresh')+'</button></div>'+
       '<p class="bp-im-policy" data-im-policy></p><div class="bp-im-grid">'+cards+'</div></section>'+
       '<section class="bp-pref-panel bp-im-history"><div class="bp-pref-heading"><h2>'+tr('最近发送状态','Recent delivery status')+'</h2></div>'+
