@@ -438,10 +438,11 @@ class AiResearch:
         if report_mode not in ("brief", "report"):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         context_limit, model_revision = data.get("context_limit"), data.get("model_revision")
-        if (context_limit is not None and (type(context_limit) is not int or not 1024 <= context_limit <= 16_777_216)
+        if ("context_limit" in data and "model_revision" not in data
+                or context_limit is not None and (type(context_limit) is not int or not 1024 <= context_limit <= 16_777_216)
                 or "model_revision" in data and (not isinstance(model_revision, str) or not _REPORT_ID.fullmatch(model_revision))):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
-        scope = {k:v for k,v in (("context_limit", context_limit), ("model_revision", model_revision)) if v is not None}
+        scope = {k:data[k] for k in ("context_limit", "model_revision") if k in data}
         symbol, profile, question = _symbol(data["symbol"]), data["profile_id"], data["question"]
         is_report = (report_mode == "report" and symbol not in _UNSCOPED and symbol != "BTC-USDT")
         subjects = data.get("symbols", [] if symbol in _UNSCOPED else [symbol])
@@ -628,7 +629,7 @@ class AiResearch:
                     and type(limits["requested_output_tokens"]) is int and 1 <= limits["requested_output_tokens"] <= 8192
                     and (limits["context_window"] is None or type(limits["context_window"]) is int and 1024 <= limits["context_window"] <= 16_777_216)
                     and (limits["provider_output_tokens"] is None or type(limits["provider_output_tokens"]) is int and 0 <= limits["provider_output_tokens"] <= 1_000_000_000)
-                    and limits["finish_reason"] == ("length" if incomplete else "stop")):
+                    and (limits["finish_reason"] == "length" if incomplete else limits["finish_reason"] in (None, "stop"))):
                 limits = None
             row = {"id": request_id, "symbol": symbol, "question": question.strip(), "answer": answer.strip(),
                    "model": model, "created_at": datetime.now(timezone.utc).isoformat(), "evidence": evidence,

@@ -649,8 +649,8 @@ window.MakeAIResearch=function(){
  }
  const tokenText=n=>Number.isSafeInteger(n)&&n>0?new Intl.NumberFormat(document.documentElement.lang).format(n):t('未知','Unknown');
  function budgetText(limits){
-  return t('本次请求输出上限：','Requested output limit: ')+tokenText(limits.requested_output_tokens)+t(' 词元；服务商报告输出：',' tokens; provider-reported output: ')+(Number.isSafeInteger(limits.provider_output_tokens)?limits.provider_output_tokens.toLocaleString():t('未知','Unknown'))+
-   t('；上下文范围：','; context scope: ')+tokenText(limits.context_window);
+  return t('正文请求输出上限：','Requested final answer output cap: ')+tokenText(limits.requested_output_tokens)+t(' 词元；服务商报告输出：',' tokens; provider-reported output: ')+(Number.isSafeInteger(limits.provider_output_tokens)?limits.provider_output_tokens.toLocaleString():t('未知','Unknown'))+
+   t('；上下文范围：','; context scope: ')+tokenText(limits.context_window)+t('；停止原因：','; finish reason: ')+(limits.finish_reason==='length'?t('长度限制','Length limit'):limits.finish_reason==='stop'?t('正常停止','Stop'):t('服务商未报告','Not reported by provider'));
  }
  function contextOptions(s,force=false){
   const p=profileCache?.profiles.find(p=>p.id===s.picker.value),identity=p?.id+'|'+(p?.model_revision||'');
@@ -662,13 +662,13 @@ window.MakeAIResearch=function(){
    for(const n of [1024,2048,4096,8192,16384,32768,65536,131072,262144,1048576])if(limit===null||n<limit)s.contextPicker.append(new Option((limit?t('上下文 ','Context '):t('输入预算 ','Context budget '))+tokenText(n),String(n)));
   }
   const output=Math.min(s.modePicker.value==='report'?8192:4096,Number.isSafeInteger(p?.max_output_tokens)&&p.max_output_tokens>0?p.max_output_tokens:262144);
-  s.contextNote.textContent=p?t('本次输出预算最多 ','Output budget up to ')+tokenText(output)+t(' 词元，按输入剩余范围缩减；模型配置的上下文上限：',' tokens, reduced for input; configured model context maximum: ')+tokenText(limit)+t('。实际词元由服务商报告。','. Actual token counts come from the provider.'):'';
+  s.contextNote.textContent=p?t('正文输出上限：','Final answer output cap: ')+tokenText(output)+t(' 词元，按输入剩余范围缩减；模型配置的上下文上限：',' tokens, reduced for input; configured model context maximum: ')+tokenText(limit)+t('。工具规划可能另有用量；实际词元由服务商报告。','. Tool planning may use additional tokens; actual counts come from the provider.'):'';
  }
  function controls(s){
   const available=!!s.picker.value, loading=s.profileState==='loading', failed=s.profileState==='failed';
   s.picker.disabled=s.busy||!available;
   s.modePicker.disabled=s.busy;
-  s.contextPicker.disabled=s.busy||!available;s.contextPicker.hidden=!available;
+  s.contextPicker.disabled=s.busy||!available||!persistedId.test(profileCache?.profiles.find(p=>p.id===s.picker.value)?.model_revision??'');s.contextPicker.hidden=!available;
   contextOptions(s);
   s.modelChoice.hidden=!available;
   s.setup.hidden=available||loading||failed;
@@ -874,7 +874,7 @@ window.MakeAIResearch=function(){
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):
      (reportMode==='report'?t('深度研报 · 最多五项取证与测算：','Full report · up to five lookups: '):t('研究范围：','Scope: '))+symbols.join(' / ');
     history(s);
-    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(selection?{context_limit:Number(selection)}:{}),...(revision?{model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
+    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(persistedId.test(revision??'')?{context_limit:selection?Number(selection):null,model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
      if(packet.type==='status'&&['evidence','generating'].includes(packet.stage))s.previewStage=packet.stage;
      if(packet.type==='delta'&&typeof packet.text==='string'){
       s.previewStage='generating';

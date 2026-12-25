@@ -51,6 +51,12 @@ class Fixture(unittest.TestCase):
                 self.send_response(200)
                 content = {"long":"x"*7000,"report":"Synthetic answer [E1]"}.get(mock.variant,"Synthetic answer")
                 finish = "length" if mock.variant=="length" else "stop"
+                if self.path.endswith("/api/chat"):
+                    result={"message":{"role":"assistant","content":content},"done":True,"prompt_eval_count":2,"eval_count":3}
+                    if mock.variant=="null_reason":result["done_reason"]=None
+                    elif mock.variant!="unknown_reason":result["done_reason"]=finish
+                    self.send_header("Content-Type","application/x-ndjson" if value.get("stream") else "application/json");self.end_headers()
+                    self.wfile.write(json.dumps(result).encode()+ (b"\n" if value.get("stream") else b""));return
                 if value.get("stream"):
                     self.send_header("Content-Type","text/event-stream");self.end_headers()
                     for obj in [{"choices":[{"index":0,"delta":{"role":"assistant","content":content},"finish_reason":finish}]},{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}]:

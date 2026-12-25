@@ -93,6 +93,36 @@ class ContextCase(Base):
         recovered=self.request("/api/v1/ai-research/turn?turn_id="+head["id"])
         self.assertEqual(len(recovered["item"]["answer"]),7000)
 
+    def test_explicit_context_requires_model_revision(self):
+        p=self.save(public_dns=True,context_window=8192,max_output_tokens=1000)["profile"];pid=p["id"]
+        count=len(self.calls)
+        for selected in (2048,8192,None):
+            body=dict(symbol="EDUCATION",profile_id=pid,question="Explicit scope",turn_id=uuid4().hex,context_limit=selected)
+            self.code(self.request(STREAM,body,raw=True),"AI_RESEARCH_INVALID")
+            self.request("/api/v1/ai-research",body,status=422)
+        self.assertEqual(len(self.calls),count)
+        old=self.request("/api/v1/ai-research",dict(symbol="EDUCATION",profile_id=pid,question="Legacy scope"))
+        self.assertIn("item",old);self.assertEqual(len(self.calls),count+1)
+        body=dict(symbol="EDUCATION",profile_id=pid,question="Explicit Auto",turn_id=uuid4().hex,context_limit=None,model_revision=p["model_revision"])
+        self.result(self.request(STREAM,body,raw=True));self.result(self.request(STREAM,body,raw=True))
+        self.assertEqual(len(self.calls),count+2)
+        self.code(self.request(STREAM,{k:v for k,v in body.items() if k!="context_limit"},raw=True),"AI_RESEARCH_TURN_CONFLICT")
+        self.assertEqual(len(self.calls),count+2)
+
+    def test_ollama_actual_terminal_reason_unknown_or_reported(self):
+        self.dns=[PUBLIC]
+        p=self.request(SETTINGS,dict(action="save",id=None,label="Synthetic Ollama",provider="ollama",endpoint=f"https://{HOST}",model="fixture",credential="none",api_key=""))["profile"]
+        count=len(self.calls)
+        for variant,reason in (("unknown_reason",None),("null_reason",None),("success","stop"),("length","length")):
+            self.variant=variant
+            for stream in (False,True):
+                result=self.request_turn(p["id"],revision=p["model_revision"],stream=stream)
+                item=self.result(result) if stream else result["item"]
+                self.assertEqual(item["generation_limits"]["finish_reason"],reason)
+                self.assertEqual(item.get("incomplete",False),reason=="length")
+                self.assertEqual(item["answer"],"Synthetic answer")
+        self.assertEqual(len(self.calls),count+8)
+
     def test_actual_report_mode_output_and_old_context_unchanged(self):
         p=self.save(public_dns=True,context_window=65536,max_output_tokens=10000)["profile"]
         evidence=[{"id":"E1","kind":"quote","symbol":"600000.SH","value":"synthetic"}]
@@ -105,5 +135,5 @@ class ContextCase(Base):
         self.assertEqual(result["report_mode"],"report")
 
 if __name__=="__main__":
-    suite=unittest.TestSuite(ContextCase(n) for n in ("test_context_unknown_default_and_legacy_http","test_caps_and_revision_persist_no_probe_on_cap_edit","test_length_and_provider_context_error_no_replay","test_actual_report_mode_output_and_old_context_unchanged","test_history_excerpts_fit_and_scope_replay_conflict"))
+    suite=unittest.TestSuite(ContextCase(n) for n in ("test_context_unknown_default_and_legacy_http","test_caps_and_revision_persist_no_probe_on_cap_edit","test_length_and_provider_context_error_no_replay","test_actual_report_mode_output_and_old_context_unchanged","test_history_excerpts_fit_and_scope_replay_conflict","test_explicit_context_requires_model_revision","test_ollama_actual_terminal_reason_unknown_or_reported"))
     raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())

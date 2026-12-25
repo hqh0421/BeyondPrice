@@ -283,8 +283,8 @@ def _provider_reply(data, ollama, *, probe=False, allow_incomplete=False):
         answer.encode("utf-8")
     except UnicodeError:
         raise error_class("unsupported", counts=counts) from None
-    if reason == "length" and allow_incomplete and not probe:
-        return answer.strip(), counts, True
+    if allow_incomplete and not probe:
+        return answer.strip(), counts, reason == "length", reason
     return answer.strip(), counts
 
 
@@ -346,7 +346,7 @@ def _stream_provider_reply(resp, ollama, deadline, on_delta):
             if ollama:
                 message = obj.get("message")
                 if obj.get("done") is True:
-                    reason = obj.get("done_reason", "stop")
+                    reason = obj.get("done_reason")
                     counts = obj.get("prompt_eval_count"), obj.get("eval_count"), None
                     ended = True
             else:
@@ -382,9 +382,9 @@ def _stream_provider_reply(resp, ollama, deadline, on_delta):
                     on_delta(text)
             if ended:
                 break
-        if not ended or reason is None:
+        if not ended or (reason is None and not ollama):
             raise ModelSettingsError("truncated_response")
-        if reason not in ("stop", "length"):
+        if reason not in (None, "stop", "length"):
             raise ModelSettingsError("unsupported")
         answer = "".join(parts).strip()
         if not answer:
@@ -396,7 +396,7 @@ def _stream_provider_reply(resp, ollama, deadline, on_delta):
         clean = tuple(n if type(n) is int and 0 <= n <= 1_000_000_000 else None for n in counts)
         raise ModelSettingsError(state, counts=clean) from None
     clean = tuple(n if type(n) is int and 0 <= n <= 1_000_000_000 else None for n in counts)
-    return answer, clean, reason == "length"
+    return answer, clean, reason == "length", reason
 
 
 def _generate_once(profile, key, body, deadline, *, probe=False, on_delta=None):
@@ -559,6 +559,8 @@ class ModelSettings:
         return dict(zip(("context_window", "max_output_tokens", "model_revision"), row))
 
     def research_policy(self, profile_id, context_limit=None, model_revision=None, output_mode="planner"):
+        if context_limit is not None and model_revision is None:
+            raise ModelSettingsError("profile_changed")
         with self._lock, closing(self._db()) as db:
             profile = self._get(db, profile_id)
             if not profile or (model_revision is not None and model_revision != profile["model_revision"]):
@@ -795,6 +797,8 @@ class ModelSettings:
 
     def generate_research(self, profile_id, messages, call_id, *, on_delta=None, context_limit=None, model_revision=None, output_mode="planner"):
         """Generate once using the explicitly selected profile, with no fallback."""
+        if context_limit is not None and model_revision is None:
+            raise ModelSettingsError("profile_changed")
         if (not isinstance(profile_id, str) or not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)
                 or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
             raise ModelSettingsError()
@@ -861,11 +865,15 @@ class ModelSettings:
             raise ModelSettingsError(failure.state)
         if monotonic() >= deadline:
             raise ModelSettingsError("timeout")
-        incomplete = len(response) == 3 and response[2] is True
+        incomplete = len(response) >= 3 and response[2] is True
+        # Older injected adapters may only report incomplete; never fabricate a stop.
+        reason = response[3] if len(response) >= 4 else ("length" if incomplete else None)
+        if reason not in (None, "stop", "length") or incomplete != (reason == "length"):
+            raise ModelSettingsError("unsupported")
         return {"answer": response[0], "model": profile["model"],
                 "generation_limits": {"context_window": effective_context, "requested_output_tokens": output_tokens,
                                       "provider_output_tokens": counts[1],
-                                      "finish_reason": "length" if incomplete else "stop"},
+                                      "finish_reason": reason},
                 **({"incomplete": True} if incomplete else {})}
 
 
