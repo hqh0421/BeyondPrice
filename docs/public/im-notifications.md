@@ -60,6 +60,6 @@ services:
 
 同一研究 SQLite 本机持久化 `market_alert_rules`（用户规则及最低限度的决策/去重时间，不保存源报价）、`market_alert_channels`（渠道配置版本绑定）、`market_alert_events`（规则版本与观察时间）。普通工作区 JSON 仍不包含这些本机规则或发件记录；未增加行情原始数据留存策略。通知故障不会丢弃当前已授权读取的行情，`market_alert_check=unavailable` 为评估故障提示，不表示触发成功。
 
-候选验收：`python scripts/verify-market-alerts.py` 4/4，原合成回归62/62、共66/66，JavaScript 29/29，本机环回 HTTP/临时 SQLite/完全合成 A 股、BTC 快照及三方 mock 通道；真实数据源、真实发件、Docker 和浏览器视觉尚未验收。测试覆盖默认关闭、同源、已保存自选、显式订阅、时间/市场/来源、涨跌幅口径、重复与重启、安静时段、冷却、多渠道、停止与过期。不得把本地 mock 验收称为实际供应商消息接收。
+本机隔离验收（功能基线 fe8db5c）：`python scripts/verify-market-alerts.py` 4/4，日历 4/4，原合成回归62/62，共70/70，JavaScript 29/29；隔离 Docker 重建、持久化及临时资源回收通过，真实 Edge 1440/390 验证独立标签、创建默认关闭规则、Mock订阅、双通道提醒/去重、查看回执和停订。均使用本机环回 HTTP/临时 SQLite/完全合成 A 股、BTC 快照及 mock 通道；真实数据源、真实发件及生产环境尚未验收。测试覆盖默认关闭、同源、已保存自选、显式订阅、时间/市场/来源、涨跌幅口径、重复与重启、安静时段、冷却、多渠道、停止与过期。不得把本地 mock 验收称为实际供应商消息接收。
 
-与原 monitor_stock / monitor_stock_crypto 对照：IM 通道和本轮阈值候选不移植旧交易机器人、订单逻辑及历史 daemon。A 股同口径涨跌幅、Email/SMTP、独立盘中后台监控及真实来源/消息接收验收仍未交付。
+与原 monitor_stock / monitor_stock_crypto 对照：IM 通道和本轮阈值提醒不移植旧交易机器人、订单逻辑及历史 daemon。A 股同口径涨跌幅、Email/SMTP、独立盘中后台监控及真实来源/消息接收验收仍未交付。
