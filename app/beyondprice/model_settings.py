@@ -105,7 +105,7 @@ def _public_dns_host(host):
     """Only an exact ordinary public DNS name may be sent to the external resolver."""
     if not isinstance(host, str) or len(host) > 253 or "." not in host:
         return False
-    if host.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa", ".test", ".invalid", ".example", ".onion")):
+    if host.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa", ".corp", ".home", ".mail", ".test", ".invalid", ".example", ".onion")):
         return False
     try:
         ipaddress.ip_address(host)
@@ -127,11 +127,12 @@ def _pinned_target(profile):
     if not local:
         if parsed.scheme != "https":
             return None
-        direct = _public_dns_host(host) and (_deployment_public_dns(host) or profile.get("public_dns") is True)
+        direct = _public_dns_host(host) and (_deployment_public_dns(host) or
+                 (profile.get("credential") != "environment" and profile.get("public_dns") is True))
         try:
             addresses = (_resolve_model_direct(host) if direct else
                          [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)])
-        except (OSError, ValueError):
+        except (OSError, ValueError, HTTPException):
             raise ModelSettingsError("dns_unavailable") from None
         if not addresses:
             raise ModelSettingsError("dns_unavailable")
@@ -475,6 +476,9 @@ class ModelSettings:
                 CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day_utc);
             """)
             db.execute("BEGIN IMMEDIATE")
+            # Deployment credentials may rotate outside the product. They cannot
+            # inherit profile-level public DNS consent across that untracked change.
+            db.execute("DELETE FROM model_network_policy WHERE credential='environment'")
             if db.execute("SELECT 1 FROM model_defaults WHERE id=1").fetchone() is None:
                 migrated = db.execute(
                     "INSERT INTO model_profiles SELECT 'legacy', model, provider, endpoint, model, credential "
@@ -502,6 +506,8 @@ class ModelSettings:
 
     @staticmethod
     def _public_dns_policy(profile, db):
+        if profile["credential"] == "environment":
+            return False
         return db.execute("SELECT 1 FROM model_network_policy WHERE profile_id=? AND provider=? "
                           "AND endpoint=? AND model=? AND credential=?",
                           tuple(profile[k] for k in ("id", "provider", "endpoint", "model", "credential"))).fetchone() is not None
@@ -639,7 +645,7 @@ class ModelSettings:
                 if type(direct) is not bool:
                     raise ModelSettingsError()
                 parsed_endpoint = urlsplit(endpoint)
-                if direct and (provider != "openai_compatible" or parsed_endpoint.scheme != "https"
+                if direct and (credential == "environment" or provider != "openai_compatible" or parsed_endpoint.scheme != "https"
                                or not _public_dns_host(parsed_endpoint.hostname)):
                     raise ModelSettingsError()
                 network_changed = old is not None and direct != old["public_dns"]

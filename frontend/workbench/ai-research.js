@@ -116,7 +116,7 @@ window.MakeAIResearch=function(){
    ENDPOINT_ERROR:t('模型生成接口失败，请在模型配置中查看连接。','The generation endpoint failed. Check the connection in model settings.'),
    UNREACHABLE:t('暂时连不上模型服务。','The model service is temporarily unreachable.'),
    BLOCKED:t('模型地址未通过本机网络安全校验，未发送模型请求。请检查地址或 DNS，重复验证不会解除安全限制。','The model endpoint failed local network safety checks. No model request was sent. Check the endpoint or DNS; repeated tests do not remove the safety restriction.'),
-   DNS_FAKE_IP:t('本机 DNS 返回代理虚拟地址，未发送模型请求。若这是公网模型，请到模型配置启用该域名的公网 DNS 直连。','Local DNS returned a proxy virtual address. No model request was sent. For a public model, enable public DNS direct connection for its hostname in model settings.'),
+   DNS_FAKE_IP:t('DNS 返回虚拟地址，未发送模型请求。若这是公网模型，请在模型配置查看公网 DNS 直连选项；部署侧凭据由部署允许清单管理。','DNS returned a virtual address. No model request was sent. For a public model, check public DNS direct connection in model settings; deployment credentials use the deployment allowlist.'),
    DNS_UNAVAILABLE:t('模型域名暂时无法解析，未发送模型请求。请稍后重试或检查 DNS。','Model DNS is temporarily unavailable. No model request was sent. Try later or check DNS.'),
    BUSY:t('模型连接正在处理其他请求。','The model connection is busy with other requests.'),
    EMPTY_RESPONSE:t('模型服务返回了结果，但没有可显示的正文。建议先核对用量。','The service returned a result without visible text. Check usage before resending.'),

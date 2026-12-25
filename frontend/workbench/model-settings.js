@@ -29,7 +29,7 @@
       timeout:t('生成验证超时，模型未返回可用回复','Generation check timed out without a usable reply'),
       empty_response:t('服务未返回可用的正文','The service returned no usable assistant text'),
       blocked:t('此地址或凭据来源不允许自动检测','Endpoint or credential cannot be probed'),
-      dns_fake_ip:t('系统 DNS 返回代理虚拟地址；未发送测试请求','System DNS returned a proxy virtual address; no test request was sent'),
+      dns_fake_ip:t('DNS 返回虚拟地址；未发送测试请求','DNS returned a virtual address; no test request was sent'),
       dns_unavailable:t('模型域名解析失败；未发送测试请求','Model DNS resolution failed; no test request was sent'),
       missing_key:t('当前没有可用密钥','No usable key configured'),
       rate_limited:t('服务限流，稍后重试','Rate limited; retry later'),
@@ -46,7 +46,7 @@
       label('endpoint',text('接口基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
       label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
-      '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
+      '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-environment hidden>'+text('部署侧凭据可能在产品之外轮换，仅部署侧精确域名允许清单可启用公网 DNS；此配置选项不可用。','Deployment credentials may rotate outside the product. Only the deployment exact-host allowlist can enable public DNS; this option is unavailable.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
       '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
@@ -61,7 +61,10 @@
       if(message)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
     }
     function keyState(){
-      const encrypted=fields.credential.value==='vault', session=fields.credential.value==='session';
+      const encrypted=fields.credential.value==='vault', session=fields.credential.value==='session', deployment=fields.credential.value==='environment';
+      fields.public_dns.disabled=!ready||busy||deployment;
+      if(deployment)fields.public_dns.checked=false;
+      q('[data-model-dns-environment]').hidden=!deployment;
       fields.credential.querySelector('[value=vault]').disabled=vaultState!=='ready';
       q('[data-model-key-row]').hidden=!(session||encrypted);
       fields.api_key.disabled=!(session||encrypted)||busy||!ready||encrypted&&vaultState!=='ready';

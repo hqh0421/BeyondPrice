@@ -6,7 +6,7 @@ import socket
 import sys
 import unittest
 from contextlib import closing, ExitStack
-from http.client import HTTPConnection
+from http.client import BadStatusLine, HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -138,5 +138,43 @@ class Fixture(unittest.TestCase):
         self.assertFalse(self.direct_queries);self.assertFalse(self.calls)
         with patch.dict(os.environ,{"BP_MODEL_DIRECT_DNS_HOSTS":HOST}):
             self.turn(pid);self.assertEqual(len(self.calls),1);self.assertEqual(self.direct_queries,[HOST])
+
+    def test_environment_rotation_uses_deployment_authorization_only(self):
+        config=dict(action="save",id=None,label="Deployment fixture",provider="openai_compatible",
+                    endpoint=f"https://{HOST}/v1",model="env-fixture",credential="environment",api_key="")
+        with patch.dict(os.environ,{"BP_MODEL_API_BASE":f"https://{HOST}/v1","BP_MODEL_API_KEY":"synthetic-old-key"}):
+            saved=self.request(SETTINGS,config);pid=saved["last_saved_id"]
+            self.assertFalse(saved["profile"]["public_dns"])
+            self.request(SETTINGS,{**config,"id":pid,"public_dns":True},status=422)
+            self.assertFalse(self.calls)
+            # Emulate the previous candidate's persisted metadata only, not a real secret.
+            models=ms.ModelSettings(self.db)
+            with closing(models._db()) as db,db:
+                db.execute("INSERT OR REPLACE INTO model_network_policy VALUES(?,?,?,?,?)",
+                           (pid,"openai_compatible",config["endpoint"],config["model"],"environment"))
+            self.assertFalse(self.request(SETTINGS)["profile"]["public_dns"])
+        with patch.dict(os.environ,{"BP_MODEL_API_BASE":config["endpoint"],"BP_MODEL_API_KEY":"synthetic-rotated-key"}):
+            reopened=ms.ModelSettings(self.db)
+            self.assertFalse(reopened.status()["profile"]["public_dns"])
+            with closing(reopened._db()) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM model_network_policy WHERE profile_id=?",(pid,)).fetchone()[0],0)
+            self.code(self.turn(pid),"AI_RESEARCH_MODEL_DNS_FAKE_IP")
+            self.assertFalse(self.direct_queries);self.assertFalse(self.calls)
+            with patch.dict(os.environ,{"BP_MODEL_DIRECT_DNS_HOSTS":HOST}):
+                active=self.request(SETTINGS)["profile"]
+                self.assertTrue(active["public_dns_deployment"]);self.assertFalse(active["public_dns"])
+                self.turn(pid);self.assertEqual(len(self.calls),1);self.assertEqual(self.direct_queries,[HOST])
+
+    def test_doh_http_error_is_safe_dns_retry(self):
+        pid=self.save()["last_saved_id"];self.save(pid,public_dns=True)
+        self.direct=[BadStatusLine("synthetic"),PUBLIC]
+        self.turn(pid);self.assertEqual(len(self.direct_queries),2);self.assertEqual(len(self.calls),1)
+        self.direct_queries.clear();self.direct=[BadStatusLine("synthetic")]
+        self.code(self.turn(pid),"AI_RESEARCH_MODEL_DNS_UNAVAILABLE")
+        self.assertEqual(len(self.direct_queries),2);self.assertEqual(len(self.calls),1)
+
+    def test_reserved_dns_names_not_exported(self):
+        for host in ("host.corp","host.home","host.mail","host.local","host.internal"):
+            self.assertFalse(ms._public_dns_host(host),host)
 
 if __name__=="__main__":unittest.main(verbosity=2)
