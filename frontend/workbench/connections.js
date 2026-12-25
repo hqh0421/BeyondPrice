@@ -187,7 +187,18 @@ window.MakeResearchConnections=function({body}){
   try{
    const product=state.section==='positions'?'SPOT':state.product;
    const response=await fetch('/api/v1/live/detail-cache',{method:'POST',headers:{'Content-Type':'application/json','X-BP-Local':'1'},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000),body:JSON.stringify({id:a.id,version:a.version,section:state.section,product,after:state.after||''})});
-   if(!response.ok){if(valid()){state.data=null;state.failed=true;state.loading=false;repaintRecords(current);}return;}
+   if(!response.ok){
+    const problem=await response.json().catch(()=>null);
+    if(valid()){
+     // Only rejection of this identity/range invalidates the last known data.
+     const denied=response.status===401||response.status===403||problem?.code==='DETAIL_AUTH_REQUIRED';
+     const invalid=response.status===422&&problem?.code==='DETAIL_SCOPE_INVALID';
+     if(denied||invalid)state.data=null;
+     state.denied=denied;state.failed=!denied;state.stale=!!state.data;state.loading=false;
+     repaintRecords(current);
+    }
+    return;
+   }
    const packet=await response.json();if(!valid())return;
    if(packet.account_id!==a.id||packet.account_version!==a.version||packet.section!==state.section||packet.product!==product||packet.cursor!==(state.after||'')||!['waiting','snapshot','stale','failed','denied'].includes(packet.state)||packet.snapshot!==null&&!Array.isArray(packet.snapshot?.rows))throw Error();
    const old=JSON.stringify([state.data,state.loading,state.failed,state.stale,state.denied]);

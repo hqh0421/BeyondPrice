@@ -57,9 +57,9 @@ class DetailCache(unittest.TestCase):
     def add(self,label):
         status,data=self.api("/api/v1/live/accounts",dict(action="add",**self.config(label)))
         self.assertEqual(status,200);return next(x for x in data["accounts"] if x["label"]==label)
-    def query(self,a=None,section="positions",product="SPOT",after="",**kw):
+    def query(self,a=None,section="positions",product="SPOT",after="",path="/api/v1/live/detail-cache",**kw):
         a=a or self.a
-        return self.api("/api/v1/live/detail-cache",dict(id=a["id"],version=a["version"],section=section,product=product,after=after),**kw)
+        return self.api(path,dict(id=a["id"],version=a["version"],section=section,product=product,after=after),**kw)
     def step(self,seconds=0):
         self.now+=seconds;self.cache.tick(False)
     def test_local_scope_and_single_producer(self):
@@ -85,9 +85,51 @@ class DetailCache(unittest.TestCase):
         self.assertEqual(self.query(self.b)[1]["state"],"stale")
         status,data=self.api("/api/v1/live/accounts",dict(action="replace",id=self.a["id"],**self.config("Synthetic A")))
         self.assertEqual(status,200);new=next(x for x in data["accounts"] if x["id"]==self.a["id"])
-        self.assertEqual(self.query()[0],503);self.assertIsNone(self.query(new)[1]["snapshot"])
+        self.assertEqual(self.query()[0],403);self.assertIsNone(self.query(new)[1]["snapshot"])
+        self.assertNotIn((self.a["id"],self.a["version"]),self.cache.limits)
+        self.error=None;self.step(6);self.step(6)
+        self.assertEqual(self.query(new)[1]["state"],"snapshot")
         self.api("/api/v1/live/accounts",dict(action="remove",id=self.b["id"]))
-        self.assertEqual(self.query(self.b)[0],503)
+        self.assertEqual(self.query(self.b)[0],403)
+    def test_legacy_route_is_only_lease_alias(self):
+        old="/api/v1/live/detail"
+        self.assertEqual(self.query(path=old,local=False)[0],403)
+        self.assertEqual(self.query(path=old,origin=False)[0],403)
+        self.assertEqual(self.query(self.b,section="ordersArchive",after="999999",path=old)[0],422)
+        self.assertEqual(self.query(self.b,section="ordersArchive",after="999999")[0],422)
+        self.assertEqual(self.query(path=old)[1]["state"],"waiting")
+        self.assertEqual(self.query(self.b,path=old)[1]["state"],"waiting")
+        self.assertEqual(self.query()[1]["state"],"waiting")
+        self.assertEqual(self.calls,[])
+        self.step();self.step(1);self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.query(path=old)[1]["state"],"snapshot")
+        self.step(5);self.assertEqual(len(self.calls),2)
+        self.assertEqual(self.query(self.b,path=old)[1]["state"],"snapshot")
+
+    def test_strict_header_body_both_routes(self):
+        body=json.dumps(dict(id=self.a["id"],version=self.a["version"],section="positions",product="SPOT",after="")).encode()
+        for path in ("/api/v1/live/detail-cache","/api/v1/live/detail"):
+            for kind in ("missing","duplicate","oversize","transfer"):
+                with closing(HTTPConnection("127.0.0.1",self.port,timeout=5)) as c:
+                    c.putrequest("POST",path)
+                    c.putheader("X-BP-Local","1");c.putheader("Origin",f"http://127.0.0.1:{self.port}")
+                    c.putheader("Content-Type","application/json")
+                    if kind=="duplicate":
+                        c.putheader("Content-Length",str(len(body)));c.putheader("Content-Length",str(len(body)))
+                    elif kind=="oversize":c.putheader("Content-Length","513")
+                    elif kind=="transfer":
+                        c.putheader("Content-Length",str(len(body)));c.putheader("Transfer-Encoding","chunked")
+                    c.endheaders()
+                    r=c.getresponse();self.assertEqual(r.status,413 if kind=="oversize" else 400);r.read()
+        self.assertFalse(self.calls)
+        with closing(HTTPConnection("127.0.0.1",self.port,timeout=8)) as c:
+            c.putrequest("POST","/api/v1/live/detail-cache")
+            c.putheader("X-BP-Local","1");c.putheader("Origin",f"http://127.0.0.1:{self.port}")
+            c.putheader("Content-Type","application/json");c.putheader("Content-Length",str(len(body)))
+            c.endheaders()
+            r=c.getresponse();self.assertEqual(r.status,408);r.read()
+        self.assertFalse(self.calls)
+
     def test_inflight_replaced_generation(self):
         self.query();self.block=True
         thread=Thread(target=self.step);thread.start()
@@ -97,14 +139,14 @@ class DetailCache(unittest.TestCase):
             self.assertEqual(status,200);new=next(x for x in data["accounts"] if x["id"]==self.a["id"])
             self.assertEqual(self.query(new)[1]["state"],"waiting")
         finally:self.release.set();thread.join(5)
-        self.assertEqual(self.query()[0],503);self.assertIsNone(self.query(new)[1]["snapshot"])
+        self.assertEqual(self.query()[0],403);self.assertIsNone(self.query(new)[1]["snapshot"])
         self.assertFalse(self.cache.pages)
     def test_limits_and_scope_bounds(self):
         for account in (self.a,self.b):
             for section in ("orders","fills"):
                 for product in ("SPOT","MARGIN","SWAP"):
                     self.assertEqual(self.query(account,section,product)[0],200)
-        self.assertEqual(self.query()[0],503)
+        self.assertEqual(self.query()[0],429)
         self.step();self.step(2);self.assertEqual(len(self.calls),1)
         self.step(4);self.assertEqual(len(self.calls),2)
         self.step(46);self.assertEqual(len(self.calls),2)

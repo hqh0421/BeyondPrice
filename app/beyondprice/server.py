@@ -364,14 +364,27 @@ def make_handler(
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
                 return 200, watch_quotes.view()
-            if cache and tail == ["live", "detail-cache"]:
-                if method != "POST" or qs or self.headers.get("X-BP-Local") != "1" or self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host','').lower()}":
+            if tail in (["live", "detail-cache"], ["live", "detail"]):
+                # The legacy route is a local-only alias, never another producer.
+                if not cache or method != "POST" or qs or self.headers.get("X-BP-Local") != "1" or self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host','').lower()}":
                     raise Problem(403, "LOCAL_ONLY", "本机同源工作台。")
+                if len(self.headers.get_all("Content-Length", [])) != 1 or self.headers.get("Transfer-Encoding"):
+                    raise Problem(400, "INVALID_BODY", "需要一个有效的请求长度。")
+                timeout = self.connection.gettimeout()
                 try:
+                    self.connection.settimeout(5)
                     return 200, cache.detail_view(self._read_json(strict=True,max_bytes=512))
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
                 except LiveError as exc:
-                    raise Problem(503 if exc.code != "LIVE_INVALID_ACTION" else 422,
-                                  "DETAIL_UNAVAILABLE", "明细范围或读取授权不可用。") from None
+                    status, code = {
+                        "LIVE_INVALID_ACTION": (422, "DETAIL_SCOPE_INVALID"),
+                        "OKX_READ_NOT_CONFIGURED": (403, "DETAIL_AUTH_REQUIRED"),
+                        "LIVE_PROVIDER_LIMITED": (429, "DETAIL_CAPACITY"),
+                    }.get(exc.code, (503, "DETAIL_UNAVAILABLE"))
+                    raise Problem(status, code, "明细范围或读取授权不可用。") from None
+                finally:
+                    self.connection.settimeout(timeout)
             if cache and tail in (["live", "snapshots"], ["ledger", "snapshot"]):
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
@@ -805,10 +818,8 @@ def make_handler(
                     return 200, filing_version(qs["symbol"][0], qs["as_of"][0])
                 except ValueError:
                     raise Problem(422, "INVALID_REQUEST", "标的或截止日期无效。") from None
-            if tail in (["live", "settings"], ["live", "accounts"], ["live", "detail"]):
+            if tail in (["live", "settings"], ["live", "accounts"]):
                 accounts = tail[1] == "accounts"
-                if tail[1] == "detail" and (not cache or method != "POST"):
-                    raise Problem(405, "METHOD_NOT_ALLOWED", "仅支持本机读取。")
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "设置接口不接受查询参数。")
                 if method == "GET":
@@ -824,11 +835,6 @@ def make_handler(
                     try:
                         self.connection.settimeout(5)
                         body = self._read_json(strict=True, max_bytes=4096)
-                        if tail[1] == "detail":
-                            try:
-                                return 200, cache.detail(body)
-                            except LiveError:
-                                raise Problem(503, "DETAIL_UNAVAILABLE", "请稍后重试或检查读取权限。") from None
                         if cache and accounts:
                             with cache.lock:
                                 result = live.configure_account(body)

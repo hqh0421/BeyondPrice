@@ -98,6 +98,9 @@ class AccountCache:
             for key in list(mapping):
                 if accounts.get(key[0], {}).get("version") != key[1]:
                     del mapping[key]
+        for key in list(self.limits):
+            if accounts.get(key[0], {}).get("version") != key[1]:
+                del self.limits[key]
         self.detail_denied.intersection_update((a["id"], a["version"]) for a in accounts.values())
         return accounts
 
@@ -160,7 +163,7 @@ class AccountCache:
                 if now >= until:
                     del self.detail_interests[key]
             key = next((k for k in self.detail_interests if k[0] not in self.busy
-                        and now >= self.limits.get(k[0],0)
+                        and now >= self.limits.get(k[:2],0)
                         and now >= self.detail_failures.get(k,(0,0))[1]
                         and now >= self.pages.get(k,(0,None))[0]), None)
             if key is None or now < self.next_okx:
@@ -169,7 +172,7 @@ class AccountCache:
             # Fair rotation without creating a second worker.
             self.detail_interests[key] = self.detail_interests.pop(key)
         try:
-            self.detail(dict(zip(("id","version","section","product","after"),key)))
+            self._fetch_detail(key)
         except LiveError:
             pass
 
@@ -179,8 +182,7 @@ class AccountCache:
             if k[:2] == (slot,version):
                 del self.pages[k]
 
-    def detail(self, body):
-        key = self.detail_key(body)
+    def _fetch_detail(self, key):
         slot, version = key[:2]
         with self.lock, self.live._config_lock:
             if self.accounts().get(slot, {}).get("version") != version:
@@ -188,9 +190,9 @@ class AccountCache:
             previous = self.pages.get(key)
             if previous and time() < previous[0] and key[:2] not in self.detail_denied:
                 return previous[1]
-            if slot in self.busy or time() < self.limits.get(slot, 0):
+            if slot in self.busy or time() < self.limits.get(key[:2], 0):
                 raise LiveError("LIVE_PROVIDER_LIMITED")
-            self.limits[slot] = time() + 1
+            self.limits[key[:2]] = time() + 1
             client = self.live.account if slot == "default" else self.live._okx_accounts[slot][2]
             self.busy.add(slot)
         try:
@@ -205,7 +207,7 @@ class AccountCache:
                     if len(self.detail_failures) >= 80 and key not in self.detail_failures:
                         self.detail_failures.pop(next(iter(self.detail_failures)))
                     self.detail_failures[key] = count, time()+delay
-                    self.limits[slot] = max(self.limits.get(slot,0),time()+delay)
+                    self.limits[key[:2]] = max(self.limits.get(key[:2],0),time()+delay)
                     if exc.code in DETAIL_DENIED:
                         self.deny_details(slot,version)
                     if previous and key[:2] not in self.detail_denied:
@@ -244,7 +246,7 @@ class AccountCache:
         with self.lock:
             if self.accounts().get(slot, {}).get("version") != expected:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
-            if slot in self.busy or time() < self.next_okx or time() < self.limits.get(slot,0):
+            if slot in self.busy or time() < self.next_okx or time() < self.limits.get((slot, expected),0):
                 raise LiveError("LIVE_PROVIDER_LIMITED")
             self.next_okx = time() + 6
             self.busy.add(slot)
@@ -420,7 +422,7 @@ class AccountCache:
                 if time() < self.next_okx:
                     return
                 account = next((a for a in accounts.values() if a.get("storage") == "vault"
-                                and a["id"] not in self.busy and time() >= self.limits.get(a["id"],0)
+                                and a["id"] not in self.busy and time() >= self.limits.get((a["id"],a["version"]),0)
                                 and self.due(a["id"], 300)), None)
         if not ledger:
             if account:
