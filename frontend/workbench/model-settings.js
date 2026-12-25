@@ -37,7 +37,7 @@
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('新增模型、修改模型身份或凭据、主动验证时发送一条极短测试消息，可能消耗少量词元。只改名称或 DNS 不验证；测试不发送投研问题、附件或账户数据。','Saving a new model or changing its identity or credentials, or explicitly testing, sends one short test and may use a few tokens. Name or DNS-only edits do not test. Research and account data are never sent in tests.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('新增模型、修改模型身份或凭据、主动验证时发送一条极短测试消息，可能消耗少量词元。只改名称、DNS 或模型上限不验证；测试不发送投研问题、附件或账户数据。','Saving a new model or changing its identity or credentials, or explicitly testing, sends one short test and may use a few tokens. Name, DNS or capability-only edits do not test. Research and account data are never sent in tests.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
       '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
       '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
       label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
@@ -45,6 +45,9 @@
       label('model',text('模型 ID','Model ID'),'<input name="model" required maxlength="160" autocomplete="off" spellcheck="false"'+required('model')+'>')+
       label('endpoint',text('接口基础地址','API base URL'),'<input name="endpoint" required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"'+required('endpoint')+'>','bp-model-url')+
       label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
+      label('context_window',text('模型最大上下文（词元）','Model context window (tokens)'),'<input name="context_window" type="number" min="1024" max="16777216" step="1" placeholder="'+text('未知 / 自动','Unknown / Auto')+'">')+
+      label('max_output_tokens',text('模型最大输出（词元）','Model max output (tokens)'),'<input name="max_output_tokens" type="number" min="64" max="262144" step="1" placeholder="'+text('未知','Unknown')+'">')+
+      '<small class="bp-model-url sub">'+text('请按供应商已确认的模型或网关限制填写；空白表示未知。短测试不验证上下文/输出上限，也不会自动猜测。','Enter confirmed provider/model or gateway limits; blank means unknown. A short test does not verify limits, and they are never guessed.')+'</small>'+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
       '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-environment hidden>'+text('部署侧凭据可能在产品之外轮换，仅部署侧精确域名允许清单可启用公网 DNS；此配置选项不可用。','Deployment credentials may rotate outside the product. Only the deployment exact-host allowlist can enable public DNS; this option is unavailable.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
       '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
@@ -104,10 +107,11 @@
       selected=id;const p=active();
       q('[data-model-editor-title]').textContent=p?t('编辑模型','Edit model'):t('添加模型','Add model');
       fields.label.value=p?.label??'';fields.provider.value=p?.provider??'openai_compatible';fields.endpoint.value=p?.endpoint??'';fields.model.value=p?.model??'';
+      fields.context_window.value=p?.context_window??'';fields.max_output_tokens.value=p?.max_output_tokens??'';
       fields.public_dns.checked=p?.public_dns===true;
       q('[data-model-dns-deployment]').hidden=p?.public_dns_deployment!==true;
       fields.credential.value=p?.credential??(vaultState==='ready'?'vault':'none');fields.api_key.value='';
-      for(const k of ['label','model','endpoint','api_key'])error(k);
+      for(const k of ['label','model','endpoint','api_key','context_window','max_output_tokens'])error(k);
       cards();controls();
     }
     function load(r,payload){
@@ -139,13 +143,17 @@
         const local=['localhost','127.0.0.1','[::1]'].includes(u.hostname);
         if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||local&&u.protocol==='http:'))throw Error();
       }catch{problems.endpoint=endpoint?t('请输入 HTTPS 地址；本机接口可用 HTTP。不要带密钥、参数或锚点。','Use HTTPS, or HTTP for a loopback endpoint. Omit credentials, query and fragment.') : t('请输入接口基础地址。','Enter the API base URL.');}
-      for(const k of ['model','endpoint'])error(k,problems[k]);
+      const cap=(name,min,max)=>{const raw=fields.namedItem(name).value;if(!raw)return null;const n=Number(raw);if(!Number.isSafeInteger(n)||n<min||n>max)problems[name]=t('请输入有效的整数上限。','Enter a valid integer limit.');return n;};
+      const context_window=cap('context_window',1024,16777216),max_output_tokens=cap('max_output_tokens',64,262144);
+      if(context_window!==null&&max_output_tokens!==null&&max_output_tokens>=context_window)problems.max_output_tokens=t('最大输出必须小于上下文窗口。','Maximum output must be smaller than the context window.');
+      for(const k of ['model','endpoint','context_window','max_output_tokens'])error(k,problems[k]);
       const first=Object.keys(problems)[0];
       if(first){fields.namedItem(first).focus();return null;}
-      return {model,endpoint};
+      return {model,endpoint,context_window,max_output_tokens};
     }
-    ['model','endpoint','api_key'].forEach(k=>fields.namedItem(k).addEventListener('input',()=>error(k)));
+    ['model','endpoint','api_key','context_window','max_output_tokens'].forEach(k=>fields.namedItem(k).addEventListener('input',()=>error(k)));
     for(const k of ['provider','endpoint','model','api_key'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.public_dns.checked=false;if(k==='endpoint')q('[data-model-dns-deployment]').hidden=true;});
+    for(const k of ['provider','endpoint','model'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.context_window.value='';fields.max_output_tokens.value='';});
     fields.credential.addEventListener('change',()=>{fields.public_dns.checked=false;keyState();});
     list.addEventListener('click',e=>{const b=e.target.closest('[data-model-id]');if(!busy&&b){open(b.dataset.modelId);list.querySelector('[aria-pressed=true]')?.focus();setStatus('');}});
     q('[data-model-add]').addEventListener('click',()=>{if(!busy){open(null);setStatus('');fields.label.focus();}});

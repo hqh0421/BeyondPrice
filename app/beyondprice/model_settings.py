@@ -67,14 +67,17 @@ _RESEARCH_TIMEOUT = 15
 _STREAM_RESEARCH_TIMEOUT = 90
 _MAX_STREAM_BYTES = 1_048_576
 _MAX_STREAM_EVENT = 65_536
-_MAX_STREAM_ANSWER = 6_000
+_MAX_STREAM_ANSWER = 32_000
+_MAX_CONTEXT_WINDOW = 16_777_216
+_MAX_PROVIDER_OUTPUT = 262_144
+_RESEARCH_OUTPUT = {"planner": 768, "brief": 4096, "report": 8192}
 _PROBE_TIMEOUT = 15
-_MAX_RESEARCH_RESPONSE = 131072
+_MAX_RESEARCH_RESPONSE = 262144
 _FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
 _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
                            "unreachable", "blocked", "dns_fake_ip", "dns_unavailable", "missing_key", "rate_limited",
-                           "endpoint_error", "timeout", "empty_response"})
+                           "endpoint_error", "timeout", "empty_response", "context_exceeded"})
 
 
 def _resolve_model_direct(host):
@@ -179,6 +182,8 @@ def _provider_http_error(resp, ollama):
     if status in (400, 404, 422) and resp.getheader("Content-Encoding", "identity").lower() == "identity":
         try:
             error = json.loads(resp.read(8193)).get("error")
+            if isinstance(error, dict) and error.get("code") in ("context_length_exceeded", "context_window_exceeded", "max_context_length_exceeded"):
+                return "context_exceeded"
             if isinstance(error, dict) and error.get("code") in ("model_not_found", "model_not_exist", "invalid_model"):
                 return "model_not_found"
             if ollama and status == 404 and isinstance(error, str) and re.match(r"^model .+ not found", error):
@@ -190,7 +195,31 @@ def _provider_http_error(resp, ollama):
     return "endpoint_error"
 
 
-def _research_payload(profile, messages, *, probe=False, stream=False):
+def _cap_number(value, low, high):
+    if value is not None and (type(value) is not int or not low <= value <= high):
+        raise ModelSettingsError("context_invalid")
+    return value
+
+
+def _research_policy(profile, context_limit=None, output_mode="planner"):
+    if output_mode not in _RESEARCH_OUTPUT:
+        raise ModelSettingsError("context_invalid")
+    ceiling = _cap_number(profile.get("context_window"), 1024, _MAX_CONTEXT_WINDOW)
+    selected = _cap_number(context_limit, 1024, _MAX_CONTEXT_WINDOW)
+    if selected is not None and ceiling is not None and selected > ceiling:
+        raise ModelSettingsError("context_invalid")
+    context = selected if selected is not None else ceiling
+    maximum = _cap_number(profile.get("max_output_tokens"), 64, _MAX_PROVIDER_OUTPUT)
+    target = min(_RESEARCH_OUTPUT[output_mode], maximum or _MAX_PROVIDER_OUTPUT)
+    return context, target
+
+
+def conservative_input_budget(messages):
+    # UTF-8 text bytes with framing allowance, not the provider tokenizer or billed tokens.
+    return 256 + sum(128 + len(m["role"].encode("utf-8")) + len(m["content"].encode("utf-8")) for m in messages)
+
+
+def _research_payload(profile, messages, *, probe=False, stream=False, context_limit=None, output_mode="planner"):
     if not isinstance(messages, (list, tuple)) or not 1 <= len(messages) <= 8:
         raise ModelSettingsError()
     for index, message in enumerate(messages):
@@ -200,18 +229,26 @@ def _research_payload(profile, messages, *, probe=False, stream=False):
             raise ModelSettingsError()
     if messages[-1]["role"] != "user":
         raise ModelSettingsError()
+    context, target = _research_policy(profile, context_limit, output_mode)
+    if probe:
+        target = min(target, 32)
+    if context is not None:
+        remaining = context - conservative_input_budget(messages)
+        if remaining < min(target, 32 if probe else 256):
+            raise ModelSettingsError("context_input_limit")
+        target = min(target, remaining)
     payload = {"model": profile["model"], "messages": messages, "stream": stream}
     if profile["provider"] == "ollama":
-        payload["options"] = {"num_predict": 32 if probe else 768}
+        payload["options"] = {"num_predict": target}
     else:
-        payload["max_tokens"] = 32 if probe else 768
+        payload["max_tokens"] = target
         if stream:
             payload["stream_options"] = {"include_usage": True}
         if re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
             payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(body) > 24576:
-        raise ModelSettingsError()
+        raise ModelSettingsError("context_input_limit")
     return body
 
 
@@ -240,7 +277,7 @@ def _provider_reply(data, ollama, *, probe=False, allow_incomplete=False):
     answer = msg.get("content")
     if answer is None or isinstance(answer, str) and not answer.strip():
         raise error_class("empty_response", counts=counts)
-    if not isinstance(answer, str) or len(answer) > 12000:
+    if not isinstance(answer, str) or len(answer) > _MAX_STREAM_ANSWER:
         raise error_class("unsupported", counts=counts)
     try:
         answer.encode("utf-8")
@@ -462,6 +499,10 @@ class ModelSettings:
                 CREATE TABLE IF NOT EXISTS model_defaults (
                     id INTEGER PRIMARY KEY CHECK (id = 1), profile_id TEXT
                 );
+                CREATE TABLE IF NOT EXISTS model_capabilities (
+                    profile_id TEXT PRIMARY KEY, provider TEXT NOT NULL, endpoint TEXT NOT NULL,
+                    model TEXT NOT NULL, context_window INTEGER, max_output_tokens INTEGER, revision TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS model_network_policy (
                     profile_id TEXT PRIMARY KEY, provider TEXT NOT NULL, endpoint TEXT NOT NULL,
                     model TEXT NOT NULL, credential TEXT NOT NULL
@@ -485,6 +526,9 @@ class ModelSettings:
                     "FROM model_profile WHERE id=1"
                 ).rowcount
                 db.execute("INSERT INTO model_defaults VALUES(1,?)", ("legacy" if migrated else None,))
+            for pid, provider, endpoint, model in db.execute("SELECT id,provider,endpoint,model FROM model_profiles").fetchall():
+                db.execute("INSERT OR IGNORE INTO model_capabilities VALUES(?,?,?,?,?,?,?)",
+                           (pid, provider, endpoint, model, None, None, uuid4().hex))
 
     def _db(self):
         db = sqlite3.connect(self.path, timeout=3)
@@ -502,7 +546,24 @@ class ModelSettings:
             return None
         profile = dict(zip(self._fields, row))
         profile["public_dns"] = self._public_dns_policy(profile, db)
+        profile.update(self._capabilities(profile, db))
         return profile
+
+    @staticmethod
+    def _capabilities(profile, db):
+        row = db.execute("SELECT context_window,max_output_tokens,revision FROM model_capabilities "
+                         "WHERE profile_id=? AND provider=? AND endpoint=? AND model=?",
+                         tuple(profile[k] for k in ("id", "provider", "endpoint", "model"))).fetchone()
+        if not row:
+            return {"context_window": None, "max_output_tokens": None, "model_revision": None}
+        return dict(zip(("context_window", "max_output_tokens", "model_revision"), row))
+
+    def research_policy(self, profile_id, context_limit=None, model_revision=None, output_mode="planner"):
+        with self._lock, closing(self._db()) as db:
+            profile = self._get(db, profile_id)
+            if not profile or (model_revision is not None and model_revision != profile["model_revision"]):
+                raise ModelSettingsError("profile_changed")
+            return _research_policy(profile, context_limit, output_mode)
 
     @staticmethod
     def _public_dns_policy(profile, db):
@@ -548,6 +609,7 @@ class ModelSettings:
             for row in db.execute("SELECT id,label,provider,endpoint,model,credential FROM model_profiles ORDER BY rowid"):
                 profile = dict(zip(self._fields, row))
                 profile["public_dns"] = self._public_dns_policy(profile, db)
+                profile.update(self._capabilities(profile, db))
                 parsed = urlsplit(profile["endpoint"])
                 profile["public_dns_deployment"] = parsed.scheme == "https" and _deployment_public_dns(parsed.hostname)
                 profile["key_configured"] = bool(self._credential(profile, db))
@@ -609,7 +671,7 @@ class ModelSettings:
                 raise ModelSettingsError()
             if action == "save":
                 required = {"action", "provider", "endpoint", "model", "credential", "api_key"}
-                if not required <= set(payload) <= required | {"id", "label", "public_dns"}:
+                if not required <= set(payload) <= required | {"id", "label", "public_dns", "context_window", "max_output_tokens"}:
                     raise ModelSettingsError()
                 legacy = set(payload) == required
                 if "id" not in payload:
@@ -649,6 +711,12 @@ class ModelSettings:
                                or not _public_dns_host(parsed_endpoint.hostname)):
                     raise ModelSettingsError()
                 network_changed = old is not None and direct != old["public_dns"]
+                context_window = _cap_number(payload.get("context_window", old["context_window"] if same else None), 1024, _MAX_CONTEXT_WINDOW)
+                max_output = _cap_number(payload.get("max_output_tokens", old["max_output_tokens"] if same else None), 64, _MAX_PROVIDER_OUTPUT)
+                if context_window is not None and max_output is not None and max_output >= context_window:
+                    raise ModelSettingsError("context_invalid")
+                caps_changed = not old or (context_window, max_output) != (old["context_window"], old["max_output_tokens"])
+                revision = (uuid4().hex if identity_changed or network_changed or caps_changed else old["model_revision"]) or uuid4().hex
                 key = (api_key or (self._keys.get(saved) if same else None)) if credential == "session" else None
                 if credential == "vault":
                     if self._vault.state != "ready":
@@ -669,6 +737,8 @@ class ModelSettings:
                 db.execute("INSERT INTO model_profiles VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                            "label=excluded.label,provider=excluded.provider,endpoint=excluded.endpoint,"
                            "model=excluded.model,credential=excluded.credential", (saved, label, provider, endpoint, model, credential))
+                db.execute("INSERT OR REPLACE INTO model_capabilities VALUES(?,?,?,?,?,?,?)",
+                           (saved, provider, endpoint, model, context_window, max_output, revision))
                 db.execute("DELETE FROM model_network_policy WHERE profile_id=?", (saved,))
                 if direct:
                     db.execute("INSERT INTO model_network_policy VALUES(?,?,?,?,?)", (saved, provider, endpoint, model, credential))
@@ -705,6 +775,7 @@ class ModelSettings:
                     if profile["credential"] == "vault" and self._vault.state != "ready":
                         raise ModelSettingsError()
                     db.execute("DELETE FROM model_vault_secrets WHERE profile_id=?", (profile_id,))
+                    db.execute("DELETE FROM model_capabilities WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_network_policy WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_profiles WHERE id=?", (profile_id,))
                     if default_id == profile_id:
@@ -722,7 +793,7 @@ class ModelSettings:
         return status
 
 
-    def generate_research(self, profile_id, messages, call_id, *, on_delta=None):
+    def generate_research(self, profile_id, messages, call_id, *, on_delta=None, context_limit=None, model_revision=None, output_mode="planner"):
         """Generate once using the explicitly selected profile, with no fallback."""
         if (not isinstance(profile_id, str) or not re.fullmatch(r"(?:legacy|[a-f0-9]{32})", profile_id)
                 or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
@@ -733,10 +804,15 @@ class ModelSettings:
                 profile = self._get(db, profile_id)
                 if profile is None or profile["provider"] not in ("openai_compatible", "ollama"):
                     raise ModelSettingsError()
+                if model_revision is not None and model_revision != profile["model_revision"]:
+                    raise ModelSettingsError("profile_changed")
                 key = self._credential(profile, db)
                 if profile["credential"] != "none" and not key:
                     raise ModelSettingsError("missing_key")
-            body = _research_payload(profile, messages, stream=on_delta is not None)
+            body = _research_payload(profile, messages, stream=on_delta is not None, context_limit=context_limit, output_mode=output_mode)
+            request = json.loads(body)
+            output_tokens = request.get("max_tokens") if profile["provider"] != "ollama" else request["options"]["num_predict"]
+            effective_context, _ = _research_policy(profile, context_limit, output_mode)
         except ModelSettingsError:
             raise
         except (OSError, ValueError, sqlite3.Error):
@@ -785,8 +861,12 @@ class ModelSettings:
             raise ModelSettingsError(failure.state)
         if monotonic() >= deadline:
             raise ModelSettingsError("timeout")
+        incomplete = len(response) == 3 and response[2] is True
         return {"answer": response[0], "model": profile["model"],
-                **({"incomplete": True} if len(response) == 3 and response[2] is True else {})}
+                "generation_limits": {"context_window": effective_context, "requested_output_tokens": output_tokens,
+                                      "provider_output_tokens": counts[1],
+                                      "finish_reason": "length" if incomplete else "stop"},
+                **({"incomplete": True} if incomplete else {})}
 
 
     def record_reported_usage(self, *, call_id, provider, model, input_tokens=None,

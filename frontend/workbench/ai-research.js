@@ -118,6 +118,10 @@ window.MakeAIResearch=function(){
    BLOCKED:t('模型地址未通过本机网络安全校验，未发送模型请求。请检查地址或 DNS，重复验证不会解除安全限制。','The model endpoint failed local network safety checks. No model request was sent. Check the endpoint or DNS; repeated tests do not remove the safety restriction.'),
    DNS_FAKE_IP:t('DNS 返回虚拟地址，未发送模型请求。若这是公网模型，请在模型配置查看公网 DNS 直连选项；部署侧凭据由部署允许清单管理。','DNS returned a virtual address. No model request was sent. For a public model, check public DNS direct connection in model settings; deployment credentials use the deployment allowlist.'),
    DNS_UNAVAILABLE:t('模型域名暂时无法解析，未发送模型请求。请稍后重试或检查 DNS。','Model DNS is temporarily unavailable. No model request was sent. Try later or check DNS.'),
+   CONTEXT_INVALID:t('所选上下文已超过当前模型配置，请重新选择。','The selected context exceeds the current model configuration. Choose again.'),
+   CONTEXT_INPUT_LIMIT:t('问题与必要证据超出安全输入预算，未发送最终生成请求。请增大已确认的上下文范围或缩小问题。','Question and required evidence exceeded the conservative input budget. No final generation request was sent. Select a larger confirmed context or narrow the question.'),
+   CONTEXT_EXCEEDED:t('服务商拒绝了上下文长度，请核对模型实际限制。未自动重试。','The provider rejected the context length. Check the actual model limits. Nothing was retried.'),
+   PROFILE_CHANGED:t('模型配置已变更；未发送最终生成请求。请重新选择模型或刷新配置。','The model configuration changed. No final generation request was sent. Select the model again or reload settings.'),
    BUSY:t('模型连接正在处理其他请求。','The model connection is busy with other requests.'),
    EMPTY_RESPONSE:t('模型服务返回了结果，但没有可显示的正文。建议先核对用量。','The service returned a result without visible text. Check usage before resending.'),
    TRUNCATED_RESPONSE:t('模型返回的正文不完整，未作为报告保存。建议先核对用量。','The reply was incomplete and was not saved as a report. Check usage before resending.'),
@@ -276,7 +280,8 @@ window.MakeAIResearch=function(){
     lines.push('',m.formula+'；'+m.basis_note,'');
    }
   }
-  if(row.incomplete)lines.push('> 回复未完成，模型达到了输出上限。','');
+  if(row.incomplete)lines.push('> 回复未完成：服务商返回长度停止，未自动续写。','');
+  if(row.generation_limits?.requested_output_tokens)lines.push('> '+budgetText(row.generation_limits),'');
   lines.push(row.answer,'');
   if(Array.isArray(row.analyst_pack?.falsification_triggers)&&row.analyst_pack.falsification_triggers.length){
    lines.push('## 证伪跟踪清单','');
@@ -340,7 +345,8 @@ window.MakeAIResearch=function(){
   if(typeof qm?.cited_evidence==='number'&&typeof qm?.total_evidence==='number')metaParts.push(t('引用 ','Cited ')+qm.cited_evidence+'/'+qm.total_evidence);
   if(qm?.cross_verified===true)metaParts.push(t('双源核验一致','Cross-verified'));
   d.append(el('p',metaParts.filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
-  if(row.incomplete===true)d.append(el('p',t('回复未完成：模型达到了输出上限。以下为已收到的正文。','Incomplete reply: the model reached its output limit. Only the text received so far is shown.'),'bp-research-incomplete'));
+  if(row.incomplete===true)d.append(el('p',t('回复未完成：服务商因长度限制停止，以下保留已收到的正文。','Incomplete reply: the provider stopped at a length limit. Received text is preserved.'),'bp-research-incomplete'));
+  if(row.generation_limits?.requested_output_tokens)d.append(el('p',budgetText(row.generation_limits),'sub bp-research-budget'));
   if(row.notification_state==="queue_unavailable")d.append(el("p",t("投研结果已保存，但本次消息提醒未能排队。","Research saved, but the notification could not be queued."),"bp-research-incomplete"));
   const packNode=renderAnalystPack(row.analyst_pack);
   if(packNode)d.append(packNode);
@@ -641,10 +647,29 @@ window.MakeAIResearch=function(){
   }catch{s.errorHistory=true;}
   finally{s.historyPending=false;history(s);}
  }
+ const tokenText=n=>Number.isSafeInteger(n)&&n>0?new Intl.NumberFormat(document.documentElement.lang).format(n):t('未知','Unknown');
+ function budgetText(limits){
+  return t('本次请求输出上限：','Requested output limit: ')+tokenText(limits.requested_output_tokens)+t(' 词元；服务商报告输出：',' tokens; provider-reported output: ')+(Number.isSafeInteger(limits.provider_output_tokens)?limits.provider_output_tokens.toLocaleString():t('未知','Unknown'))+
+   t('；上下文范围：','; context scope: ')+tokenText(limits.context_window);
+ }
+ function contextOptions(s,force=false){
+  const p=profileCache?.profiles.find(p=>p.id===s.picker.value),identity=p?.id+'|'+(p?.model_revision||'');
+  const limit=Number.isSafeInteger(p?.context_window)&&p.context_window>=1024?p.context_window:null;
+  if(force||s.contextIdentity!==identity){
+   s.contextIdentity=identity;s.contextPicker.replaceChildren();
+   const title=limit?t('上下文 最大 ','Context max ')+tokenText(limit):t('上下文 自动（上限未知）','Context auto (max unknown)');
+   s.contextPicker.append(new Option(title,limit?String(limit):''));
+   for(const n of [1024,2048,4096,8192,16384,32768,65536,131072,262144,1048576])if(limit===null||n<limit)s.contextPicker.append(new Option((limit?t('上下文 ','Context '):t('输入预算 ','Context budget '))+tokenText(n),String(n)));
+  }
+  const output=Math.min(s.modePicker.value==='report'?8192:4096,Number.isSafeInteger(p?.max_output_tokens)&&p.max_output_tokens>0?p.max_output_tokens:262144);
+  s.contextNote.textContent=p?t('本次输出预算最多 ','Output budget up to ')+tokenText(output)+t(' 词元，按输入剩余范围缩减；模型配置的上下文上限：',' tokens, reduced for input; configured model context maximum: ')+tokenText(limit)+t('。实际词元由服务商报告。','. Actual token counts come from the provider.'):'';
+ }
  function controls(s){
   const available=!!s.picker.value, loading=s.profileState==='loading', failed=s.profileState==='failed';
   s.picker.disabled=s.busy||!available;
   s.modePicker.disabled=s.busy;
+  s.contextPicker.disabled=s.busy||!available;s.contextPicker.hidden=!available;
+  contextOptions(s);
   s.modelChoice.hidden=!available;
   s.setup.hidden=available||loading||failed;
   s.reload.hidden=!failed;
@@ -743,7 +768,10 @@ window.MakeAIResearch=function(){
   modeLabel.htmlFor=modePicker.id='bp-research-mode';
   modePicker.className='bp-research-mode-select';
   modePicker.append(new Option(t('简报','Brief'),'brief'),new Option(t('深度研报 · 单只 A 股','Report · one A-share'),'report'));
-  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,modeLabel,modePicker,setup,reload);
+  const contextLabel=el('label',t('上下文范围','Context scope'),'bp-chat-sr'),contextPicker=el('select');
+  contextPicker.id='bp-research-context';contextPicker.className='bp-research-context-select';contextLabel.htmlFor=contextPicker.id;
+  s.contextPicker=contextPicker;s.contextNote=el('p',null,'bp-chat-context-note');
+  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,modeLabel,modePicker,contextLabel,contextPicker,setup,reload);
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
   const sendActions=el('div',null,'bp-chat-send-actions');
@@ -752,7 +780,7 @@ window.MakeAIResearch=function(){
   sendActions.append(send);
   bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(el('p',t('向所选模型发送问题、可用公开资料及本对话最近三轮的摘要片段。不发送附件或账户信息。','Sends your question, public evidence and excerpts from up to three recent turns in this chat to the selected model. No attachments or account data.'),'bp-chat-privacy'),modelNotice,status,turnActions);
+  foot.append(el('p',t('向所选模型发送问题、可用公开资料及本对话最近三轮的摘要片段。不发送附件或账户信息。','Sends your question, public evidence and excerpts from up to three recent turns in this chat to the selected model. No attachments or account data.'),'bp-chat-privacy'),modelNotice,s.contextNote,status,turnActions);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
   if(s.voice?.preview)entry.append(s.voice.preview);
@@ -794,7 +822,8 @@ window.MakeAIResearch=function(){
    clearTurn(pendingId);s.pendingQuestion='';s.previewText='';history(s);s.status.textContent=t('已停止等待，没有发起新请求。','Stopped waiting. No new request was sent.');
   });
   question.addEventListener('input',()=>{status.textContent='';controls(s);});
-  picker.addEventListener('change',()=>controls(s));
+  picker.addEventListener('change',()=>{contextOptions(s,true);controls(s);});
+  modePicker.addEventListener('change',()=>controls(s));contextPicker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
   const canSend=()=>current===s&&section.isConnected&&!s.busy&&!s.historyOpening&&!pendingId&&!readPending()&&s.profileState==='loaded'&&picker.value&&question.value.trim();
   let composing=false;
@@ -819,13 +848,13 @@ window.MakeAIResearch=function(){
    if(!canSend())return;
    const profile=profileCache?.profiles.find(p=>p.id===picker.value);
    if(!profile||!ready(profile))return;
-   const value=question.value.trim(),parentId=s.tailId??null;let turnId=null;
+   const value=question.value.trim(),parentId=s.tailId??null,selection=contextPicker.value,revision=profile.model_revision;let turnId=null;
    s.failedTurn=null;
    s.busy=true;question.readOnly=true;
    status.textContent=t('正在查找可用公开资料…','Checking for available public evidence…');controls(s);
    try{
     const result=await request(endpoint+'/intent',{question:value,hint:ticker.test(s.freeReport?.symbol??'')?s.freeReport.symbol:ticker.test(s.symbol)?s.symbol:null}).catch(()=>null);
-    if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||!profileCache?.profiles.some(p=>p.id===profile.id&&ready(p))){
+    if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||contextPicker.value!==selection||!profileCache?.profiles.some(p=>p.id===profile.id&&p.model_revision===revision&&ready(p))){
      status.textContent=t('未发送；研究范围或模型已变更。','Not sent. The research scope or model changed.');return;
     }
     let symbol=result?.status==='education'?'EDUCATION':'GENERAL',symbols=[];
@@ -845,11 +874,11 @@ window.MakeAIResearch=function(){
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):
      (reportMode==='report'?t('深度研报 · 最多五项取证与测算：','Full report · up to five lookups: '):t('研究范围：','Scope: '))+symbols.join(' / ');
     history(s);
-    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(parentId?{parent_id:parentId}:{})},packet=>{
+    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(selection?{context_limit:Number(selection)}:{}),...(revision?{model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
      if(packet.type==='status'&&['evidence','generating'].includes(packet.stage))s.previewStage=packet.stage;
      if(packet.type==='delta'&&typeof packet.text==='string'){
       s.previewStage='generating';
-      s.previewText+=packet.text.slice(0,Math.max(0,6000-s.previewText.length));
+      s.previewText+=packet.text.slice(0,Math.max(0,32000-s.previewText.length));
      }
      queuePending(s);
     });

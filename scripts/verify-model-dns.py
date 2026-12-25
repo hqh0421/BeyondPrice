@@ -43,17 +43,22 @@ class Fixture(unittest.TestCase):
                 mock.calls.append(value)
                 if mock.variant=="rate":
                     self.send_response(429);self.end_headers();return
+                if mock.variant=="context":
+                    self.send_response(400);self.send_header("Content-Type","application/json");self.end_headers()
+                    self.wfile.write(b'{"error":{"code":"context_length_exceeded"}}');return
                 if mock.variant=="redirect":
                     self.send_response(302);self.send_header("Location","https://other.example.com");self.end_headers();return
                 self.send_response(200)
+                content = {"long":"x"*7000,"report":"Synthetic answer [E1]"}.get(mock.variant,"Synthetic answer")
+                finish = "length" if mock.variant=="length" else "stop"
                 if value.get("stream"):
                     self.send_header("Content-Type","text/event-stream");self.end_headers()
-                    for obj in [{"choices":[{"index":0,"delta":{"role":"assistant","content":"Synthetic answer"},"finish_reason":"stop"}]},{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}]:
+                    for obj in [{"choices":[{"index":0,"delta":{"role":"assistant","content":content},"finish_reason":finish}]},{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}]:
                         self.wfile.write(b"data: "+json.dumps(obj).encode()+b"\n\n")
                     self.wfile.write(b"data: [DONE]\n\n")
                 else:
                     self.send_header("Content-Type","application/json");self.end_headers()
-                    self.wfile.write(json.dumps({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}).encode())
+                    self.wfile.write(json.dumps({"choices":[{"finish_reason":finish,"message":{"role":"assistant","content":"OK" if value.get("max_tokens")==32 else content}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}).encode())
         server=ThreadingHTTPServer(("127.0.0.1",0),Provider)
         Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(lambda:(server.shutdown(),server.server_close()))

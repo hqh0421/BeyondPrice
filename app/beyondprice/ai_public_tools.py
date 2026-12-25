@@ -166,7 +166,7 @@ def _financial_tools(asks):
     return explicit or ["a_income", "a_cash", "a_balance"]
 
 
-def _plan(question, symbols, available, models, profile, call_id_factory):
+def _plan(question, symbols, available, models, profile, call_id_factory, **scope):
     messages = [
         {"role": "system", "content": "Select public evidence tools for the question. Return JSON only, exactly "
          '{"tool_ids":["id", ...]}. Return up to five tool IDs in priority order, with no arguments or duplicates. '
@@ -175,7 +175,7 @@ def _plan(question, symbols, available, models, profile, call_id_factory):
         {"role": "user", "content": json.dumps({"question": question, "symbols": symbols}, ensure_ascii=False)},
     ]
     try:
-        answer = models.generate_research(profile, messages, call_id_factory())
+        answer = models.generate_research(profile, messages, call_id_factory(), **scope)
         raw = answer["answer"]
         if answer.get("incomplete") is True:
             raise ValueError("incomplete plan")
@@ -422,7 +422,7 @@ def _replan(question, remaining_tools, facts):
     return gap_ids, ("ledger:fallback_gap" if gap_ids else "ledger:sufficient")
 
 
-def collect_public_tools(live, symbols, question, models, profile, call_id_factory):
+def collect_public_tools(live, symbols, question, models, profile, call_id_factory, **scope):
     """Execute a bounded two-round Plan-Execute-Ledger-Replan loop.
 
     Inspect observed facts and untried actions after the first round. Issue at most
@@ -437,7 +437,7 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
     available = {action: desc for action, desc in _TOOLS.items()
                  if (public_standby or action not in _STANDALONE_RESEARCH)
                  and any(action.startswith(market(s)) for s in symbols)}
-    actions, planner = _plan(question, symbols, available, models, profile, call_id_factory)
+    actions, planner = _plan(question, symbols, available, models, profile, call_id_factory, **scope)
     if "a_notices" in available and _wants_filings(question):
         actions = ["a_notices", *(action for action in actions if action != "a_notices")]
     per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]

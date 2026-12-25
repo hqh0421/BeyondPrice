@@ -284,3 +284,10 @@
 }
 
 .bp-watchpage .bp-list-caption span:nth-child(3){text-align:right}
+
+/* Context scope is compact and wraps independently of the send actions. */
+.bp-chat-model-slot{flex-wrap:wrap;gap:4px 6px}
+.bp-research-context-select{max-width:100%;min-width:0;height:28px;padding:0 8px;border:1px solid var(--line,#dedede);border-radius:7px;background:#fff;color:inherit;font-size:.78rem}
+.bp-chat-context-note:empty{display:none}
+.bp-chat-context-note{margin:3px 0 0;font-size:11px;line-height:1.45}
+@media(max-width:470px){.bp-chat-model-slot{align-items:center}.bp-research-context-select{flex:0 1 auto;max-width:100%}}
