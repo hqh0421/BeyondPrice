@@ -479,7 +479,6 @@ window.MakeAIResearch=function(){
    return [{key,question,preview,node}];
   });
   s.turnRail.replace(s.railEntries);
-  s.reading.classList.toggle('bp-chat-has-turn-rail',s.railEntries.length>1);
   queueTurnRail(s);
  }
  const nearLatest=box=>box.scrollHeight-box.clientHeight-box.scrollTop<=44;
@@ -799,7 +798,7 @@ window.MakeAIResearch=function(){
   latestAction.addEventListener('click',()=>{area.scrollTop=area.scrollHeight;area.focus({preventScroll:true});latestState(s);});
   area.addEventListener('scroll',()=>latestState(s),{passive:true});
 
-  const reading=s.reading=el('div',null,'bp-chat-reading');
+  const reading=el('div',null,'bp-chat-reading');
   s.turnRail=window.MakeTurnRail({
    label:t('本对话各轮','Turns in this conversation'),
    turnLabel:(number,prompt)=>t('第 '+number+' 轮：','Turn '+number+': ')+prompt,
