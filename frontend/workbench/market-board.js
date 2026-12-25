@@ -5,8 +5,8 @@ const t=window.BPDisplay.tr, stamp=window.BPDisplay.time, btc='BTC-USDT';
 const names={'000001.SH':[t('上证指数','SSE Composite'),'XSHG'],'000300.SH':[t('沪深 300','CSI 300'),'XSHG'],'399006.SZ':[t('创业板指','ChiNext'),'XSHE']};
 const H='https://www.federalreserve.gov/releases/h10/current/';
 const macro={broad_usd:[t('广义美元指数','Broad U.S. dollar index'),'index_jan_2006_100',t('2006 年 1 月 = 100','January 2006 = 100'),H],us_real_10y:[t('美国 10 年期实际利率','U.S. 10-year real yield'),'percent','%','https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve'],usd_cny:[t('美元兑人民币','USD/CNY'),'cny_per_usd',t('人民币 / 美元','CNY per USD'),H]};
-const ids=[...Object.keys(names),btc], cache=new Map(), requests=new Map(), mounts=new WeakMap();
-let node=null, selected=ids[0], timer, gate=0;
+const ids=[...Object.keys(names),btc], cache=new Map(), mounts=new WeakMap();
+let node=null, selected=ids[0], timer, request=null, generation=0, interestKey='', interestAt=0;
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
 const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
 const num=x=>typeof x==='string'&&/^-?\d{1,31}(\.\d{1,30})?$/.test(x)?Number(x):null;
@@ -31,18 +31,24 @@ function verify(k,d){
   if(rows.some((r,i)=>i>0&&rows[i-1].t>=r.t))throw Error();
   const c=d.calendar_coverage;
   const calendar=c?.scope==='scheduled_exchange_sessions_only'&&c.venue===d.venue&&Array.isArray(c.candidate_missing_dates)&&Array.isArray(c.unexpected_dates)&&c.candidate_missing_dates.every(day)&&c.unexpected_dates.every(day)?{complete:c.coverage_complete===true,missing:c.candidate_missing_dates,unexpected:c.unexpected_dates}:null;
-  return {rows,calendar,source:d.source};
+  return {rows,calendar,source:d.source,received_at:d.received_at};
  }
  return d;
 }
-const status=k=>{const e=cache.get(k)?.error;return e===429?t('来源限流','Rate limited'):e===403?t('来源未授权','Not authorized'):e?t('暂无可用数据','Data unavailable'):t('正在加载…','Loading…');};
+const states={waiting:t('待获取','Waiting'),loading:t('正在更新','Updating'),failed:t('更新失败','Refresh failed'),
+ disabled:t('未启用来源','Source disabled'),paused:t('自动更新暂停','Refresh paused'),stale:t('旧快照','Stale'),
+ closed:t('休市快照','Closed-session snapshot'),unknown_calendar:t('交易日历未知','Calendar unknown'),
+ snapshot:t('本机快照','Local snapshot'),offline:t('本机连接中断','Local connection lost')};
+const status=k=>states[cache.get(k)?.state]||states.waiting;
 const prior=t(' · 上次成功值',' · Last successful');
+const retained=k=>cache.get(k)?.data&&['failed','stale','paused','offline','unknown_calendar'].includes(cache.get(k)?.state);
 const sourceName=s=>({'HiThink Financial-API':t('同花顺','HiThink'),'Tencent Quote':t('腾讯行情','Tencent Quote'),
  'Sina Finance':t('新浪财经','Sina Finance'),Eastmoney:t('东方财富','Eastmoney'),OKX_PUBLIC:'OKX'}[s]||s||t('来源待确认','Source unconfirmed'));
 const compact=n=>new Intl.NumberFormat(document.documentElement.lang,{notation:'compact',maximumFractionDigits:2}).format(n);
 const sign=(n,p=2)=>n===null?'—':(n>0?'+':'')+fmt(n,p);
-const sourceTime=(isBtc,d)=>!d?.data?'':isBtc?t('快照 ','Snapshot ')+tm(d.data.ticker_generated_at):
- d.data.provider_batch_at?t('批次 ','Batch ')+tm(d.data.provider_batch_at):t('接收 ','Received ')+tm(d.data.received_at);
+const sourceTime=(isBtc,d,item)=>!d?.data?'':isBtc?t('快照 ','Snapshot ')+tm(d.data.ticker_generated_at):
+ (item?.cache_previous?item.cache_batch_at:d.data.provider_batch_at)?t('批次 ','Batch ')+tm(item?.cache_previous?item.cache_batch_at:d.data.provider_batch_at):
+ t('接收 ','Received ')+tm(item?.cache_previous?item.cache_received_at:d.data.received_at);
 function marketRow(id){
  const isBtc=id===btc,k=isBtc?'btc':'index',d=cache.get(k);
  const item=d?.data?.items?.find(x=>x.thscode===id), quote=isBtc?d?.data:item?.status==='reported'?item:null;
@@ -50,10 +56,11 @@ function marketRow(id){
  const delta=isBtc&&base>0&&price>0?100*(price/base-1):isBtc?null:num(quote?.price_change_ratio_pct);
  const change=isBtc&&base>0&&price>0?price-base:isBtc?null:num(quote?.price_change);
  const volume=num(isBtc?quote?.volume_24h_btc:quote?.volume),turnover=num(isBtc?quote?.turnover_24h_usdt:quote?.turnover);
- const old=isBtc&&quote&&(quote.freshness==='stale'||Date.now()-Date.parse(quote.ticker_generated_at)>=60000);
- const state=d?.error&&d.data?t('上次成功','Last successful'):price===null?(d?.data?t('无有效报价','No valid quote'):status(k)):
-  old?t('已过时','Stale'):isBtc?t('现货快照','Spot snapshot'):t('指数快照','Index snapshot');
- return {isBtc,k,d,quote,price,delta,change,volume,turnover,old,state,source:sourceName(isBtc?'OKX_PUBLIC':d?.data?.source),time:sourceTime(isBtc,d)};
+ const old=isBtc&&quote&&quote.freshness==='stale'; // Shared server snapshot state is the freshness authority.
+ const state=item?.cache_previous?t('更新失败 · 上次值','Refresh failed · last value'):
+  retained(k)?status(k)+prior:!d?.data?status(k):price===null?t('无有效报价','No valid quote'):
+  d.state==='closed'?status(k):old?t('已过时','Stale'):isBtc?t('现货快照','Spot snapshot'):t('指数快照','Index snapshot');
+ return {isBtc,k,d,quote,price,delta,change,volume,turnover,old,state,source:sourceName(isBtc?'OKX_PUBLIC':d?.data?.source),time:sourceTime(isBtc,d,item)};
 }
 function colour(node,delta){node.classList.toggle('is-up',delta>0);node.classList.toggle('is-down',delta<0);}
 function paint(part='all'){
@@ -99,16 +106,24 @@ function paint(part='all'){
    m.observed.textContent=n===null?'—':item.observation_date;
    m.released.textContent=day(item?.release_date)?item.release_date:'—';
    m.detail.textContent=n===null?(src?.data?t('暂无观测','No observation'):status('macro')):
-    (src?.error?t('上次成功','Last successful'):item.status==='stale'?t('较早观测','Older observation'):t('已返回','Reported'));
+    (item.cache_previous?t('更新失败 · 上次值','Refresh failed · last value'):retained('macro')?status('macro')+prior:
+     item.status==='stale'?t('较早观测','Older observation'):t('已返回','Reported'));
+   m.detail.title=item?.cache_received_at?t('上次读取 ','Last retrieved ')+tm(item.cache_received_at):'';
   }
+  if(w.macroStamp)w.macroStamp.textContent=src?.data?t('采集于 ','Retrieved ')+tm(src.data.retrieved_at)+' · '+status('macro'):status('macro');
  }
  if(part==='all'||part==='daily:'+selected){
   const k='daily:'+selected,d=cache.get(k),close=d?.data?.rows.at(-1);
-  w.plot.replaceChildren();
+  const label=close?t('最近收盘 ','Last close ')+close.t+' · '+fmt(+close.c)+' · '+sourceName(d.data.source)+' · '+t('读取 ','Retrieved ')+tm(d.data.received_at)+(retained(k)?' · '+status(k)+prior:''):
+   d?.data?t('无可用日线','No bars'):status(k);
+  const plotKey=JSON.stringify([selected,d?.data?.rows,d?.data?.calendar,window.BPDisplay.prefs.chart,window.BPDisplay.prefs.ma5,window.BPDisplay.prefs.ma20]);
+  if(w.plotKey===plotKey&&w.plot.querySelector('.bp-terminal-plot-source')){
+   w.plot.querySelector('.bp-terminal-plot-source').textContent=label;return;
+  }
+  w.plotKey=plotKey;w.plot.replaceChildren();
   const bar=el('div',undefined,'bp-terminal-plot-heading');
   bar.append(el('h3',names[selected][0]+t(' · 日K',' · Daily bars')),el('span',t('已结束交易日','Closed sessions'),'bp-terminal-mode'));
-  w.plot.append(bar,el('p',close?t('最近收盘 ','Last close ')+close.t+' · '+fmt(+close.c)+' · '+sourceName(d.data.source)+(d.error?prior:''):
-   d?.data?t('无可用日线','No bars'):cache.get('index')?.error?status('index'):status(k),'sub bp-terminal-plot-source'));
+  w.plot.append(bar,el('p',label,'sub bp-terminal-plot-source'));
   if(close&&window.BPMarketChart){
    const chart=el('div');chart.innerHTML=window.BPMarketChart.render(d.data.rows,{btc:false,calendar:d.data.calendar,volumeUnit:null,turnoverUnit:null,terminal:true});w.plot.append(chart);
   }else{
@@ -118,52 +133,52 @@ function paint(part='all'){
  }
 }
 const visible=()=>!!node?.isConnected&&!document.hidden;
-async function get(k,path,ttl,body){
- const prev=cache.get(k);if(!visible()||requests.has(k)||(prev?.until??0)>Date.now())return;
- const c=new AbortController(), timeout=setTimeout(()=>c.abort('timeout'),k==='macro'?18000:9000);requests.set(k,c);
- try{
-  const r=await fetch('/api/v1/'+path,{signal:c.signal,mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
-  if(!r.ok){void r.body?.cancel().catch(()=>{});throw Error(String(r.status));}
-  const d=verify(k,await r.json());if(c.signal.aborted)return;
-  cache.set(k,{data:d,until:Date.now()+ttl});
-  if(k==='btc')document.dispatchEvent(new CustomEvent('bp:market-btc-snapshot',{detail:d}));
- }catch(e){
-  if(c.signal.aborted&&c.signal.reason!=='timeout')return;
-  const error=Number(e.message)||502;cache.set(k,{data:prev?.data,error,until:Date.now()+(error===403?300000:60000)});
- }finally{
-  clearTimeout(timeout);if(requests.get(k)===c)requests.delete(k);
-  if(k==='index'||k.startsWith('daily:'))gate=Math.max(gate,Date.now()+1350);
-  if(!c.signal.aborted||c.signal.reason==='timeout'){paint(k);if(k==='index'&&cache.get(k)?.error)paint('daily:'+selected);}
-  schedule();
- }
+const keys=['index','btc','macro',...Object.keys(names).map(k=>'daily:'+k)];
+function wanted(){
+ const section=active();
+ return section==='overview'?{section,index:selected}:section==='macro'?{section}:null;
 }
-const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-function openHours(){
- const p=Object.fromEntries(clock.formatToParts(Date.now()).map(x=>[x.type,x.value])), m=+p.hour*60+ +p.minute;
- return !['Sat','Sun'].includes(p.weekday)&&(m>=575&&m<690||m>=780&&m<900);
-}
-const stockBusy=()=>[...requests.keys()].some(k=>k==='index'||k.startsWith('daily:'));
 function schedule(){
  clearTimeout(timer);if(!visible())return;
- const now=Date.now(), at=[];
- const section=active();
- for(const k of section==='macro'?['macro']:section==='overview'?['btc']:[])if(!requests.has(k))at.push(cache.get(k)?.until??now);
- const i=cache.get('index');
- if(section==='overview'&&!stockBusy()&&(!i||i.error||openHours()))at.push(Math.max(gate,i?.until??now));
- if(section==='overview'&&!stockBusy()&&i?.data&&!i.error&&selected!==btc)at.push(Math.max(gate,cache.get('daily:'+selected)?.until??now));
- if(at.length)timer=setTimeout(cycle,Math.max(50,Math.min(...at)-now));
+ const next=JSON.stringify(wanted());timer=setTimeout(cycle,next!==interestKey?100:5000);
 }
-function cycle(){
- if(!visible())return;
- const section=active();
- if(section==='macro'){void get('macro','global-context',900000);schedule();return;}
- if(section!=='overview'){schedule();return;}
- const now=Date.now(), i=cache.get('index');
- if(!stockBusy()&&now>=gate){
-  if((!i||i.error||openHours())&&(i?.until??0)<=now)void get('index','index-quotes',60000);
-  else if(i?.data&&!i.error&&selected!==btc)void get('daily:'+selected,'index-daily?symbol='+encodeURIComponent(selected),900000);
+async function cycle(){
+ if(!visible()||request)return;
+ const body=wanted(),key=JSON.stringify(body),version=generation,ctl=new AbortController();request=ctl;
+ const timeout=setTimeout(()=>ctl.abort('timeout'),8000);
+ try{
+  if(body&&(key!==interestKey||Date.now()-interestAt>=30000)){
+   const r=await fetch('/api/v1/market-cache-interest',{method:'POST',headers:{'X-BP-Local':'1','Content-Type':'application/json'},
+    body:JSON.stringify(body),mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:ctl.signal});
+   if(!r.ok)throw Error();interestKey=key;interestAt=Date.now();
+  }else if(!body)interestKey=key;
+  const r=await fetch('/api/v1/market-cache',{headers:{'X-BP-Local':'1'},mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:ctl.signal});
+  if(!r.ok)throw Error();const payload=await r.json();
+  if(version!==generation||ctl.signal.aborted)return;
+  if(payload.version!==1||!payload.entries||typeof payload.entries!=='object')throw Error();
+  for(const k of keys){
+   const row=payload.entries[k],prev=cache.get(k);
+   if(!row||!Object.hasOwn(states,row.state))throw Error();
+   const data=row.data===null?null:verify(k,row.data);
+   const entry={data,state:row.state};
+   if(JSON.stringify(entry)===JSON.stringify(prev))continue;
+   cache.set(k,entry);paint(k);
+   if(k==='btc'&&data&&row.state==='snapshot'&&data.retrieved_at!==prev?.data?.retrieved_at)
+    document.dispatchEvent(new CustomEvent('bp:market-btc-snapshot',{detail:data}));
+  }
+ }catch{
+  if(version!==generation||ctl.signal.aborted&&ctl.signal.reason!=='timeout')return;
+  for(const k of keys){
+   const prev=cache.get(k);
+   if(prev?.state==='offline')continue;
+   cache.set(k,{data:prev?.data??null,state:'offline'});paint(k);
+  }
+  // Retry local service with usual cadence, not a tight retry loop.
+  interestKey=key;interestAt=0;
+ }finally{
+  clearTimeout(timeout);if(request===ctl)request=null;
+  if(visible())schedule();
  }
- void get('btc','live/query',60000,{action:'btc_ticker'});schedule();
 }
 const active=()=>node?.closest('[data-page-sections]')?.querySelector('[data-section-tab][aria-selected=true]')?.dataset.sectionTab;
 function mount(root){
@@ -191,7 +206,7 @@ function mount(root){
  }
  table.append(list);
  const quotePanel=el('section',undefined,'bp-terminal-panel bp-terminal-market-list'),quoteHead=el('div',undefined,'bp-terminal-panel-heading');
- quoteHead.append(el('h2',t('市场横截面','Market snapshot')),el('span',t('非逐笔 · 独立比较基准','Not tick-by-tick · independent baselines'),'bp-terminal-mode'));
+ quoteHead.append(el('h2',t('市场横截面','Market snapshot')),el('span',t('本机快照 · 非逐笔 · 独立比较基准','Local snapshot · Not tick-by-tick · independent baselines'),'bp-terminal-mode'));
  quotePanel.append(quoteHead,table);
  const chartPanel=el('section',undefined,'bp-terminal-panel bp-terminal-chart-panel');
  const summary=el('div',undefined,'bp-terminal-summary'),primary=el('div'),meta=el('div',undefined,'bp-terminal-summary-meta');
@@ -215,17 +230,18 @@ function mount(root){
  root.classList.add('bp-market-board','bp-terminal-overview');root.append(quotePanel,chartPanel);
  const data=root.closest('[data-page-sections]')?.querySelector('[data-market-macro]');
  data?.classList.add('bp-market-board');
- if(data){const panel=el('section',undefined,'bp-terminal-panel'),header=el('div',undefined,'bp-terminal-panel-heading');header.append(el('h2',t('全球宏观观察','Global macro observations')),el('span',t('日度 · 非即时汇率','Daily · not live FX'),'bp-terminal-mode'));panel.append(header,macroTable);data.append(panel);}
- mounts.set(root,{cards,stats,plot,volHead:th[3],turnHead:th[4],summaryName,summaryPrice,summaryDelta,summaryStatus,summaryTime,summaryVolume,summaryTurnover});
+ let macroStamp=null;
+ if(data){const panel=el('section',undefined,'bp-terminal-panel'),header=el('div',undefined,'bp-terminal-panel-heading');header.append(el('h2',t('全球宏观观察','Global macro observations')),el('span',t('日度 · 非即时汇率','Daily · not live FX'),'bp-terminal-mode'));macroStamp=el('p',undefined,'sub bp-terminal-plot-source');panel.append(header,macroStamp,macroTable);data.append(panel);}
+ mounts.set(root,{cards,stats,plot,macroStamp,volHead:th[3],turnHead:th[4],summaryName,summaryPrice,summaryDelta,summaryStatus,summaryTime,summaryVolume,summaryTurnover});
 }
-function pause(){clearTimeout(timer);for(const c of requests.values())c.abort();requests.clear();}
+function pause(){clearTimeout(timer);generation++;request?.abort();request=null;interestKey='';interestAt=0;}
 function scan(){
  const target=main.querySelector('[data-market-board]');if(node===target)return;
  node=target;if(!target){pause();return;}
  if(!mounts.has(node))mount(node);
  paint();cycle();
 }
-document.addEventListener('bp:live-settings-changed',()=>{pause();cache.clear();gate=0;if(visible()){paint();cycle();}});
+document.addEventListener('bp:live-settings-changed',()=>{pause();cache.clear();if(visible()){paint();cycle();}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else{paint();cycle();}});
 main.addEventListener('bp:page-section',e=>{if(e.detail.group==='market'){paint();cycle();}});
 new MutationObserver(scan).observe(main,{childList:true,subtree:true});scan();

@@ -46,6 +46,7 @@ from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
 from .local_voice_stream import OnlineVoice, STREAM_MAX_CHUNK_BYTES
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
 from .watch_quotes import WatchQuotes
+from .market_overview import MarketOverview
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +125,9 @@ def make_handler(
     voice_ingest = BoundedSemaphore(1)
     research_streams = BoundedSemaphore(4)
     workspace = Workspace(repo.path)
-    watch_quotes = WatchQuotes(live, workspace, repo.path.parent, disabled=os.getenv('BP_DISABLE_WATCH_REFRESH') == '1') if desktop_only else None
+    refresh_disabled = os.getenv('BP_DISABLE_WATCH_REFRESH') == '1'
+    market_overview = MarketOverview(live, global_context, disabled=refresh_disabled) if desktop_only else None
+    watch_quotes = WatchQuotes(live, workspace, repo.path.parent, disabled=refresh_disabled, overview=market_overview) if desktop_only else None
     market_alerts = MarketAlerts(notifications, workspace) if desktop_only else None
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
@@ -344,6 +347,19 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if market_overview and tail in (["market-cache"], ["market-cache-interest"]):
+                if qs or self.headers.get("X-BP-Local") != "1":
+                    raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
+                if tail == ["market-cache"]:
+                    if method != "GET":
+                        raise Problem(405, "METHOD_NOT_ALLOWED", "仅支持读取本机快照。")
+                    return 200, market_overview.view()
+                if method != "POST" or self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host','').lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "仅限同源本机工作台。")
+                try:
+                    return 200, market_overview.interest(self._read_json(strict=True, max_bytes=512))
+                except (ValueError, TypeError):
+                    raise Problem(422, "MARKET_SCOPE_INVALID", "行情范围无效。") from None
             if watch_quotes and tail == ["watch-quotes"]:
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
@@ -1133,6 +1149,7 @@ def make_handler(
 
     Handler.account_cache = cache
     Handler.watch_quotes = watch_quotes
+    Handler.market_overview = market_overview
     Handler.notifications = notifications
     return Handler
 

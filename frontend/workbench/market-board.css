@@ -189,3 +189,5 @@
  .bp-terminal-symbol-search{order:3;flex-basis:100%;max-width:none}
  .bp-market-dashboard .official-chart text{font-size:12px}
 }
+
+.bp-terminal-panel>.bp-terminal-plot-source{padding:5px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}

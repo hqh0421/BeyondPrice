@@ -127,8 +127,9 @@ def valid_saved(symbol, value, now):
         return False
 
 class WatchQuotes:
-    def __init__(self, live, workspace, parent, *, disabled=False, clock=monotonic, wall=time):
+    def __init__(self, live, workspace, parent, *, disabled=False, clock=monotonic, wall=time, overview=None):
         self.live, self.workspace = live, workspace
+        self.overview, self.overview_next = overview, True
         self.disabled, self.clock, self.wall = disabled, clock, wall
         self.lock, self.run_lock, self.stop = RLock(), Lock(), Event()
         self.thread = None
@@ -231,10 +232,46 @@ class WatchQuotes:
     def loop(self):
         while not self.stop.is_set():
             try:
-                self.step()
+                self.cycle()
             except (sqlite3.Error, ValueError, OSError):
                 pass
             self.stop.wait(1)
+
+    def cycle(self):
+        # One producer for both scopes. Alternate when both are due; use an
+        # otherwise-idle slot for whichever has work. No browser fan-out.
+        if self.overview and self.overview_next and self.step_overview():
+            self.overview_next = False
+            return True
+        if self.step():
+            self.overview_next = True
+            return True
+        if self.overview and self.step_overview():
+            self.overview_next = False
+            return True
+        return False
+
+    def step_overview(self):
+        if self.disabled or self.stop.is_set() or not self.run_lock.acquire(blocking=False):
+            return False
+        try:
+            _, symbols = self.scope()
+            now,tick=self.wall(),self.clock()
+            with self.live._config_lock:
+                status,config=self.live.status(),self.live._config_revision
+                revision=getattr(self.live,'_market_revision',config)
+            with self.lock:
+                self.sync_generation(revision)
+                if tick<self.next:return False
+                key=self.overview.reserve(status,revision,tick,now,BTC in symbols,self.group_due)
+                if key is None:return False
+                self.next=tick+GAP
+            limited=self.overview.refresh(key,status,config,revision,self.stop)
+            if limited:
+                group='crypto' if key=='btc' else 'macro' if key=='macro' else 'stock'
+                with self.lock:self.group_due[group]=self.clock()+60
+            return True
+        finally:self.run_lock.release()
 
     def off_hours_eligible(self, symbol, value, now):
         session, dt = a_session(symbol, now)
@@ -270,6 +307,12 @@ class WatchQuotes:
                 self.prune(symbols, now)
                 if tick < self.next or not symbols:
                     return False
+                if self.overview and BTC in symbols and BTC not in self.values:
+                    shared=self.overview.shared_btc(status,market_revision,now)
+                    if shared is not None:
+                        value=normalize(BTC,shared,now,status)
+                        if value:
+                            self.values[BTC]=value;self.due[BTC]=tick+max(0,INTERVAL['crypto']-(now-timestamp(value['received_at'])));self.save(BTC,value)
                 order = [(self.cursor + offset) % len(symbols) for offset in range(len(symbols))]
                 # BTC is a separate 24-hour product. It may not wait for
                 # hundreds of equities to rotate; reserve a due slot without
@@ -306,6 +349,7 @@ class WatchQuotes:
                 if self.live._config_revision != config:
                     return True
             rate_limited = False
+            raw = None
             try:
                 raw = self.live.query("btc_ticker" if chosen == BTC else "a_quote",
                                       None if chosen == BTC else chosen, record_market=False)
@@ -340,6 +384,8 @@ class WatchQuotes:
                             self.failures.pop(chosen, None)
                             if value != previous:
                                 self.save(chosen, value)
+                    if chosen==BTC and self.overview:
+                        self.overview.note_watch_btc(raw if value is not None else None,status,market_revision,rate_limited)
                     if value is None:
                         count = min(5, self.failures.get(chosen, 0) + 1)
                         self.failures[chosen] = count

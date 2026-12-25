@@ -7,3 +7,5 @@
 同花顺授权与报表隔离离线回归：`python scripts/verify-ledger-isolation.py`，需要本机 Python 和支持 AES-GCM 的 OpenSSL 3，不需要 Docker、账本凭据或模型。仅使用本机回环与模拟供应商。
 
 自选报价缓存专项：`python scripts/verify-watch-quotes.py`。合成时钟、供应商和实际回环 HTTP，覆盖轮转、限流、时段、删除、停用、默认不落盘、批准留存重启和关闭留存门禁；不请求真实行情、账户、模型或发消息。
+
+市场概览共享缓存专项：`python scripts/verify-market-overview-cache.py`；固定范围租约、GET纯读、共享生产者/BTC、代际与失败留存、宏观日期及无额外落盘的合成回归。
