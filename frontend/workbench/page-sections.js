@@ -42,3 +42,23 @@
  }
  window.BPPageSections=Object.freeze({render,activate,paginate,pagerFocus});
 })();
+
+// Local status reads only: one timer per visible mount, never a producer.
+window.BPLocalRead=function(root,read,interval=20000){
+ let timer=null, running=false, stopped=false;
+ const visible=()=>root.isConnected&&!document.hidden&&!root.closest('[hidden]');
+ function stop(){stopped=true;clearTimeout(timer);observer.disconnect();document.removeEventListener('visibilitychange',wake);}
+ function schedule(ms=typeof interval==='function'?interval():interval){
+  clearTimeout(timer);if(stopped||!visible())return;
+  timer=setTimeout(tick,ms);
+ }
+ async function tick(){if(!root.isConnected){stop();return;}if(!visible()||running)return;
+  running=true;try{await read();}finally{running=false;schedule();}
+ }
+ function wake(){clearTimeout(timer);if(!root.isConnected){stop();return;}if(visible())schedule(0);}
+ let wasVisible=visible();
+ const observer=new MutationObserver(()=>{if(!root.isConnected){stop();return;}const next=visible();if(next!==wasVisible){wasVisible=next;wake();}});
+ observer.observe(document.getElementById('body'),{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+ document.addEventListener('visibilitychange',wake);wake();
+ return {schedule,stop};
+};

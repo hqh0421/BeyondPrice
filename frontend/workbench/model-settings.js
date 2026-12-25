@@ -158,9 +158,9 @@
     root.dataset.usageMounted='true';root.classList.add('bp-live-pref','bp-model-prefs');
     root.innerHTML=
       '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+t('词元用量','Token usage')+'</h2><p>'+t('最近 30 个 UTC 自然日，仅统计提供商实际回传的数据。','Last 30 UTC calendar days. Only provider-reported counts are included.')+'</p></div><button type="button" data-model-refresh>'+t('刷新','Refresh')+'</button></div>'+
-      '<div data-model-usage class="bp-model-usage" aria-live="polite"></div></section>';
+      '<p class="sub" role="status" data-usage-status></p><div data-model-usage class="bp-model-usage" aria-live="polite"></div></section>';
     const q=s=>root.querySelector(s);
-    let refreshing=false;
+    let refreshing=false,confirmed=false,fingerprint="";
     function metric(k,label,data){
       return '<div><small>'+label+'</small><b>'+nb(data[k])+'</b></div>';
     }
@@ -174,6 +174,9 @@
       try{
         const view=await req('usage');if(!root.isConnected)return;
         if(view?.source!=='provider_reported'||!view.totals||!Array.isArray(view.daily)||!Array.isArray(view.models))throw Error();
+        q('[data-usage-status]').textContent='';
+        const key=JSON.stringify(view);if(confirmed&&key===fingerprint)return;
+        confirmed=true;fingerprint=key;
         const {totals,daily,models}=view;
         const calls=t('有用量回执的调用','Calls with usage'), input=t('输入词元','Input tokens'), output=t('输出词元','Output tokens'), total=t('总词元','Total tokens');
         if(totals.calls===0){pane.innerHTML='<p class="bp-model-empty">'+t('暂无用量记录。投研目前未接入模型。','No usage recorded. Research is not connected to a model yet.')+'</p>';return;}
@@ -184,11 +187,11 @@
            ['daily',t('按日','By day'),table(daily,[t('日期（UTC）','Date (UTC)'),calls,input,output,total],d=>d.day_utc)],
            ['models',t('按模型','By model'),'<p class="sub">'+t('最多显示 12 项。','Shows up to 12 models.')+'</p>'+table(models,[t('模型','Model'),calls,input,output,total],d=>(Object.hasOwn(names,d.provider)?names[d.provider]:t('未知','Unknown'))+' · '+d.model)],
           ],selected);
-      }catch{pane.textContent=t('词元用量暂不可读。','Token usage is temporarily unavailable.');}
+       }catch{if(root.isConnected)q('[data-usage-status]').textContent=confirmed?t('暂时无法刷新，保留上次用量。','Refresh unavailable; showing last confirmed usage.'):t('暂时无法读取用量。','Token usage is temporarily unavailable.');}
       finally{refreshing=false;control.disabled=false;pane.removeAttribute('aria-busy');}
     }
     q('[data-model-refresh]').addEventListener('click',usage);
-    void usage();
+    window.BPLocalRead(root,usage);
   }
   const find=()=>{
     $root.querySelectorAll('[data-model-settings]:not([data-model-mounted])').forEach(mount);

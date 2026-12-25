@@ -64,3 +64,16 @@
 .bp-market-alert-rule p{margin:0}
 [data-market-alert-settings] .bp-pref-footer{padding:0 22px 10px}
 @media(max-width:620px){.bp-settings-tabs{gap:2px}.bp-settings-tabs [role=tab]{padding-inline:9px;font-size:13px}.bp-market-alert-editor{margin-inline:14px}.bp-market-alert-guide,.bp-market-alert-list,[data-market-alert-settings] .bp-pref-footer{padding-inline:14px}}
+
+/* Equal-height channel cards; neutral typographic identifiers, not brand logos. */
+.bp-im-grid{align-items:stretch}
+.bp-im-card header{align-items:flex-start;min-height:40px}
+.bp-im-card h3{display:flex;align-items:center;gap:8px}
+.bp-im-mark{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:8px;background:var(--pref-line);font-size:14px;font-weight:700}
+.bp-im-card>p{min-height:2.7em;font-family:inherit;font-size:12px}
+.bp-im-card .bp-pref-actions{margin-top:auto;align-items:center;min-height:36px}
+[data-saved-review-list] details{padding:12px 0;border-bottom:1px solid var(--pref-line,#e4e4e4);overflow-wrap:anywhere}
+[data-saved-review-list] summary{cursor:pointer;font-weight:600}
+[data-saved-review-list] details p{white-space:pre-wrap}
+
+.bp-im-card .bp-im-test-hint{min-height:1.5em;color:inherit;opacity:.75;font-size:12px}

@@ -37,7 +37,7 @@
       '<div class="bp-pref-actions"><button type="submit">'+tr('保存为关闭状态','Save disabled')+'</button><button type="button" data-market-cancel>'+tr('取消','Cancel')+'</button></div>'+
       '</form></details><div class="bp-market-alert-list" data-market-rules></div><div class="bp-pref-footer"><p role="status" data-market-status></p></div></section>';
     const q=s=>root.querySelector(s),form=q('form'),details=q('details'),summary=q('summary'),channelList=q('[data-market-channels]'),list=q('[data-market-rules]');
-    let snapshot=null,busy=false,edit=null;
+    let snapshot=null,busy=false,edit=null,fingerprint="",readError=false;
     const slot=k=>form.elements.namedItem(k);
     const announce=(msg,bad=false)=>{q('[data-market-status]').textContent=msg;q('[data-market-status]').dataset.error=String(bad);};
     const restrictMetric=()=>{
@@ -91,13 +91,14 @@
     async function update(payload) {
       if(busy||!root.isConnected)return;busy=true;controls();
       try{
-        const headers={'X-BP-Local':'1'},opts={headers,credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'};
+        const headers={'X-BP-Local':'1'},opts={headers,credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(payload?25000:10000)};
         if(payload){headers['Content-Type']='application/json';Object.assign(opts,{method:'POST',body:JSON.stringify(payload)});}
         const r=await fetch('/api/v1/market-alerts',opts),data=await r.json();if(!r.ok)throw Error(data.code||'HTTP');
-        if(!root.isConnected)return;render(data);
+        if(!root.isConnected)return;const key=JSON.stringify(data);if(!snapshot||key!==fingerprint||payload){render(data);fingerprint=key;}
+        if(readError){announce('');readError=false;}
         if(payload){if(payload.action==='save'){reset();details.open=false;summary.focus({preventScroll:true});}
           announce(tr('本地规则已更新。','Local rule updated.'));document.dispatchEvent(new Event('bp:market-alerts-changed'));}
-      }catch(err){if(root.isConnected){snapshot=null;announce(errors[err.message]||tr('状态待确认，请刷新。','Status unconfirmed; refresh.'),true);}}
+      }catch(err){if(root.isConnected){snapshot=null;readError=!payload;announce(errors[err.message]||tr('状态待确认，请刷新。','Status unconfirmed; refresh.'),true);}}
       finally{busy=false;if(root.isConnected)controls();}
     }
     function reset(){edit=null;form.reset();choices(false);summary.textContent=tr('新增阈值规则','Add threshold rule');}
@@ -128,7 +129,7 @@
       void update(payload);
     });
     refreshers.set(root,()=>{if(root.isConnected&&!busy)void update();});
-    void update();
+    window.BPLocalRead(root,()=>details.open?undefined:update());
   }
   const find=()=>main.querySelectorAll('[data-market-alert-settings]:not([data-market-alert-mounted])').forEach(mount);
   document.addEventListener('bp:im-configuration-changed',()=>main.querySelectorAll('[data-market-alert-settings]').forEach(root=>refreshers.get(root)?.()));

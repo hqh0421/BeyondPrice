@@ -143,3 +143,42 @@ window.MakeResearchHistory=function({onSelect}){
  });
  return {node,open,close:finish};
 };
+
+// Saved reports are local records; opening details never invokes research.
+(()=> {
+ const host=document.getElementById('body'),t=window.BPDisplay.tr;
+ let page=0;
+ function mount(root){
+  root.dataset.savedReviewMounted='true';
+  const status=document.createElement('p'), rows=document.createElement('div'), nav=document.createElement('div');
+  status.className='sub';status.setAttribute('role','status');nav.className='bp-pages';
+  root.append(status,rows,nav);status.textContent=t('读取本地复盘…','Loading local reviews…');
+  let items=[],confirmed=false, fingerprint='';
+  function draw(){
+   rows.replaceChildren();nav.replaceChildren();
+   const last=Math.max(0,Math.ceil(items.length/6)-1);page=Math.min(page,last);
+   for(const row of items.slice(page*6,page*6+6)){
+    const detail=document.createElement('details'),summary=document.createElement('summary'),answer=document.createElement('p'),date=document.createElement('small');
+    summary.textContent=row.question;date.textContent=window.BPDisplay.time(row.review_saved_at);
+    answer.textContent=row.answer;detail.append(summary,date,answer);rows.append(detail);
+   }
+   if(last)for(const [offset,label] of [[-1,t('上一页','Previous')],[1,t('下一页','Next')]]){
+    const b=document.createElement('button');b.type='button';b.className='outline';b.textContent=label;
+    b.disabled=page+offset<0||page+offset>last;b.onclick=()=>{page+=offset;draw();};nav.append(b);
+   }
+   if(last){const label=document.createElement('small');label.textContent=(page+1)+' / '+(last+1);nav.prepend(label);}
+  }
+  window.BPLocalRead(root,async()=>{
+   try{
+    const r=await fetch('/api/v1/ai-research/history?saved=1',{mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.items))throw Error();if(!root.isConnected)return;
+    const next=d.items.slice(0,300).filter(row=>row&&typeof row.id==='string'&&typeof row.question==='string'&&typeof row.answer==='string'&&Number.isFinite(Date.parse(row.review_saved_at)));
+    const seen=new Set();items=next.filter(row=>!seen.has(row.id)&&seen.add(row.id)).sort((a,b)=>Date.parse(b.review_saved_at)-Date.parse(a.review_saved_at));
+    const key=JSON.stringify(items);if(!confirmed||key!==fingerprint){draw();fingerprint=key;}
+    confirmed=true;status.textContent=items.length?t('已保存复盘：','Saved reviews: ')+items.length:t('还没有保存的复盘。','No saved reviews yet.');
+   }catch{if(root.isConnected)status.textContent=confirmed?t('暂时无法刷新，保留上次记录。','Refresh unavailable; showing last confirmed records.'):t('暂时无法读取本地复盘。','Local reviews unavailable.');}
+  });
+ }
+ const find=()=>host.querySelectorAll('[data-saved-review-list]:not([data-saved-review-mounted])').forEach(mount);
+ new MutationObserver(find).observe(host,{childList:true,subtree:true});find();
+})();

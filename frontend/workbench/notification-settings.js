@@ -24,17 +24,18 @@
   function mount(root) {
     root.dataset.imMounted = 'true';
     root.classList.add('bp-live-pref');
-    const cards = Object.keys(names).map(key => '<article class="bp-im-card" data-im-channel="'+key+'"><header><h3>'+names[key]+'</h3><span class="bp-pref-tag" data-im-state></span></header>'+
+    const icon={dingtalk:tr('钉','D'),feishu:tr('飞','F'),wecom:tr('企','W')};
+    const cards = Object.keys(names).map(key => '<article class="bp-im-card" data-im-channel="'+key+'"><header><h3><span class="bp-im-mark" aria-hidden="true">'+icon[key]+'</span>'+names[key]+'</h3><span class="bp-pref-tag" data-im-state></span></header>'+
       '<p>'+hints[key]+'</p><details><summary>'+tr('配置或更换机器人','Configure or replace bot')+'</summary>'+
       '<form autocomplete="off"><div class="bp-pref-fields"><label>'+tr('Webhook 地址','Webhook URL')+
       '<input type="password" name="url" required maxlength="512" autocomplete="new-password" spellcheck="false"></label>'+
       (key==='wecom'?'':'<label>'+tr('签名密钥（可选）','Signature secret (optional)')+
       '<input type="password" name="secret" maxlength="256" autocomplete="new-password" spellcheck="false"></label>')+
       '</div><button type="submit">'+tr('加密保存（默认关闭）','Save encrypted (disabled)')+'</button></form></details>'+
-      '<div class="bp-pref-actions" data-im-actions hidden><button type="button" data-action="test" hidden>'+tr('测试通道','Test')+'</button>'+
+      '<div class="bp-pref-actions" data-im-actions><button type="button" data-action="test" disabled>'+tr('测试通道','Test')+'</button>'+
       '<button type="button" data-action="enable" hidden>'+tr('订阅投研完成','Subscribe to research completion')+'</button>'+
       '<button type="button" data-action="disable" hidden>'+tr('停止提醒','Stop')+'</button>'+
-      '<button type="button" data-action="delete" hidden>'+tr('删除配置','Delete')+'</button></div></article>').join('');
+      '<button type="button" data-action="delete" hidden>'+tr('删除配置','Delete')+'</button></div><p class="bp-im-test-hint" data-im-test-hint></p></article>').join('');
     root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+tr('消息提醒','Notifications')+
       '</h2><p>'+tr('三种群机器人可分别订阅。投研完成只发送固定提示，不发送报告、问题、账户或资产。自选阈值规则在行情提醒标签配置。','Subscribe channels separately. Completion alerts contain no report, question, account or holdings. Configure watchlist threshold rules in Market alerts.')+
       '</p></div><button type="button" data-im-refresh>'+tr('刷新','Refresh')+'</button></div>'+
@@ -43,7 +44,7 @@
       '<p data-im-history-note class="bp-im-history-note" hidden>'+tr('以下为上次确认的记录，请刷新状态。','Last confirmed records. Refresh to check the current state.')+'</p><div data-im-history class="bp-im-list"></div></section>'+
       '<div class="bp-pref-footer"><p>'+tr('平台接收不等同于群内已读。停止或删除仅取消未发送消息，已提交的请求无法撤回。历史最多保留 2,000 条。','Provider acceptance is not a read receipt. Stop or delete cancels unsent records only. History retains up to 2,000 records.')+
       '</p><p role="status" data-im-status></p></div>';
-    let snapshot = null, busy = false, refreshTimer = null;
+    let snapshot=null,busy=false,fingerprint="",readError=false,loop;
     const q = s=>root.querySelector(s), status=q('[data-im-status]');
     const channelState = key=>snapshot?.channels.find(v=>v.channel===key);
     const announce=(text,bad=false)=>{status.textContent=text;status.dataset.error=String(bad);};
@@ -61,7 +62,7 @@
         }
         card.querySelectorAll('form input,form button').forEach(el=>el.disabled=busy||!ready||!vault);
         const visible = {
-          test:configured&&vault&&allowed,
+          test:true,
           enable:configured&&vault&&allowed&&s.tested&&!s.enabled,
           disable:configured&&(s.enabled||s.market_subscribed),
           delete:configured
@@ -70,15 +71,19 @@
         actions.hidden=!Object.values(visible).some(Boolean);
         for (const btn of actions.querySelectorAll('[data-action]')) {
           btn.hidden=!visible[btn.dataset.action];
-          btn.disabled=busy||btn.hidden;
+          btn.disabled=busy||btn.hidden||(btn.dataset.action==='test'&&!(configured&&vault&&(snapshot?.test_allowed??allowed)));
+          if(btn.dataset.action==='test'){
+            btn.title=!ready?tr('状态未确认','Status unconfirmed'):!configured?tr('请先保存机器人配置','Configure the bot first'):!vault?tr('本地密钥库不可用','Local vault unavailable'):!(snapshot?.test_allowed??allowed)?tr('部署策略未允许测试','Testing disabled by deployment policy'):'';
+            card.querySelector('[data-im-test-hint]').textContent=btn.title;
+          }
         }
       });
     }
     function paint(data) {
       snapshot=data;
-      q('[data-im-policy]').textContent = (data.vault_state==='ready'?tr('本机加密库已就绪。','Local encrypted vault ready.'):tr('本机加密库未就绪。','Local vault unavailable.'))+
-        ' '+(data.delivery_allowed?tr('部署端已允许外发；每个群仍须单独测试并授权订阅。','Outbound policy allows delivery; each channel requires explicit testing and subscription.') :
-        tr('部署端外发处于关闭状态；可保存配置，但不能发送测试或订阅。','Outbound delivery is disabled. You can save configuration but cannot test or subscribe.'));
+      q('[data-im-policy]').textContent=(data.vault_state==='ready'?tr('本地加密密钥库已就绪。','Local encrypted vault ready.'):tr('本地密钥库不可用。','Local vault unavailable.'))+' '+
+        ((data.test_allowed??data.delivery_allowed)?tr('允许手动发送测试。','Explicit test delivery allowed.'):tr('部署策略关闭测试外发。','Test delivery disabled by deployment policy.'))+' '+
+        (data.delivery_allowed?tr('订阅外发可用，需明确授权。','Subscriptions require explicit consent.'):tr('自动订阅外发关闭。','Automatic subscription delivery is off.'));
       root.querySelectorAll('[data-im-channel]').forEach(card=>{
         const s=channelState(card.dataset.imChannel), label=card.querySelector('[data-im-state]');
         label.textContent=!s?.configured?tr('未配置','Not configured'):
@@ -99,22 +104,21 @@
         }
         list.append(item);
       }
-      clearTimeout(refreshTimer);
-      if(data.deliveries.some(row=>row.state==='queued'||row.state==='sending')) {
-        refreshTimer=setTimeout(()=>{if(root.isConnected&&!busy)void update();},1500);
-      }
+
     }
     async function update(payload) {
       if(busy||!root.isConnected)return;
-      busy=true;clearTimeout(refreshTimer);controls();
+      busy=true;if(payload)controls();
       try {
         const headers={'X-BP-Local':'1'};
-        const opts={headers,credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error'};
+        const opts={headers,credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(payload?25000:10000)};
         if(payload){headers['Content-Type']='application/json';Object.assign(opts,{method:'POST',body:JSON.stringify(payload)});}
         const r=await fetch('/api/v1/notifications',opts), data=await r.json();
         if(!r.ok) throw Error(data.code||'HTTP');
         if(root.isConnected) {
-          paint(data);
+          const key=JSON.stringify(data);
+          if(!snapshot||key!==fingerprint||payload){paint(data);fingerprint=key;}
+          if(readError){announce('');readError=false;}
           if(payload) {
             const card=root.querySelector('[data-im-channel="'+payload.channel+'"]');
             if(payload.action==='save'&&card) {
@@ -127,7 +131,7 @@
         }
       } catch(err) {
         if(root.isConnected) {
-          snapshot=null;
+          snapshot=null;readError=!payload;
           q('[data-im-history-note]').hidden=!q('[data-im-history]').childElementCount;
           if(payload?.action==='save') {
             const details=root.querySelector('[data-im-channel="'+payload.channel+'"] details');
@@ -140,6 +144,7 @@
         if(root.isConnected) {
           const active=document.activeElement;
           controls();
+          if(payload)loop?.schedule();
           if(active?.matches('[data-action]')&&active.hidden)active.closest('[data-im-channel]')?.querySelector('summary')?.focus({preventScroll:true});
         }
       }
@@ -167,7 +172,7 @@
       void update(payload);
     });
     refreshers.set(root,()=>{if(root.isConnected&&!busy)void update();});
-    void update();
+    loop=window.BPLocalRead(root,()=>root.querySelector('details[open]')?undefined:update(),()=>snapshot?.deliveries.some(row=>row.state==='queued'||row.state==='sending')?1500:20000);
   }
   const find=()=>main.querySelectorAll('[data-notification-settings]:not([data-im-mounted])').forEach(mount);
   document.addEventListener('bp:market-alerts-changed',()=>main.querySelectorAll('[data-notification-settings]').forEach(root=>refreshers.get(root)?.()));

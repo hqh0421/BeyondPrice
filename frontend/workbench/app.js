@@ -49,7 +49,7 @@ const info={
 function journal(){
  const slice=window.BPPageSections.paginate(notes,noteIndex,'notes',6);noteIndex=slice.index;
  return heading('journal',t('回看本机记录和已保存的复盘。新复盘从 AI 投研的回答中保存。','Review local notes and saved reviews. Save new reviews from an AI research response.'))+
- '<section class="pro-card"><h2>'+t('投研复盘','Research reviews')+'</h2><button type="button" class="outline" data-open-saved-reviews>'+t('查看已保存复盘','Open saved reviews')+'</button></section>'+
+ '<section class="pro-card"><h2>'+t('投研复盘','Research reviews')+'</h2><button type="button" class="outline" data-open-saved-reviews>'+t('查看已保存复盘','Open saved reviews')+'</button><div data-saved-review-list class="journal-rows"></div></section>'+
  '<section class="pro-card"><h2>'+t('本机笔记','Local notes')+'</h2><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):'<p class="sub">'+t('没有旧笔记。','No earlier notes.')+'</p>')+'</div>'+slice.controls+'</section>';
 }
 function layoutSettings(){
