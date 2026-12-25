@@ -25,3 +25,107 @@
  .conn-stage{padding:10px}
  .conn-main .conn-meta h2{font-size:20px}
 }
+
+/* Portfolio terminal: account-specific, read-only compact work surface. */
+.bp-asset-terminal{max-width:1480px;width:100%;min-width:0}
+.bp-asset-terminal [hidden]{display:none!important}
+.bp-asset-header{border-bottom:1px solid var(--c-line);padding:5px 0 13px;margin-bottom:5px}
+.bp-asset-header h1{font-size:26px;letter-spacing:-.035em;margin:0 0 4px;font-weight:700;line-height:1.25}
+.bp-asset-header .sub{font-size:12px;line-height:1.5}
+.bp-asset-terminal .bp-page-tabs{margin:0 0 9px;gap:3px;padding:0;border-bottom:1px solid var(--c-line)}
+.bp-asset-terminal .bp-page-tabs [role=tab]{min-height:34px;border-radius:0;padding:6px 11px;font-size:13px}
+.bp-asset-terminal .bp-page-tabs [aria-selected=true]{background:transparent;border-bottom:2px solid #272c29;font-weight:700}
+.bp-asset-terminal .conn-main{padding:0;border-radius:5px;min-width:0}
+.bp-asset-terminal .conn-main>.conn-meta{padding:10px 12px;border-bottom:1px solid var(--c-line)}
+.bp-asset-terminal .conn-main .conn-meta h2{font-size:16px;font-weight:680;letter-spacing:0;margin:0;line-height:1.35}
+.bp-asset-terminal .conn-subtext{font-size:12px;margin:8px 12px}
+.bp-asset-terminal .conn-stage{min-width:0;background:#fff;padding:11px 12px;border:0;border-radius:0}
+.bp-asset-terminal .conn-stage h3{font-size:14px;margin:0;line-height:1.45;font-weight:650}
+.bp-asset-terminal .conn-stage p,.bp-asset-terminal .conn-results p{font-size:12px;line-height:1.5}
+.bp-asset-workspace{display:grid;grid-template-columns:minmax(160px,205px) minmax(0,1fr);align-items:start;gap:8px;padding:0 8px 8px}
+.bp-asset-account-list,.bp-asset-terminal .bp-asset-panel{min-width:0;border:1px solid var(--c-line);border-radius:5px;background:#fff}
+.bp-asset-account-list{align-self:start;position:sticky;top:0}
+.bp-asset-panel-heading{padding:9px 10px;border-bottom:1px solid var(--c-line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bp-asset-panel-heading b{font-size:13px}
+.bp-asset-panel-heading small{font-size:11px;color:var(--c-sub)}
+.bp-asset-terminal .bp-asset-panel{padding:0}
+.bp-asset-terminal .bp-asset-panel>.conn-meta{margin:0}
+.bp-asset-terminal .bp-asset-account{width:100%;display:grid;gap:3px;justify-content:stretch;border:0;border-bottom:1px solid var(--c-line);padding:9px 10px;border-radius:0;text-align:left;min-width:0}
+.bp-asset-terminal .bp-asset-account:last-child{border:0}
+.bp-asset-terminal .bp-asset-account b{font-size:13px;overflow-wrap:anywhere}
+.bp-asset-terminal .bp-asset-account small{white-space:normal;overflow-wrap:anywhere;font-size:11px}
+.bp-asset-terminal .bp-asset-account[aria-pressed=true]{background:#eef1ee;box-shadow:inset 3px 0 #272c29}
+.bp-asset-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;border-bottom:1px solid var(--c-line);background:#fafbfa;min-width:0}
+.bp-asset-summary>div{min-width:0;padding:11px 12px;border-right:1px solid var(--c-line)}
+.bp-asset-summary>div:last-child{border-right:0}
+.bp-asset-summary :is(dt,small){display:block;font-size:11px;font-weight:500;color:var(--c-sub);line-height:1.45}
+.bp-asset-summary :is(dd,strong){display:block;font-size:15px;font-weight:650;margin:4px 0 0;overflow-wrap:anywhere;line-height:1.35;font-variant-numeric:tabular-nums}
+.bp-asset-summary>div:first-child :is(dd,strong){font-size:20px;letter-spacing:-.025em}
+.bp-asset-ledger-summary{min-width:0}
+.bp-asset-terminal .conn-result-head{margin:8px 0 5px}
+.bp-asset-terminal .conn-result-head b{font-size:13px}
+.bp-asset-terminal .conn-result-head small{font-size:11px}
+.bp-asset-ledger-summary .bp-asset-summary{border:1px solid var(--c-line);border-radius:5px}
+.bp-asset-ledger-identity{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+.bp-asset-ledger-identity .conn-actions{margin:0}
+.bp-asset-terminal .conn-actions{gap:5px;margin:6px 0}
+.bp-asset-terminal .conn-actions button{min-height:32px;padding:5px 8px;font-size:12px;border-radius:4px}
+.bp-asset-terminal .conn-section-tabs,.bp-asset-terminal .bp-asset-section-tabs{border-bottom:1px solid var(--c-line);padding:0;gap:3px;margin:6px 0;flex-wrap:wrap}
+.bp-asset-terminal .bp-asset-section-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:inherit}
+.bp-asset-terminal .bp-asset-section-tabs button.primary{border-bottom-color:#272c29;color:#191d19;background:transparent;font-weight:700}
+.bp-asset-terminal .conn-results{margin-top:0;min-width:0}
+.bp-asset-terminal .bp-asset-panel>.conn-results{padding:0 10px 9px}
+.bp-asset-terminal .bp-asset-record-tools{align-items:center;justify-content:flex-start;flex-wrap:wrap}
+.bp-asset-terminal .bp-asset-record-tools label{font-size:12px}
+.bp-asset-terminal .bp-asset-record-meta{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;color:var(--c-sub);margin:6px 0;font-size:11px}
+.bp-asset-terminal .bp-asset-empty{padding:16px 0}
+.bp-asset-terminal .conn-results .conn-scroll{margin-top:6px}
+.bp-asset-terminal .conn-scroll{max-width:100%;overflow-x:auto;overflow-y:hidden;border:1px solid var(--c-line);border-radius:4px}
+.bp-asset-terminal .conn-scroll table{font-size:12px;min-width:100%;width:max-content}
+.bp-asset-terminal .conn-scroll :is(td,th){padding:8px 9px;white-space:nowrap;text-align:right}
+.bp-asset-terminal .conn-scroll :is(td,th):first-child{text-align:left}
+.bp-asset-terminal .conn-scroll thead th{font-size:11px;font-weight:600;color:#555e58;text-align:right;background:#f5f6f5}
+.bp-asset-terminal .conn-scroll thead th:first-child{text-align:left}
+.bp-asset-terminal .conn-scroll tbody tr:last-child>*{border-bottom:0}
+.bp-asset-terminal .conn-scroll tbody tr:hover{background:#f7f8f7}
+.bp-asset-terminal .bp-pnl-positive{color:#a23730;font-weight:650}
+.bp-asset-terminal .bp-pnl-negative{color:#166452;font-weight:650}
+.bp-asset-terminal .bp-record-filter{margin:7px 0;gap:5px}
+.bp-asset-terminal .bp-record-filter :is(input,select,button),.bp-asset-terminal .conn-results [data-product]{min-height:30px;border-radius:4px;font-size:12px;padding:5px 7px}
+.bp-asset-terminal .bp-record-filter small{font-size:11px}
+.bp-asset-local-pages{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--c-sub)}
+.bp-asset-terminal .bp-asset-local-pages button:disabled{opacity:.45;cursor:default}
+.bp-asset-terminal .bp-asset-ledger-metrics{margin:6px 0;grid-template-columns:repeat(3,minmax(0,1fr))}
+.bp-asset-terminal .conn-results>.bp-asset-ledger-metrics{border:1px solid var(--c-line);border-radius:4px}
+@media(max-width:1110px){
+ .bp-asset-workspace{grid-template-columns:minmax(0,1fr);gap:7px}
+ .bp-asset-account-list{position:static;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+ .bp-asset-account-list .bp-asset-panel-heading{grid-column:1/-1}
+ .bp-asset-terminal .bp-asset-account{border:0;border-right:1px solid var(--c-line)}
+}
+@media(max-width:650px){
+ .bp-asset-header{padding:3px 0 9px}
+ .bp-asset-header h1{font-size:21px}
+ .bp-asset-header .sub{font-size:11px}
+ .bp-asset-terminal .conn-main>.conn-meta{padding:8px}
+ .bp-asset-terminal .conn-main .conn-meta h2{font-size:14px}
+ .bp-asset-terminal .conn-stage{padding:8px}
+ .bp-asset-terminal .bp-asset-panel{padding:0}
+ .bp-asset-terminal .bp-asset-panel>.conn-results{padding:0 7px 7px}
+ .bp-asset-terminal .conn-actions button{font-size:11px;padding:5px 7px}
+ .bp-asset-summary>div{padding:8px 7px}
+ .bp-asset-summary :is(dd,strong){font-size:13px}
+ .bp-asset-summary>div:first-child :is(dd,strong){font-size:16px}
+ .bp-asset-terminal .bp-asset-ledger-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bp-asset-ledger-summary>.bp-asset-ledger-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .bp-asset-terminal .bp-record-filter>*{flex:0 1 auto}
+ .bp-asset-terminal .bp-record-filter small{flex-basis:100%;margin:0}
+ .bp-asset-terminal .bp-record-filter input{width:116px}
+ .bp-asset-terminal .bp-asset-local-pages{margin-left:auto}
+}
+
+/* Keep the instrument/currency identifiable when scrolling a wide record. */
+.bp-asset-terminal .conn-scroll :is(td,th):first-child{position:sticky;left:0;background:#fff;z-index:1;box-shadow:1px 0 #e8eae8}
+.bp-asset-terminal .conn-scroll thead th:first-child{background:#f5f6f5;z-index:2}
+.bp-asset-terminal .conn-scroll tbody tr:hover>*:first-child{background:#f7f8f7}
+.bp-asset-ledger-identity .conn-actions:not(:has(>:not([hidden]))){display:none}

@@ -11,7 +11,7 @@
  const sync=x=>typeof x==='string'?time(x)+(SYNC.test(x)&&!/([+-]\d{2}:\d{2}|Z)$/i.test(x)?t('（北京时间）',' (Beijing time)'):''):'—';
  function mount(node){
   node.dataset.hithinkMounted='true';
-  const card=el('div',undefined,'conn-stage'), actions=el('div',undefined,'conn-actions'), report=el('div',undefined,'conn-results');
+  const card=el('div',undefined,'conn-stage'), summary=el('div',undefined,'bp-asset-ledger-summary'), actions=el('div',undefined,'conn-actions'), report=el('div',undefined,'conn-results');
   const portfolio=node.hasAttribute('data-ledger-overview');
   const heading=el('h3',portfolio?t('已同步的股票账本','Synced stock ledger'):t('同花顺投资账本','HiThink Investment Ledger'));
   const info=el('p',t('只读取同花顺已经同步的账本账户与持仓，含手工记录；不是券商实时余额，不修改账本，不下单。','Read synced ledger accounts and holdings, including manual records. Not a live broker balance; no writes or orders.'));
@@ -26,9 +26,10 @@
   disconnect.type='button';disconnect.hidden=true;
   if(!portfolio)actions.append(forget,resume,disconnect);
   const freshness=el('p',undefined,'conn-status');
-  const tabs=el('div',undefined,'conn-actions'),extra=el('div',undefined,'conn-results');
+  const tabs=el('div',undefined,'conn-actions bp-asset-section-tabs'),extra=el('div',undefined,'conn-results');
   const sections={positions:t('当前持仓','Positions'),profit:t('区间收益','Period returns'),calendar:t('每日盈亏','Daily P&L'),closed:t('清仓记录','Closed positions'),history:t('资金交易流水','Transactions')};
   let binding=null,section='positions',stamp='',revision=0,opened=false;
+  const pageOptions=portfolio?{pageSize:8}:{};
   for(const [key,label] of Object.entries(sections)){
    const b=el('button',label);b.type='button';b.dataset.section=key;
    b.onclick=()=>void show(key,1);tabs.append(b);
@@ -110,10 +111,10 @@
   const safePath=path=>!path.some(k=>/error|message|token|secret|password|passphrase|api.?key|credential|authorization|密钥|口令/i.test(String(k)));
   function summaryGrid(items){
    if(!items.length)return null;
-   const grid=el('div',undefined,'bp-ap-kpis');
-   grid.style.margin='8px 0 12px';
+   const grid=el('div',undefined,portfolio?'bp-asset-summary bp-asset-ledger-metrics':'bp-ap-kpis');
+   if(!portfolio)grid.style.margin='8px 0 12px';
    for(const [label,value] of items){
-    const card=el('div',undefined,'bp-ap-kpi');
+    const card=el('div',undefined,portfolio?'bp-asset-metric':'bp-ap-kpi');
     card.append(el('small',label),el('strong',value));
     grid.append(card);
    }
@@ -191,7 +192,7 @@
     for(const [k,,fmt] of displayCols)tr.append(el('td',item[k]===undefined||item[k]===null||item[k]===''?'—':fmt(item[k])));
    }
    scroller.append(table);extra.append(scroller);
-   window.BPDisplay.filterTable(table,[[0,t('日期','Date'),'search','date']],filters[key]??={});
+   window.BPDisplay.filterTable(table,[[0,t('日期','Date'),'search','date']],filters[key]??={},pageOptions);
   }
   function renderProfit(data,key){
    let totalReturn=null,totalPnl=null;
@@ -247,7 +248,7 @@
     for(const [k,,fmt] of displayCols)tr.append(el('td',item[k]===undefined||item[k]===null||item[k]===''?'—':fmt(item[k])));
    }
    scroller.append(table);extra.append(scroller);
-   window.BPDisplay.filterTable(table,[[0,t('日期','Date'),'search','time']],filters[key]??={});
+   window.BPDisplay.filterTable(table,[[0,t('日期','Date'),'search','time']],filters[key]??={},pageOptions);
   }
   function records(data,key){
    if(key==='calendar'){renderCalendar(data,key);return;}
@@ -287,7 +288,7 @@
    const searchable=['stockName','securityName','stockCode','securityCode','tradeDate','date','tradeTime','closeDate','openDate'];
    const selectable=['side','direction','tradeType'];
    const specs=columns.flatMap((k,i)=>searchable.includes(k)||selectable.includes(k)?[[i,heading(k),selectable.includes(k)?'select':'search',k]]:[]);
-   window.BPDisplay.filterTable(table,specs,filters[key]??={});
+   window.BPDisplay.filterTable(table,specs,filters[key]??={},pageOptions);
   }
   async function show(key,page){
    if(pending||!binding)return;
@@ -323,7 +324,7 @@
    wrap.hidden=(choices.length<2&&!!selected)||!choices.length;
    freshness.textContent=d.paused?t('已停止更新。可在管理账本连接中恢复。','Paused. Resume in ledger settings.'):d.stale?t('更新失败，保留上次结果。请检查连接。','Refresh failed. Showing saved results. Check the connection.'):d.snapshot?t('每 15 分钟更新 · 仅显示当前账本','Updates every 15 minutes · Selected ledger only'):'';
    tabs.hidden=!d.snapshot;
-   if(!d.snapshot){report.replaceChildren();stamp='';}
+   if(!d.snapshot){report.replaceChildren();summary.replaceChildren();stamp='';}
    else if(stamp!==d.snapshot.retrieved_at||!report.childElementCount){
     stamp=d.snapshot.retrieved_at;
     render(d.snapshot,{name:d.snapshot.ledger_name||selected?.name||kinds[selected?.kind]||heading.textContent});
@@ -365,7 +366,7 @@
   const external=el('a',t('在浏览器完成授权','Open authorization in browser'));external.target='_blank';external.rel='noopener noreferrer';external.hidden=true;
   const authStatus=el('p',undefined,'conn-status');authStatus.setAttribute('role','status');
   authControls.append(authorize,refresh,external);authPanel.append(authStatus,authControls);
-  card.append(heading,info,actions,message);if(!portfolio)card.append(authPanel);card.append(freshness,tabs,report,extra);node.append(card);
+  if(portfolio){const identity=el('div',undefined,'bp-asset-ledger-identity'),description=el('div');description.append(heading,info);identity.append(description,actions);card.append(identity,message,freshness,summary,tabs,report,extra);}else{card.append(heading,info,actions,message,authPanel,freshness,tabs,report,extra);}node.append(card);
   let pending=false, configured=false;
   let authBusy=false, authMode='not_connected', authAvailable=false, statusBusy=false, deadline=0, timer=0;
   const errors={
@@ -462,11 +463,12 @@
   }
 
   function render(d,a){
-   report.replaceChildren();
+   report.replaceChildren();summary.replaceChildren();
    const head=el('div',undefined,'conn-result-head');
    head.append(el('b',a.name||kinds[a.kind]),el('small',t('账本同步：','Ledger sync: ')+sync(d.last_sync_at)+' · '+t('读取：','Retrieved: ')+time(d.retrieved_at)));
    const total=el('p',t('账本资产：','Ledger assets: ')+known(d.assets)+' · '+t('账本负债：','Ledger liabilities: ')+known(d.liabilities)+t('（按账本口径）',' (as reported by the ledger)'));
-   report.append(head,total);
+   if(portfolio){const metrics=summaryGrid([[t('账本资产','Ledger assets'),known(d.assets)],[t('账本负债','Ledger liabilities'),known(d.liabilities)],[t('持仓行数','Holdings returned'),String(d.holdings.length)]]);summary.append(head,metrics);}
+   else report.append(head,total);
    if(!d.holdings.length){report.append(el('p',t('该账本没有返回持仓行，不代表券商账户为空。','No holdings returned by this ledger. This does not establish an empty brokerage account.')));return;}
    const scroller=el('div',undefined,'conn-scroll'), table=el('table'),thead=el('thead'),headers=el('tr'),tbody=el('tbody');
    for(const title of [t('证券名称','Instrument'),t('数量','Quantity'),t('成本价','Cost'),t('账本报价','Ledger price'),t('市值','Market value')]){const th=el('th',title);th.scope='col';headers.append(th);}
@@ -476,7 +478,8 @@
     tbody.append(tr);
    }
    scroller.append(table);report.append(scroller);
-   window.BPDisplay.filterTable(table,[[0,t('证券名称','Security'),'search','name']],filters.positions??={});
+   scroller.tabIndex=0;scroller.setAttribute('role','region');scroller.setAttribute('aria-label',t('账本持仓，可横向滚动','Ledger holdings, scroll horizontally'));
+   window.BPDisplay.filterTable(table,[[0,t('证券名称','Security'),'search','name']],filters.positions??={},pageOptions);
   }
   authorize.addEventListener('click',()=>void connect());refresh.addEventListener('click',()=>void lookup());
   focusStatus=()=>{if(authMode==='pending'&&document.visibilityState==='visible')void lookup();};

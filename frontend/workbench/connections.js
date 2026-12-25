@@ -93,9 +93,9 @@ window.MakeResearchConnections=function({body}){
  const currentReceipt=a=>{const v=balances.get(a?.id);return v?.account_version===a?.version?v:null;};
  const tabs={balance:t('余额','Balances'),positions:t('持仓','Positions'),pending:t('当前委托','Open orders'),orders:t('历史订单','Order history'),fills:t('历史成交','Fills')};
  const fields={
-  positions:'instType instId posSide pos lever avgPx markPx upl ccy uTime',
+  positions:'instId posSide pos upl ccy instType lever avgPx markPx uTime',
   pending:'instId ordId state ordType side posSide px sz tgtCcy accFillSz cTime uTime',
-  fills:'instId ordId tradeId side posSide fillPx fillSz fee feeCcy fillPnl fillTime ts'
+  fills:'instId side fillPnl fee feeCcy fillPx fillSz posSide fillTime ordId tradeId ts'
  };
  fields.orders=fields.pending+' avgPx';
  const headers={
@@ -105,7 +105,7 @@ window.MakeResearchConnections=function({body}){
   ordType:t('委托类型','Order type'),side:t('方向','Side'),px:t('委托价','Order price'),sz:t('委托量','Order size'),
   tgtCcy:t('数量口径','Size unit'),accFillSz:t('累计成交','Filled size'),cTime:t('下单时间','Order time'),tradeId:t('成交号','Trade ID'),
   fillPx:t('成交价','Fill price'),fillSz:t('成交量','Fill size'),fee:t('手续费','Fee'),feeCcy:t('手续费币种','Fee currency'),
-  fillPnl:t('已实现盈亏','Realized P&L'),fillTime:t('成交时间','Fill time'),ts:t('记录时间','Recorded')
+  fillPnl:t('单笔平仓盈亏','Closing P&L per fill'),fillTime:t('成交时间','Fill time'),ts:t('记录时间','Recorded')
  };
  const products={SPOT:t('现货','Spot'),MARGIN:t('杠杆交易','Margin'),SWAP:t('永续合约','Perpetual swaps'),FUTURES:t('交割合约','Futures'),OPTION:t('期权','Options')};
  const labels={...products,partially_filled:t('部分成交（仍挂单）','Partially filled (open)'),live:t('未成交挂单','Open'),filled:t('已成交','Filled'),
@@ -119,6 +119,7 @@ window.MakeResearchConnections=function({body}){
   if(['side','state','posSide','ordType','instType','tgtCcy'].includes(k))return Object.hasOwn(labels,v)?labels[v]:t('未知','Unknown');
   return ['fillTime','ts','uTime','cTime'].includes(k)?window.BPDisplay.time(v):v;
  }
+ const pnlClass=(key,x)=>['upl','fillPnl'].includes(key)&&typeof x==='string'&&/^-?\d+(?:\.\d+)?$/.test(x)?Number(x)>0?' class="bp-pnl-positive"':Number(x)<0?' class="bp-pnl-negative"':'':'';
  const notes={
   ordersArchive:t('近 3 个月已结束订单，不含零成交撤单。','Closed orders from the last 3 months, excluding cancellations without fills.'),
   fillsArchive:t('近 3 个月成交。','Fills from the last 3 months.'),
@@ -132,20 +133,20 @@ window.MakeResearchConnections=function({body}){
   if(!detailState.has(a.version))detailState.set(a.version,{section:'balance',product:'SPOT',filters:{}});
   const state=detailState.get(a.version);
   const {section,product,data}=state,short=section.replace('Archive','');
-  let html='<section class="conn-results" data-records="'+esc(a.id)+'"><div class="conn-actions">'+Object.entries(tabs).map(([k,v])=>'<button type="button" data-record="'+k+'" aria-pressed="'+(short===k)+'" class="'+(short===k?'primary':'')+'">'+v+'</button>').join('')+'</div>';
-  if(section==='balance')return html+(currentReceipt(a)?balanceTable(currentReceipt(a)):'')+'</section>';
-  html+='<div class="conn-actions">';
+  let html='<section class="conn-results" data-records="'+esc(a.id)+'"><div class="conn-actions bp-asset-section-tabs" aria-label="'+t('账户记录','Account records')+'">'+Object.entries(tabs).map(([k,v])=>'<button type="button" data-record="'+k+'" aria-pressed="'+(short===k)+'" class="'+(short===k?'primary':'')+'">'+v+'</button>').join('')+'</div>';
+  if(section==='balance')return html+(currentReceipt(a)?balanceTable(currentReceipt(a)):'<p class="bp-asset-empty">'+t('尚未取得本账户余额快照。','No balance snapshot retrieved for this account yet.')+'</p>')+'</section>';
+  html+='<div class="conn-actions bp-asset-record-tools">';
   if(section!=='positions')html+='<label>'+t('产品类型','Product')+' <select data-product>'+Object.entries(products).map(([k,v])=>'<option value="'+k+'" '+(product===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
   if(['orders','fills'].includes(short))html+='<button type="button" data-record="'+(section===short?short+'Archive':short)+'">'+(section===short?t('较早记录 · 近 3 个月','Archive · 3 months'):t('返回近期记录','Recent records'))+'</button>';
-  html+='</div><p class="conn-subtext">'+notes[section]+(short==='fills'?t('费用负为扣费、正为返佣。',' Negative fees are charges, positive fees are rebates.'):'')+(section==='positions'?'':t('每页至多 50 条。',' Up to 50 rows per page.'))+t('衍生品按张，现货成交按基础币。',' Derivatives use contracts, spot fills use base currency.')+'</p>';
+  html+='</div><p class="conn-subtext">'+notes[section]+(short==='fills'?t('费用负为扣费、正为返佣；平仓盈亏为单笔原值，不是账户累计净收益，未提供结算币种不推断。',' Negative fees are charges, positive fees are rebates. Closing P&L is per fill, not total account return; the settlement currency is not inferred.'):'')+(section==='positions'?'':t('每页至多 50 条。',' Up to 50 rows per page.'))+t('衍生品按张，现货成交按基础币。',' Derivatives use contracts, spot fills use base currency.')+'</p>';
   if(state.loading)html+='<p role="status">'+t('读取中…','Loading…')+'</p>';
   if(state.failed||data?.stale)html+='<p role="status">'+t('本项更新失败，记录可能过期。请检查读取权限。','Update failed. Records may be stale. Check read permissions.')+'</p>';
   if(data){
-   html+='<small>'+t('读取于 ','Retrieved ')+esc(window.BPDisplay.time(data.retrieved_at))+'</small>';
+   html+='<div class="bp-asset-record-meta"><small>'+t('读取于 ','Retrieved ')+esc(window.BPDisplay.time(data.retrieved_at))+'</small><small>'+data.rows.length+t(' 条已加载',' rows loaded')+'</small></div>';
    const columns=fields[short].split(' ').filter(k=>data.rows.some(r=>r[k]!=null));
-   html+=data.rows.length?'<div class="conn-scroll"><table><thead><tr>'+columns.map(k=>'<th data-column="'+k+'">'+headers[k]+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(r=>'<tr>'+columns.map(k=>'<td>'+esc(value(k,r[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>'+t('本页没有记录。','No records on this page.')+'</p>';
+   html+=data.rows.length?'<div class="conn-scroll" tabindex="0" role="region" aria-label="'+t('账户明细，可横向滚动','Account records, scroll horizontally')+'"><table><thead><tr>'+columns.map(k=>'<th scope="col" data-column="'+k+'">'+headers[k]+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(r=>'<tr>'+columns.map(k=>'<td'+pnlClass(k,r[k])+'>'+esc(value(k,r[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>'+t('本页没有记录。','No records on this page.')+'</p>';
   }
-  return html+'<div class="conn-actions"><button type="button" data-record="'+section+'">'+t('刷新首页','Refresh first page')+'</button>'+(data?.after?'<button type="button" data-older>'+t('更早记录','Older records')+'</button>':'')+'</div></section>';
+  return html+'<div class="conn-actions bp-asset-record-nav"><button type="button" data-record="'+section+'">'+t('刷新首页','Refresh first page')+'</button>'+(data?.after?'<button type="button" data-older>'+t('更早记录','Older records')+'</button>':'')+'</div></section>';
  }
  function filters(out){
   for(const node of out.querySelectorAll('[data-records]')){
@@ -153,11 +154,11 @@ window.MakeResearchConnections=function({body}){
    const table=node.querySelector('table');
    if(!table||!state)continue;
    if(state.section==='balance'){
-    if(table.rows.length>3)window.BPDisplay.filterTable(table,[[0,t('币种','Currency'),'search','currency']],state.filters);
+    if(overview()||table.rows.length>3)window.BPDisplay.filterTable(table,[[0,t('币种','Currency'),'search','currency']],state.filters,overview()?{pageSize:8}:{});
     continue;
    }
    const columns=Array.from(table.querySelectorAll('th'),h=>h.dataset.column);
-   window.BPDisplay.filterTable(table,['instId','side','posSide','state'].map(k=>[columns.indexOf(k),headers[k],k==='instId'?'search':'select',k]),state.filters);
+   window.BPDisplay.filterTable(table,['instId','instType','side','posSide','state','ccy'].map(k=>[columns.indexOf(k),headers[k],k==='instId'?'search':'select',k]),state.filters,overview()?{pageSize:8}:{});
   }
  }
  async function showRecords(node,section,product,after=''){
@@ -179,17 +180,31 @@ window.MakeResearchConnections=function({body}){
   if(node&&e.target.matches('[data-product]'))void showRecords(node,detailState.get(list.find(a=>a.id===node.dataset.records).version).section,e.target.value);
  });
  function balanceTable(data){
-  return data.balances.length?'<div class="conn-scroll"><table><thead><tr><th scope="col">'+t('币种','Currency')+'</th><th scope="col">'+t('权益','Equity')+'</th><th scope="col">'+t('可用','Available')+'</th></tr></thead><tbody>'+data.balances.map(b=>'<tr><th scope="row">'+esc(b.currency)+'</th><td>'+esc(b.equity)+'</td><td>'+esc(b.available)+'</td></tr>').join('')+'</tbody></table></div>':'<p>'+t('OKX 未返回交易账户余额记录，不代表账户资产为零。','No trading balances returned. This does not mean the account is empty.')+'</p>';
+  return data.balances.length?'<div class="conn-scroll" tabindex="0" role="region" aria-label="'+t('交易账户余额','Trading account balances')+'"><table><thead><tr><th scope="col">'+t('币种','Currency')+'</th><th scope="col">'+t('权益','Equity')+'</th><th scope="col">'+t('可用','Available')+'</th></tr></thead><tbody>'+data.balances.map(b=>'<tr><th scope="row">'+esc(b.currency)+'</th><td>'+esc(b.equity)+'</td><td>'+esc(b.available)+'</td></tr>').join('')+'</tbody></table></div>':'<p>'+t('OKX 未返回交易账户余额记录，不代表账户资产为零。','No trading balances returned. This does not mean the account is empty.')+'</p>';
  }
  function paintOverview(out,focus){
   let html='<div class="conn-meta"><h2>OKX · '+t('交易账户余额','Trading Account Balances')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="okx">'+t('管理账户','Manage accounts')+'</button></div></div>';
   html+='<p class="conn-subtext">'+t('交易账户按实际币种展示，不含资金账户，不代表总资产。','Trading account currencies only. Excludes funding accounts.')+'</p>';
   if(!ready)html+='<div class="conn-stage"><p>'+t('正在确认本机账户连接。','Checking local account connections.')+'</p>'+(busy?'':'<div class="conn-actions">'+button('reload',t('重新读取账户','Reload accounts'))+'</div>')+'</div>';
   else if(!list.length)html+='<div class="conn-stage"><p>'+t('尚未配置 OKX 账户。','No OKX accounts configured.')+'</p></div>';
-  else html+='<div class="conn-portfolio-grid">'+list.map(a=>{
-   const v=currentReceipt(a), caption=warning(a)+(v?t('上次读取：','Last read: ')+window.BPDisplay.time(v.retrieved_at):a.storage==='vault'?t('等待自动更新','Awaiting refresh'):t('仅本次服务，重启需重新连接','Session only. Reconnect after restart.'));
-   return '<article class="conn-stage conn-portfolio-card" data-balance-account="'+esc(a.id)+'"><div class="conn-meta"><div><h3>'+esc(a.managed?t('启动配置账户','Deployment account'):a.label)+'</h3><p>'+esc(caption)+'</p></div><div class="conn-actions"><button type="button" data-portfolio-read="'+esc(a.id)+'"'+(busy?' disabled':'')+'>'+ (v?t('刷新余额','Refresh balance'):t('读取余额','Read balance'))+'</button></div></div>'+details(a)+'</article>';
-  }).join('')+'</div>';
+  else {
+   const a=active()||list[0],v=currentReceipt(a),state=warning(a),label=x=>x.managed?t('启动配置账户','Deployment account'):x.label;
+   const accountTiles=list.map(x=>{
+    const snap=currentReceipt(x),failed=warning(x);
+    const caption=failed?t('快照可能过期','Snapshot may be stale'):snap?t('已取得快照','Snapshot available'):t('暂无快照','No snapshot');
+    return '<button type="button" class="conn-account bp-asset-account" data-conn-id="'+esc(x.id)+'" aria-pressed="'+(x.id===a.id)+'"'+(busy?' disabled':'')+'><b>'+esc(label(x))+'</b><small>'+esc(caption)+'</small></button>';
+   }).join('');
+   const caption=state||(v?t('本机快照','Local snapshot'):a.storage==='vault'?t('等待自动更新','Awaiting refresh'):t('仅本次服务','Session only'));
+   const readTime=v?window.BPDisplay.time(v.retrieved_at):'—';
+   const metrics=[
+    [t('返回币种数','Currencies returned'),v?String(v.balances.length):'—'],
+    [t('快照状态','Snapshot status'),caption],
+    [t('读取时间','Retrieved'),readTime]
+   ];
+   html+='<div class="bp-asset-workspace"><aside class="bp-asset-account-list" aria-label="'+t('已配置账户','Configured accounts')+'"><div class="bp-asset-panel-heading"><b>'+t('账户','Accounts')+'</b><small>'+list.length+'</small></div>'+accountTiles+'</aside>'+
+    '<article class="conn-stage conn-portfolio-card bp-asset-panel" data-balance-account="'+esc(a.id)+'"><div class="conn-meta bp-asset-panel-heading"><div><h3>'+esc(label(a))+'</h3><p>'+esc(regions[a.region]||'—')+' · '+(a.storage==='vault'?t('每 5 分钟更新','Refresh every 5 minutes'):t('仅本次服务，重启需重新连接','Session only. Reconnect after restart.'))+'</p></div><div class="conn-actions"><button type="button" data-portfolio-read="'+esc(a.id)+'"'+(busy?' disabled':'')+'>'+ (v?t('刷新余额','Refresh balance'):t('读取余额','Read balance'))+'</button></div></div>'+
+    '<dl class="bp-asset-summary">'+metrics.map(([k,z])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(z)+'</dd></div>').join('')+'</dl>'+details(a)+'</article></div>';
+  }
   out.innerHTML=html+'<p class="conn-status conn-subtext" role="status">'+esc(notice)+'</p>';
   filters(out);if(focus)out.querySelector(focus)?.focus({preventScroll:true});
  }
@@ -250,10 +265,10 @@ window.MakeResearchConnections=function({body}){
  function drawPortfolio(){
   editing='';notice='';balance=null;ready=false;
   busy?.abort();busy=null;
-  body.innerHTML='<section class="connections-page"><header class="pro-title"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 余额独立展示，不折算或合计。加密保存的 OKX 账户每 5 分钟更新，选定账本每 15 分钟更新。','A-share ledger holdings and OKX balances are shown separately, without conversion or aggregation. Saved OKX accounts refresh every 5 minutes and the selected ledger every 15 minutes.')+'</p></header>'+
+  body.innerHTML='<section class="connections-page bp-asset-terminal"><header class="bp-asset-header"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 交易账户独立展示，不折算或合计。只读 · 本机快照。','A-share ledger and OKX trading accounts are separate, without conversion or aggregation. Read-only · local snapshots.')+'</p></header>'+
    window.BPPageSections.render('portfolio',t('资产分类','Asset categories'),[
     ['ashare',t('A 股账本','A-share ledger'),'<section class="conn-main" data-portfolio-ledger aria-labelledby="portfolio-ledger-title"><div class="conn-meta"><h2 id="portfolio-ledger-title">'+t('A 股 · 同花顺投资账本','A-shares · HiThink Investment Ledger')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="hithink">'+t('管理账本连接','Manage ledger connection')+'</button></div></div><section data-hithink-ledger data-ledger-overview></section></section>'],
-    ['okx',t('OKX 余额','OKX balances'),'<section class="conn-main" data-account-live data-portfolio-live></section>'],
+    ['okx',t('OKX 交易账户','OKX trading account'),'<section class="conn-main" data-account-live data-portfolio-live></section>'],
    ])+'</section>';
   void call('accounts');
  }
@@ -267,7 +282,7 @@ window.MakeResearchConnections=function({body}){
   if(b.dataset.connProvider){provider=b.dataset.connProvider;editing='';balance=null;notice='';paint();return;}
   if(b.dataset.connId&&list.some(a=>a.id===b.dataset.connId)){selected=b.dataset.connId;editing='';balance=null;notice='';paint('[aria-pressed="true"].conn-account');return;}
   const node=b.closest('[data-records]');
-  if(node){
+  if(node&&(b.hasAttribute('data-record')||b.hasAttribute('data-older'))){
    const a=list.find(x=>x.id===node.dataset.records),old=detailState.get(a?.version);
    void showRecords(node,b.dataset.record||old?.section,old?.product||'SPOT',b.hasAttribute('data-older')?old?.data?.after:'');return;
   }

@@ -381,7 +381,7 @@
  document.querySelector('.skip').textContent=tr('跳到当前工作区','Skip to workspace');
  document.querySelector('#rail').setAttribute('aria-label',tr('工作台侧栏','Workspace sidebar'));
  // Account filters live only in this browser view. Never persist provider data.
- function filterTable(table, specs, values={}){
+ function filterTable(table, specs, values={}, {pageSize=0}={}){
   if(!table?.tBodies.length)return;
   const rows=Array.from(table.tBodies[0].rows);
   const box=document.createElement('div');
@@ -401,23 +401,31 @@
    field.value=values[key]||'';
    controls.push([field,strings,kind]);box.append(field);
   }
-  if(!controls.length)return;
+  if(!controls.length&&(!pageSize||rows.length<=pageSize))return;
   const clear=document.createElement('button'),status=document.createElement('small');
   clear.type='button';clear.textContent=tr('清除筛选','Clear filters');
-  status.setAttribute('role','status');box.append(clear,status);
+  status.setAttribute('role','status');if(controls.length)box.append(clear);box.append(status);
+  const nav=document.createElement('div');nav.className='bp-asset-local-pages';
+  const prev=document.createElement('button'),next=document.createElement('button'),pageText=document.createElement('span');
+  prev.type=next.type='button';prev.textContent=tr('上一页','Previous');next.textContent=tr('下一页','Next');
+  prev.dataset.localPage='prev';next.dataset.localPage='next';pageText.setAttribute('aria-live','polite');nav.append(prev,pageText,next);
+  if(pageSize)box.append(nav);
   const apply=()=>{
-   let count=0;
-   rows.forEach((row,i)=>{
-    row.hidden=!controls.every(([field,strings,kind])=>{
-     const value=field.value.trim();
-     return !value||(kind==='select'?strings[i]===value:strings[i].toLowerCase().includes(value.toLowerCase()));
-    });
-    if(!row.hidden)count++;
-   });
-   status.textContent=tr('仅筛选已加载记录','Loaded records only')+' · '+(count?count+' / '+rows.length:tr('无匹配记录','No matches'));
+   const matches=rows.filter((row,i)=>controls.every(([field,strings,kind])=>{
+    const value=field.value.trim();
+    return !value||(kind==='select'?strings[i]===value:strings[i].toLowerCase().includes(value.toLowerCase()));
+   }));
+   const pages=pageSize?Math.max(1,Math.ceil(matches.length/pageSize)):1;
+   const page=Math.min(pages,Math.max(1,Number(values._page)||1));
+   if(pageSize)values._page=page;
+   const visible=new Set(pageSize?matches.slice((page-1)*pageSize,page*pageSize):matches);
+   for(const row of rows)row.hidden=!visible.has(row);
+   status.textContent=tr('仅筛选已加载记录','Loaded records only')+' · '+(matches.length?matches.length+' / '+rows.length:tr('无匹配记录','No matches'));
+   if(pageSize){nav.hidden=pages<2;prev.disabled=page<=1;next.disabled=page>=pages;pageText.textContent=page+' / '+pages;}
   };
-  for(const [field] of controls)field.addEventListener('input',()=>{values[field.dataset.filter]=field.value;apply();});
-  clear.onclick=()=>{for(const [field] of controls){field.value='';delete values[field.dataset.filter];}apply();};
+  for(const [field] of controls)field.addEventListener('input',()=>{values[field.dataset.filter]=field.value;values._page=1;apply();});
+  clear.onclick=()=>{for(const [field] of controls){field.value='';delete values[field.dataset.filter];}values._page=1;apply();};
+  prev.onclick=()=>{values._page--;apply();};next.onclick=()=>{values._page++;apply();};
   table.closest('.conn-scroll').before(box);apply();
  }
  window.BPDisplay=Object.freeze({filterTable,prefs,defaults,zones,select,preview:d=>time(new Date().toISOString(),formatter(select(d))),time,save,tr,copy});
