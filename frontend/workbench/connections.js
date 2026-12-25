@@ -114,9 +114,16 @@ window.MakeResearchConnections=function({body}){
   post_only:t('只挂单','Post only'),fok:t('全部成交或取消','Fill or kill'),ioc:t('立即成交并取消剩余','Immediate or cancel'),
   optimal_limit_ioc:t('最优限价立即成交','Optimal limit IOC'),mmp:t('做市商保护','Market maker protection'),mmp_and_post_only:t('做市商保护只挂单','MMP post only'),
   base_ccy:t('基础币','Base currency'),quote_ccy:t('计价币','Quote currency')};
+ const moneyFields=new Set(['upl','fillPnl','fee']);
+ const quantityFields=new Set(['sz','accFillSz','px','avgPx','pos','lever','fillPx','fillSz','markPx']);
+ const fmtAsset=(v,places=2,fixed=true)=>window.BPDisplay.assetDecimal(v,places,fixed);
+ const moneyCurrencies=new Set(['USD','USDT','USDC','CNY','CNH','EUR','GBP','JPY','HKD','AUD','CAD','CHF','SGD','KRW']);
+ const fmtBalance=(v,currency)=>moneyCurrencies.has(currency)?fmtAsset(v):fmtAsset(v,3,false);
  function value(k,v){
   if(v==null||v==='')return '—';
   if(['side','state','posSide','ordType','instType','tgtCcy'].includes(k))return Object.hasOwn(labels,v)?labels[v]:t('未知','Unknown');
+  if(moneyFields.has(k))return fmtAsset(v);
+  if(quantityFields.has(k))return fmtAsset(v,3,false);
   return ['fillTime','ts','uTime','cTime'].includes(k)?window.BPDisplay.time(v):v;
  }
  const pnlClass=(key,x)=>['upl','fillPnl'].includes(key)&&typeof x==='string'&&/^-?\d+(?:\.\d+)?$/.test(x)?Number(x)>0?' class="bp-pnl-positive"':Number(x)<0?' class="bp-pnl-negative"':'':'';
@@ -225,7 +232,7 @@ window.MakeResearchConnections=function({body}){
   if(node&&e.target.matches('[data-product]'))void showRecords(node,detailState.get(list.find(a=>a.id===node.dataset.records).version).section,e.target.value);
  });
  function balanceTable(data){
-  return data.balances.length?'<div class="conn-scroll" tabindex="0" role="region" aria-label="'+t('交易账户余额','Trading account balances')+'"><table><thead><tr><th scope="col">'+t('币种','Currency')+'</th><th scope="col">'+t('权益','Equity')+'</th><th scope="col">'+t('可用','Available')+'</th></tr></thead><tbody>'+data.balances.map(b=>'<tr><th scope="row">'+esc(b.currency)+'</th><td>'+esc(b.equity)+'</td><td>'+esc(b.available)+'</td></tr>').join('')+'</tbody></table></div>':'<p>'+t('OKX 未返回交易账户余额记录，不代表账户资产为零。','No trading balances returned. This does not mean the account is empty.')+'</p>';
+  return data.balances.length?'<div class="conn-scroll" tabindex="0" role="region" aria-label="'+t('交易账户余额','Trading account balances')+'"><table><thead><tr><th scope="col">'+t('币种','Currency')+'</th><th scope="col">'+t('权益','Equity')+'</th><th scope="col">'+t('可用','Available')+'</th></tr></thead><tbody>'+data.balances.map(b=>'<tr><th scope="row">'+esc(b.currency)+'</th><td>'+esc(fmtBalance(b.equity,b.currency))+'</td><td>'+esc(fmtBalance(b.available,b.currency))+'</td></tr>').join('')+'</tbody></table></div>':'<p>'+t('OKX 未返回交易账户余额记录，不代表账户资产为零。','No trading balances returned. This does not mean the account is empty.')+'</p>';
  }
  function paintOverview(out,focus){
   let html='<div class="conn-meta"><h2>OKX · '+t('交易账户余额','Trading Account Balances')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="okx">'+t('管理账户','Manage accounts')+'</button></div></div>';
@@ -311,7 +318,7 @@ window.MakeResearchConnections=function({body}){
   editing='';notice='';balance=null;ready=false;
   detailState.clear();
   busy?.abort();busy=null;
-  body.innerHTML='<section class="connections-page bp-asset-terminal"><header class="bp-asset-header"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 交易账户独立展示，不折算或合计。只读 · 本机快照。','A-share ledger and OKX trading accounts are separate, without conversion or aggregation. Read-only · local snapshots.')+'</p></header>'+
+  body.innerHTML='<section class="connections-page bp-asset-terminal"><header class="bp-asset-header"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 交易账户独立展示，不折算或合计。只读 · 本机快照。金额保留 2 位、数量/价格最多 3 位；极小非零显示小于相应单位（负数保留负号）。','A-share ledger and OKX trading accounts are separate, without conversion or aggregation. Read-only · local snapshots. Amounts: 2 decimals; sizes/prices: up to 3. Tiny nonzero values show a signed magnitude bound.')+'</p></header>'+
    window.BPPageSections.render('portfolio',t('资产分类','Asset categories'),[
     ['ashare',t('A 股账本','A-share ledger'),'<section class="conn-main" data-portfolio-ledger aria-labelledby="portfolio-ledger-title"><div class="conn-meta"><h2 id="portfolio-ledger-title">'+t('A 股 · 同花顺投资账本','A-shares · HiThink Investment Ledger')+'</h2><div class="conn-actions"><button type="button" data-page="connections" data-account-target="hithink">'+t('管理账本连接','Manage ledger connection')+'</button></div></div><section data-hithink-ledger data-ledger-overview></section></section>'],
     ['okx',t('OKX 交易账户','OKX trading account'),'<section class="conn-main" data-account-live data-portfolio-live></section>'],

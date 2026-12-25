@@ -11,6 +11,31 @@
   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/i.test(value))return value??'—';
   const d=new Date(value);return Number.isFinite(+d)?f.format(d):value;
  }
+ // Asset display only. Round decimal digits without a binary float conversion.
+ // Tiny nonzero values show a signed magnitude bound, never a false zero.
+ function assetDecimal(value,places=2,fixed=true){
+  if((typeof value!=='string'&&typeof value!=='number')||typeof value==='number'&&!Number.isFinite(value)||![2,3].includes(places))return '—';
+  const raw=String(value);
+  if(raw.length>128)return '—';
+  const match=/^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$/.exec(raw);
+  if(!match)return '—';
+  const [,sign,whole,frac='',exp='0']=match;
+  const power=Number(exp);
+  if(Math.abs(power)>100)return '—';
+  const digits=whole+frac, point=whole.length+power;
+  const integer=(point<=0?'0':digits.slice(0,point).padEnd(point,'0')).replace(/^0+(?=\d)/,'');
+  const fraction=point<0?'0'.repeat(-point)+digits:digits.slice(point);
+  const zero=!/[1-9]/.test(digits),negative=sign==='-'&&!zero;
+  if(!zero&&integer==='0'&&!/[1-9]/.test(fraction.slice(0,places))){
+   return (negative?'-':'')+'<0.'+'0'.repeat(places-1)+'1';
+  }
+  const base=BigInt(integer+fraction.slice(0,places).padEnd(places,'0'));
+  const rounded=base+(Number(fraction[places]||'0')>=5?1n:0n);
+  const padded=rounded.toString().padStart(places+1,'0');
+  const intText=padded.slice(0,-places).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  const fracText=fixed?padded.slice(-places):padded.slice(-places).replace(/0+$/,'');
+  return (negative&&rounded!==0n?'-':'')+intText+(fracText?'.'+fracText:'');
+ }
  function save(data){
   return window.BPWorkspace.save('display',select(data));
  }
@@ -428,5 +453,5 @@
   prev.onclick=()=>{values._page--;apply();};next.onclick=()=>{values._page++;apply();};
   table.closest('.conn-scroll').before(box);apply();
  }
- window.BPDisplay=Object.freeze({filterTable,prefs,defaults,zones,select,preview:d=>time(new Date().toISOString(),formatter(select(d))),time,save,tr,copy});
+ window.BPDisplay=Object.freeze({assetDecimal,filterTable,prefs,defaults,zones,select,preview:d=>time(new Date().toISOString(),formatter(select(d))),time,save,tr,copy});
 })();

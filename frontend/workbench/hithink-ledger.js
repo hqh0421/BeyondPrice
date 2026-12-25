@@ -5,7 +5,8 @@
  const t=(zh,en)=>document.documentElement.lang==='en-US'?en:zh;
  const kinds={broker_synced:t('券商同步账本','Broker-synced ledger'),margin_synced:t('融资融券同步账本','Margin ledger'),manual:t('手工账本','Manual ledger')};
  const el=(tag,content,cls)=>{const node=document.createElement(tag);if(content!==undefined)node.textContent=content;if(cls)node.className=cls;return node;};
- const known=x=>typeof x==='string'?x:'—';
+ const fmtMoney=x=>window.BPDisplay.assetDecimal(x,2,true);
+ const fmtQuantity=x=>window.BPDisplay.assetDecimal(x,3,false);
  const SYNC=/[T ]\d{2}:\d{2}:\d{2}/;
  const time=x=>typeof x==='string'?(window.BPDisplay?.time(x)??x):'—';
  const sync=x=>typeof x==='string'?time(x)+(SYNC.test(x)&&!/([+-]\d{2}:\d{2}|Z)$/i.test(x)?t('（北京时间）',' (Beijing time)'):''):'—';
@@ -85,25 +86,20 @@
    'stockRate','fundRate','positionRatio',
    '1A0001','399001','1B0300','1B0905','1B0016','399006','399101','HSI',
   ]);
-  const fmtLevel=v=>{
-   const n=Number(v);
-   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
-   return n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
-  };
+  const fmtLevel=fmtMoney;
   const fmtDate=v=>{
    const s=String(v??'').trim();
    return /^\d{8}$/.test(s)?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:s;
   };
   const fmtPct=v=>{
-   const n=Number(v);
-   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
-   return String(v)+t('（原值）',' (raw)');
+   const text=fmtQuantity(v);
+   return text==='—'?text:text+t('（原值）',' (raw)');
   };
-  const fmtMoney=v=>{
-   const n=Number(v);
-   if(v===null||v===undefined||v===''||!Number.isFinite(n))return '—';
-   return n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
-  };
+  const moneyFields=new Set(['profit','totalProfit','amount','fee','dailyProfit','dailyProfitLoss',
+   'totalAsset','netAsset','totalLiability','totalProfitLoss','profitLoss','stockProfit','fundProfit',
+   'tradeAmount','commission','stampDuty','marketValue','balance','buyAmount','sellAmount','income','dayProfit']);
+  const quantityFields=new Set(['price','quantity','buyPrice','sellPrice','netValue','netValueIndex','totalNetValueIndex',
+   'tradePrice','tradeQuantity','costPrice','holdQuantity','currentPrice']);
   const types={buy:t('买入','Buy'),sell:t('卖出','Sell'),买入:t('买入','Buy'),卖出:t('卖出','Sell'),证券买入:t('证券买入','Buy'),证券卖出:t('证券卖出','Sell'),
    dividend:t('分红','Dividend'),transfer:t('转账','Transfer'),cash:t('现金','Cash'),margin:t('融资融券','Margin'),closed:t('已清仓','Closed'),open:t('持有中','Open')};
   const fieldKey=x=>String(x).replace(/_([a-z])/g,(_,c)=>c.toUpperCase());
@@ -236,7 +232,7 @@
     ['netAsset',t('净资产（元）','Net Assets'),fmtMoney],
     ['positionRatio',t('仓位占比','Position %'),fmtPosPct],
     ['totalReturnRate',t('累计收益率','Total %'),fmtPct],
-    ['netValueIndex',t('净值指数','NAV Index'),v=>Number.isFinite(Number(v))?Number(v).toFixed(4):String(v??'—')],
+    ['netValueIndex',t('净值指数','NAV Index'),fmtQuantity],
     ['shIndex',indexNames.shIndex+t('（点）',' (pts)'),fmtLevel],
     ['hs300',indexNames.hs300+t('（点）',' (pts)'),fmtLevel],
     ['chinextIndex',indexNames.chinextIndex+t('（点）',' (pts)'),fmtLevel],
@@ -269,6 +265,10 @@
      const k=value.toLowerCase();value=Object.hasOwn(types,k)?types[k]:value;
     }else if(pctFields.has(field)&&value!=='—'){
      value=fmtPct(raw);
+    }else if(moneyFields.has(field)){
+     value=fmtMoney(raw);
+    }else if(quantityFields.has(field)){
+     value=fmtQuantity(raw);
     }else if(['date','tradeDate','closeDate','openDate'].includes(field)&&value!=='—'){
      value=fmtDate(raw);
     }
@@ -466,15 +466,15 @@
    report.replaceChildren();summary.replaceChildren();
    const head=el('div',undefined,'conn-result-head');
    head.append(el('b',a.name||kinds[a.kind]),el('small',t('账本同步：','Ledger sync: ')+sync(d.last_sync_at)+' · '+t('读取：','Retrieved: ')+time(d.retrieved_at)));
-   const total=el('p',t('账本资产：','Ledger assets: ')+known(d.assets)+' · '+t('账本负债：','Ledger liabilities: ')+known(d.liabilities)+t('（按账本口径）',' (as reported by the ledger)'));
-   if(portfolio){const metrics=summaryGrid([[t('账本资产','Ledger assets'),known(d.assets)],[t('账本负债','Ledger liabilities'),known(d.liabilities)],[t('持仓行数','Holdings returned'),String(d.holdings.length)]]);summary.append(head,metrics);}
+   const total=el('p',t('账本资产：','Ledger assets: ')+fmtMoney(d.assets)+' · '+t('账本负债：','Ledger liabilities: ')+fmtMoney(d.liabilities)+t('（按账本口径）',' (as reported by the ledger)'));
+   if(portfolio){const metrics=summaryGrid([[t('账本资产','Ledger assets'),fmtMoney(d.assets)],[t('账本负债','Ledger liabilities'),fmtMoney(d.liabilities)],[t('持仓行数','Holdings returned'),String(d.holdings.length)]]);summary.append(head,metrics);}
    else report.append(head,total);
    if(!d.holdings.length){report.append(el('p',t('该账本没有返回持仓行，不代表券商账户为空。','No holdings returned by this ledger. This does not establish an empty brokerage account.')));return;}
    const scroller=el('div',undefined,'conn-scroll'), table=el('table'),thead=el('thead'),headers=el('tr'),tbody=el('tbody');
    for(const title of [t('证券名称','Instrument'),t('数量','Quantity'),t('成本价','Cost'),t('账本报价','Ledger price'),t('市值','Market value')]){const th=el('th',title);th.scope='col';headers.append(th);}
    thead.append(headers);table.append(thead,tbody);
    for(const item of d.holdings){const tr=el('tr'),th=el('th',item.name||t('名称未提供','Name unavailable'));th.scope='row';tr.append(th);
-    for(const value of [item.quantity,item.cost,item.last_price,item.market_value])tr.append(el('td',known(value)));
+    for(const value of [fmtQuantity(item.quantity),fmtQuantity(item.cost),fmtQuantity(item.last_price),fmtMoney(item.market_value)])tr.append(el('td',value));
     tbody.append(tr);
    }
    scroller.append(table);report.append(scroller);
