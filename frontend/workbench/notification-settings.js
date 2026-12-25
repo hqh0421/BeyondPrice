@@ -30,16 +30,16 @@
       (key==='wecom'?'':'<label>'+tr('签名密钥（可选）','Signature secret (optional)')+
       '<input type="password" name="secret" maxlength="256" autocomplete="new-password" spellcheck="false"></label>')+
       '</div><button type="submit">'+tr('加密保存（默认关闭）','Save encrypted (disabled)')+'</button></form></details>'+
-      '<div class="bp-pref-actions"><button type="button" data-action="test">'+tr('测试通道','Test')+'</button>'+
-      '<button type="button" data-action="enable">'+tr('订阅投研完成','Subscribe to research completion')+'</button>'+
-      '<button type="button" data-action="disable">'+tr('停止提醒','Stop')+'</button>'+
-      '<button type="button" data-action="delete">'+tr('删除配置','Delete')+'</button></div></article>').join('');
+      '<div class="bp-pref-actions" data-im-actions hidden><button type="button" data-action="test" hidden>'+tr('测试通道','Test')+'</button>'+
+      '<button type="button" data-action="enable" hidden>'+tr('订阅投研完成','Subscribe to research completion')+'</button>'+
+      '<button type="button" data-action="disable" hidden>'+tr('停止提醒','Stop')+'</button>'+
+      '<button type="button" data-action="delete" hidden>'+tr('删除配置','Delete')+'</button></div></article>').join('');
     root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+tr('消息提醒','Notifications')+
       '</h2><p>'+tr('三种群机器人可分别订阅。投研完成只发送固定提示，不发送报告、问题、账户或资产。','Subscribe channels separately. Completion alerts contain no report, question, account or holdings.')+
       '</p></div><button type="button" data-im-refresh>'+tr('刷新','Refresh')+'</button></div>'+
       '<p class="bp-im-policy" data-im-policy></p><div class="bp-im-grid">'+cards+'</div></section>'+
       '<section class="bp-pref-panel bp-im-history"><div class="bp-pref-heading"><h2>'+tr('最近发送状态','Recent delivery status')+'</h2></div>'+
-      '<div data-im-history class="bp-im-list"></div></section>'+
+      '<p data-im-history-note class="bp-im-history-note" hidden>'+tr('以下为上次确认的记录，请刷新状态。','Last confirmed records. Refresh to check the current state.')+'</p><div data-im-history class="bp-im-list"></div></section>'+
       '<div class="bp-pref-footer"><p>'+tr('平台接收不等同于群内已读。停止或删除仅取消未发送消息，已提交的请求无法撤回。历史最多保留 2,000 条。','Provider acceptance is not a read receipt. Stop or delete cancels unsent records only. History retains up to 2,000 records.')+
       '</p><p role="status" data-im-status></p></div>';
     let snapshot = null, busy = false, refreshTimer = null;
@@ -50,12 +50,26 @@
       q('[data-im-refresh]').disabled=busy;
       root.querySelectorAll('[data-im-channel]').forEach(card=>{
         const s=channelState(card.dataset.imChannel), ready=!!s, vault=snapshot?.vault_state==='ready', allowed=snapshot?.delivery_allowed===true;
+        const configured=!!s?.configured, summary=card.querySelector('summary');
+        summary.textContent=!ready?tr('配置或更换机器人','Configure or replace bot'):
+          configured?tr('更换机器人配置','Replace bot configuration'):tr('配置机器人','Configure bot');
+        if(!ready) {
+          const label=card.querySelector('[data-im-state]');
+          label.textContent=tr('状态待确认','Status unconfirmed');
+          label.dataset.on='false';
+        }
         card.querySelectorAll('form input,form button').forEach(el=>el.disabled=busy||!ready||!vault);
-        for (const btn of card.querySelectorAll('[data-action]')) {
-          const action=btn.dataset.action;
-          btn.disabled=busy||!ready||!s.configured||(
-            (action==='test'||action==='enable')&&(!vault||!allowed)
-          )||(action==='enable'&&(!s.tested||s.enabled))||(action==='disable'&&!s.enabled);
+        const visible = {
+          test:configured&&vault&&allowed,
+          enable:configured&&vault&&allowed&&s.tested&&!s.enabled,
+          disable:configured&&s.enabled,
+          delete:configured
+        };
+        const actions=card.querySelector('[data-im-actions]');
+        actions.hidden=!Object.values(visible).some(Boolean);
+        for (const btn of actions.querySelectorAll('[data-action]')) {
+          btn.hidden=!visible[btn.dataset.action];
+          btn.disabled=busy||btn.hidden;
         }
       });
     }
@@ -66,9 +80,14 @@
         tr('部署端外发处于关闭状态；可保存配置，但不能发送测试或订阅。','Outbound delivery is disabled. You can save configuration but cannot test or subscribe.'));
       root.querySelectorAll('[data-im-channel]').forEach(card=>{
         const s=channelState(card.dataset.imChannel), label=card.querySelector('[data-im-state]');
-        label.textContent=!s?.configured?tr('未配置','Not configured'):s.enabled?tr('已订阅（投研完成）','Subscribed'):s.tested?tr('已测试，未订阅','Tested; off'):tr('已加密，待测试','Encrypted; untested');
+        label.textContent=!s?.configured?tr('未配置','Not configured'):
+          s.enabled?(!data.delivery_allowed?tr('订阅保留，外发关闭','Subscribed; outbound off'):
+            data.vault_state!=='ready'?tr('订阅保留，凭据不可用','Subscribed; vault unavailable'):
+            tr('已订阅（投研完成）','Subscribed')):
+          s.tested?tr('已测试，未订阅','Tested; off'):tr('已加密，待测试','Encrypted; untested');
         label.dataset.on=String(!!s?.enabled && data.delivery_allowed && data.vault_state==='ready');
       });
+      q('[data-im-history-note]').hidden=true;
       const list=q('[data-im-history]');list.replaceChildren();
       if(!data.deliveries.length) {const p=document.createElement('p');p.textContent=tr('暂无提醒记录。','No delivery records.');list.append(p);}
       else for(const row of data.deliveries) {
@@ -94,11 +113,33 @@
         if(!r.ok) throw Error(data.code||'HTTP');
         if(root.isConnected) {
           paint(data);
-          if(payload)announce(payload.action==='test'?tr('测试请求已提交；以记录中的平台确认状态为准。','Test queued; check provider acceptance in the history.'):tr('本地配置已更新。','Local configuration updated.'));
+          if(payload) {
+            const card=root.querySelector('[data-im-channel="'+payload.channel+'"]');
+            if(payload.action==='save'&&card) {
+              card.querySelector('details').open=false;
+              card.querySelector('summary').focus({preventScroll:true});
+            }
+            announce(payload.action==='test'?tr('测试请求已提交；以记录中的平台确认状态为准。','Test queued; check provider acceptance in the history.'):tr('本地配置已更新。','Local configuration updated.'));
+          }
         }
       } catch(err) {
-        if(root.isConnected){snapshot=null;announce(errors[err.message]||tr('无法确认状态，请刷新。','Could not confirm status. Refresh to check.'),true);}
-      } finally {busy=false;if(root.isConnected)controls();}
+        if(root.isConnected) {
+          snapshot=null;
+          q('[data-im-history-note]').hidden=!q('[data-im-history]').childElementCount;
+          if(payload?.action==='save') {
+            const details=root.querySelector('[data-im-channel="'+payload.channel+'"] details');
+            if(details)details.open=true;
+          }
+          announce(errors[err.message]||tr('无法确认状态，请刷新。','Could not confirm status. Refresh to check.'),true);
+        }
+      } finally {
+        busy=false;
+        if(root.isConnected) {
+          const active=document.activeElement;
+          controls();
+          if(active?.matches('[data-action]')&&active.hidden)active.closest('[data-im-channel]')?.querySelector('summary')?.focus({preventScroll:true});
+        }
+      }
     }
     root.addEventListener('submit',e=>{
       const card=e.target.closest('[data-im-channel]');if(!card)return;e.preventDefault();
