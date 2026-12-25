@@ -187,6 +187,8 @@ class Notifications:
         # Production outbound delivery requires explicit deployment authorization.
         # Injected transports are available only to local Python test harnesses.
         self.delivery_allowed = transport is not None or os.getenv("BP_ENABLE_IM_DELIVERY") == "1"
+        # A separate explicit-only deployment gate never authorizes subscriptions.
+        self.test_allowed = self.delivery_allowed or os.getenv("BP_ENABLE_IM_TEST_DELIVERY") == "1"
         self.transport = transport if transport is not None else deliver
         self.stop = Event()
         self.wake = Event()
@@ -214,7 +216,14 @@ class Notifications:
 
     def start(self):
         # Locked/unconfigured vault never sends from a former configuration.
-        if self.delivery_allowed and self.vault.state == "ready":
+        if self.test_allowed and self.vault.state == "ready":
+            if not self.delivery_allowed:
+                # Test-only mode requires a new explicit click after startup.
+                # Retain canceled rows/IDs for idempotency and the audit trail.
+                with closing(self._db()) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("UPDATE im_deliveries SET state='canceled',updated=? "
+                               "WHERE state='queued' AND event='test'", (time(),))
             self._thread = Thread(target=self._loop, daemon=True, name="bp-im-delivery")
             self._thread.start()
 
@@ -244,7 +253,8 @@ class Notifications:
                        for channel, event, state, created, updated in db.execute(
                            "SELECT channel,event,state,created,updated FROM im_deliveries "
                            "ORDER BY created DESC,rowid DESC LIMIT 30")]
-            return {"vault_state": self.vault.state, "delivery_allowed": self.delivery_allowed, "channels": [
+            return {"vault_state": self.vault.state, "delivery_allowed": self.delivery_allowed,
+                    "test_allowed": self.test_allowed, "channels": [
                 channels.get(key, {"channel": key, "configured": False, "version": None,
                                    "enabled": False, "tested": False}) for key in CHANNELS],
                     "deliveries": history}
@@ -272,7 +282,8 @@ class Notifications:
             raise NotificationError()
         if action in {"enable", "test"} and data["consent"] is not True:
             raise NotificationError(403, "IM_CONSENT_REQUIRED")
-        if action in {"enable", "test"} and not self.delivery_allowed:
+        if ((action == "enable" and not self.delivery_allowed)
+                or (action == "test" and not self.test_allowed)):
             raise NotificationError(403, "IM_DELIVERY_DISABLED")
         if action in {"save", "enable", "test"} and self.vault.state != "ready":
             raise NotificationError(409, "IM_VAULT_LOCKED")
@@ -364,17 +375,20 @@ class Notifications:
                 self.market_alerts.prune(db)
             row = db.execute("SELECT d.channel,d.event_id,d.version,d.event,c.version,c.enabled,c.sealed FROM im_deliveries d "
                              "LEFT JOIN im_channels c ON c.channel=d.channel WHERE d.state='queued' "
+                             "AND ((? AND d.event='test') OR (? AND d.event IN ('market_threshold','research_completed'))) "
                              "AND NOT EXISTS(SELECT 1 FROM im_deliveries recent WHERE recent.channel=d.channel "
                              "AND recent.state NOT IN ('queued','canceled','expired','queue_full') AND recent.updated>?) "
-                             "ORDER BY d.created,d.rowid LIMIT 1", (now-5,)).fetchone()
+                             "ORDER BY d.created,d.rowid LIMIT 1",
+                             (self.test_allowed, self.delivery_allowed, now-5)).fetchone()
             if not row:
                 return None
             channel, event_id, version, event, current, enabled, sealed = row
             state = "canceled"
             if channel in CHANNELS and current == version:
-                if event == "market_threshold" and self.market_alerts is not None:
+                if event == "market_threshold" and self.delivery_allowed and self.market_alerts is not None:
                     state = self.market_alerts.dispatch_state(db, channel, event_id, version, now)
-                elif event == "test" or (event == "research_completed" and enabled):
+                elif ((event == "test" and self.test_allowed)
+                      or (event == "research_completed" and self.delivery_allowed and enabled)):
                     state = "sending"
             eligible = state == "sending"
             db.execute("UPDATE im_deliveries SET state=?,updated=? WHERE channel=? AND event_id=?", (state, now, channel, event_id))
@@ -399,6 +413,12 @@ class Notifications:
                         if self.stop.is_set():
                             self._finish(channel, event_id, version, event, "uncertain")
                             return
+                        # Defense in depth: a claimed event must still match the
+                        # process's deployment permission before opening a credential.
+                        if not ((event == "test" and self.test_allowed)
+                                or (event in {"market_threshold", "research_completed"} and self.delivery_allowed)):
+                            self._finish(channel, event_id, version, event, "canceled")
+                            continue
                         config = self.vault.unseal(self._binding(channel, version), sealed)
                         url, secret = config["url"], config["secret"]
                         payload_for(channel, url, secret, event)

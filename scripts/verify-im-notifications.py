@@ -97,9 +97,13 @@ class Http(unittest.TestCase):
         self.mock=transport
 
     @contextmanager
-    def server(self, *, allow=True, master=True, desktop=True):
+    def server(self, *, allow=True, master=True, desktop=True, test_only=False):
         env={"BP_CREDENTIAL_MASTER_FILE":str(self.master)} if master else {}
-        with patch.dict(os.environ,env):
+        if test_only:
+            # Exercise the deployment gate itself, not transport injection.
+            assert not allow
+            env["BP_ENABLE_IM_TEST_DELIVERY"]="1"
+        with patch.dict(os.environ,env), patch("beyondprice.notifications.deliver", self.mock):
             app,_=create_server(self.workspace/"research.sqlite3",0,desktop_only=desktop,
                                 notification_transport=self.mock if allow else None)
             thread=Thread(target=app.serve_forever,daemon=True);thread.start()
@@ -139,6 +143,7 @@ class Http(unittest.TestCase):
     def test_gate_off_remains_local_and_vault_locked(self):
         with self.server(allow=False) as api:
             self.assertFalse(api()["delivery_allowed"])
+            self.assertFalse(api()["test_allowed"])
             self.assertEqual("ready",api()["vault_state"])
             self.assertEqual("LOCAL_ONLY",api(local=False,status=403)["code"])
             version=self.save(api,"dingtalk")
@@ -150,9 +155,78 @@ class Http(unittest.TestCase):
             self.assertEqual("locked",api()["vault_state"])
             api({"action":"save","channel":"wecom","version":None,"url":KEYS["wecom"],"secret":""},status=409)
             self.assertFalse(self.channel(api(),"dingtalk")["enabled"])
+        with self.server(allow=False,master=False,test_only=True) as api:
+            self.assertTrue(api()["test_allowed"])
+            self.assertFalse(api()["delivery_allowed"])
+            self.assertEqual("locked",api()["vault_state"])
+            self.assertEqual("IM_VAULT_LOCKED",api({"action":"test","channel":"dingtalk","version":version,
+                "event_id":uuid4().hex,"consent":True},status=409)["code"])
+            self.assertEqual([],self.calls)
+
+    def test_explicit_test_only_gate_cancels_startup_tests_and_holds_automatic_events(self):
+        with self.server(allow=False) as api:
+            version=self.save(api,"dingtalk")
+            self.assertFalse(api()["test_allowed"])
+        # Simulate a former authorized automatic subscription and its queued work.
+        # Seed only the temporary fixture database; the provider remains mocked.
+        old_test, research, market = (uuid4().hex for _ in range(3))
+        with closing(sqlite3.connect(self.workspace/"ai-research.sqlite3")) as db, db:
+            db.execute("UPDATE im_channels SET enabled=1,tested=1 WHERE channel='dingtalk'")
+            for event_id,event in ((old_test,"test"),(research,"research_completed"),(market,"market_threshold")):
+                db.execute("INSERT INTO im_deliveries VALUES (?,?,?,?,'queued',?,?)",
+                           ("dingtalk",event_id,version,event,self.clock-60,self.clock-60))
+        with patch("beyondprice.market_alerts.MarketAlerts.dispatch_state", return_value="sending") as automatic_dispatch:
+            with self.server(allow=False,test_only=True) as api:
+                state=api()
+                self.assertTrue(state["test_allowed"])
+                self.assertFalse(state["delivery_allowed"])
+                self.assertEqual("ready",state["vault_state"])
+                self.assertTrue(self.channel(state,"dingtalk")["enabled"])
+                self.assertEqual("canceled",next(r["state"] for r in state["deliveries"] if r["event"]=="test"))
+                self.assertEqual(2,sum(r["state"]=="queued" for r in state["deliveries"]))
+                self.assertEqual([],self.calls)
+                # Replaying the canceled old request cannot recreate a send.
+                test={"action":"test","channel":"dingtalk","version":version,"event_id":old_test,"consent":True}
+                api(test)
+                self.assertEqual([],self.calls)
+                test={**test,"event_id":uuid4().hex}
+                self.assertEqual("IM_CONSENT_REQUIRED",api({**test,"consent":False},status=403)["code"])
+                self.assertEqual("IM_CONFIGURATION_CHANGED",api({**test,"version":uuid4().hex},status=409)["code"])
+                api(test,origin=False,status=403)
+                self.assertEqual([],self.calls)
+                self.assertEqual("IM_DELIVERY_DISABLED",api({"action":"enable","channel":"dingtalk",
+                    "version":version,"consent":True},status=403)["code"])
+                api(test);api(test)
+                self.assertEqual("IM_TEST_RATE_LIMIT",api({**test,"event_id":uuid4().hex},status=429)["code"])
+                state=self.wait(api,lambda s:sum(r["event"]=="test" and r["state"]=="accepted" for r in s["deliveries"])==1)
+                self.assertEqual([("dingtalk",KEYS["dingtalk"],SECRET,"test")],self.calls)
+                self.assertEqual(2,sum(r["state"]=="queued" for r in state["deliveries"]))
+                automatic_dispatch.assert_not_called()
+                # Test-only mode also cannot enqueue fresh research on completion.
+                report={"turn_id":uuid4().hex,"symbol":"EDUCATION","profile_id":"legacy","question":QUESTION}
+                with patch("beyondprice.model_settings.ModelSettings.generate_research",
+                           return_value={"answer":ANSWER,"model":"fixture"}):
+                    api(report,path="/api/v1/ai-research")
+                self.assertEqual(4,len(api()["deliveries"]))
+                self.clock+=960
+                self.wait(api,lambda s:sum(r["event"]!="test" and r["state"]=="expired" for r in s["deliveries"])==2)
+                self.assertEqual(1,len(self.calls))
+                automatic_dispatch.assert_not_called()
+            # Startup does not resend accepted/canceled IDs and defaults remain off.
+            with self.server(allow=False,test_only=True) as api:
+                self.assertTrue(api()["test_allowed"])
+                sleep(.2)
+                self.assertEqual(1,len(self.calls))
+            with self.server(allow=False) as api:
+                self.assertFalse(api()["test_allowed"])
+                self.assertFalse(api()["delivery_allowed"])
+                api({**test,"event_id":uuid4().hex},status=403)
+                self.assertEqual(1,len(self.calls))
 
     def test_local_auth_ciphertext_test_fanout_replay_and_restart(self):
         with self.server() as api:
+            self.assertTrue(api()["test_allowed"])
+            self.assertTrue(api()["delivery_allowed"])
             api(status=403,local=False)
             api(status=400,path=PATH+"?token=bogus")
             api({"action":"save"},status=403,origin=False)
