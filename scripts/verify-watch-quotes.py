@@ -136,11 +136,27 @@ class Schedule(unittest.TestCase):
         with closing(sqlite3.connect(path)) as db:
             saved=json.loads(db.execute("SELECT payload FROM watch_quote WHERE symbol=?",(A,)).fetchone()[0])
         self.assertEqual(set(saved),{"symbol","price","currency","source","source_at","time_kind","received_at"})
-        recovered=self.cache();self.assertEqual(rows(recovered)[A]["quote"],saved)
+        recovered=self.cache();self.assertEqual(rows(recovered)[A]["quote"],saved);self.assertEqual(rows(recovered)[A]["state"],"stale")
         put(self.workspace,[BTC]);recovered.reconcile()
         with closing(sqlite3.connect(path)) as db:self.assertEqual(db.execute("SELECT symbol FROM watch_quote").fetchall(),[(BTC,)])
         self.feed.policy["market_capture"]=False
         self.assertIsNone(rows(self.cache())[BTC]["quote"])
+    def test_config_generation_hides_disabled_and_marks_restored_old(self):
+        put(self.workspace,[A]);cache=self.cache();self.assertTrue(cache.step());old=rows(cache)[A]["quote"]
+        self.feed.policy["hithink_market"]=False;self.feed._config_revision+=1
+        self.assertIsNone(rows(cache)[A]["quote"])
+        self.feed.policy["hithink_market"]=True;self.feed._config_revision+=1
+        self.assertEqual(rows(cache)[A]["state"],"stale");self.assertEqual(rows(cache)[A]["quote"],old)
+        self.assertFalse(cache.step()) # global gap still applies
+        self.clock.advance(5);self.assertTrue(cache.step())
+        self.assertEqual(rows(cache)[A]["state"],"unverified");self.assertNotEqual(rows(cache)[A]["quote"],old)
+    def test_changed_config_drops_inflight_observation(self):
+        put(self.workspace,[A]);cache=self.cache();started,release=Event(),Event();self.feed.hold=(started,release)
+        worker=Thread(target=cache.step);worker.start()
+        try:
+            self.assertTrue(started.wait(2));self.feed._config_revision+=1
+        finally:release.set();worker.join(3)
+        self.assertIsNone(rows(cache)[A]["quote"])
     def test_concurrent_step_and_removed_inflight(self):
         put(self.workspace,[A,B]);cache=self.cache()
         started,release=Event(),Event();self.feed.hold=(started,release)
@@ -188,6 +204,7 @@ class Http(unittest.TestCase):
                     if attempt<2:
                         self.assertEqual(data["retention"],"approved")
                         self.assertEqual(data["rows"][0]["quote"]["price"],"12.58")
+                        if attempt==1:self.assertEqual(data["rows"][0]["state"],"stale")
                     else:
                         self.assertEqual(data["retention"],"session")
                         self.assertIsNone(data["rows"][0]["quote"])

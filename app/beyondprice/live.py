@@ -243,6 +243,7 @@ class LiveSources:
         self._account_lock, self._account_next = Lock(), 0
         self._last_good = _LastGood()
         self._config_lock, self._config_revision = RLock(), 0
+        self._market_revision = 0
         self._managed = {
             "hithink": self.hithink,
             "okx_public": self.okx,
@@ -489,6 +490,8 @@ class LiveSources:
             else:
                 self._session_override.add(name)
             self._config_revision += 1
+            if name in {'hithink', 'okx_public', 'public_ashare'}:
+                self._market_revision += 1
             self._last_good = _LastGood()
             return self.settings()
 

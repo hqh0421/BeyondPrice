@@ -135,6 +135,8 @@ class WatchQuotes:
         self.values, self.due, self.failures, self.closed_attempts = {}, {}, {}, {}
         self.group_due = {"stock": 0, "crypto": 0}
         self.cursor, self.next, self.inflight = 0, 0, None
+        self.market_revision = getattr(live, '_market_revision', live._config_revision)
+        self.obsolete = set()
         self.file = Path(parent) / "watch_quotes.sqlite3" if live.status().get("market_capture") else None
         if self.file:
             try:
@@ -152,6 +154,7 @@ class WatchQuotes:
                     db.executemany('DELETE FROM watch_quote WHERE symbol=?',invalid)
             except sqlite3.Error:
                 self.file = None
+        self.obsolete.update(self.values)  # A persisted value is a prior receipt, not a new observation.
         try:
             self.reconcile()
         except (sqlite3.Error, ValueError, OSError):
@@ -192,11 +195,23 @@ class WatchQuotes:
         for symbol in list(self.values):
             if symbol not in allowed or not valid_saved(symbol, self.values[symbol], now):
                 self.values.pop(symbol, None)
+                self.obsolete.discard(symbol)
                 self.save(symbol, None)
+        self.obsolete.intersection_update(self.values)
         for mapping in (self.due, self.failures, self.closed_attempts):
             for symbol in list(mapping):
                 if symbol not in allowed:
                     mapping.pop(symbol, None)
+
+    def sync_generation(self, revision):
+        if revision > self.market_revision:
+            self.market_revision = revision
+            self.obsolete.update(self.values)
+            # A newly authorized source must be tried under the new config;
+            # preserve the global and provider group embargo from rate limits.
+            self.due.clear()
+            self.failures.clear()
+            self.closed_attempts.clear()
 
     def reconcile(self):
         _, symbols = self.scope()
@@ -249,7 +264,9 @@ class WatchQuotes:
             now, tick = self.wall(), self.clock()
             with self.live._config_lock:
                 status, config = self.live.status(), self.live._config_revision
+                market_revision = getattr(self.live, '_market_revision', config)
             with self.lock:
+                self.sync_generation(market_revision)
                 self.prune(symbols, now)
                 if tick < self.next or not symbols:
                     return False
@@ -267,7 +284,7 @@ class WatchQuotes:
                     if not enabled(symbol, status) or tick < max(self.due.get(symbol, 0), self.group_due[g]):
                         continue
                     prior = self.values.get(symbol)
-                    if prior and not source_enabled(prior["source"], status):
+                    if prior and (symbol in self.obsolete or not source_enabled(prior["source"], status)):
                         prior = None
                     eligible, marker = (True, None) if symbol == BTC else self.off_hours_eligible(symbol, prior, now)
                     if not eligible:
@@ -285,6 +302,9 @@ class WatchQuotes:
                 return False
             # Only these two public quote actions: no route-level notifications,
             # no portfolio details and no raw MarketTape capture.
+            with self.live._config_lock:
+                if self.live._config_revision != config:
+                    return True
             rate_limited = False
             try:
                 raw = self.live.query("btc_ticker" if chosen == BTC else "a_quote",
@@ -315,6 +335,8 @@ class WatchQuotes:
                             value = None
                         else:
                             self.values[chosen] = value
+                            if not previous or previous['source'] != value['source'] or timestamp(value['received_at']) > timestamp(previous['received_at']):
+                                self.obsolete.discard(chosen)
                             self.failures.pop(chosen, None)
                             if value != previous:
                                 self.save(chosen, value)
@@ -331,8 +353,11 @@ class WatchQuotes:
 
     def view(self):
         _, symbols = self.scope()
-        status, now = self.live.status(), self.wall()
-        with self.lock:
+        with self.live._config_lock, self.lock:
+            status = self.live.status()
+            revision = getattr(self.live, '_market_revision', self.live._config_revision)
+            now = self.wall()
+            self.sync_generation(revision)
             self.prune(symbols, now)
             rows = []
             for symbol in symbols:
@@ -351,6 +376,8 @@ class WatchQuotes:
                     state = session
                 elif not value:
                     state = "loading" if self.inflight == symbol else "waiting"
+                elif symbol in self.obsolete:
+                    state = "stale"
                 elif session != "open":
                     state = "closed"
                 elif now - timestamp(value["source_at"] or value["received_at"]) >= (60 if symbol == BTC else 120):
