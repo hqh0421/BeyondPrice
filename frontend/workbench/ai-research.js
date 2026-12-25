@@ -339,6 +339,7 @@ window.MakeAIResearch=function(){
   if(qm?.cross_verified===true)metaParts.push(t('双源核验一致','Cross-verified'));
   d.append(el('p',metaParts.filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
   if(row.incomplete===true)d.append(el('p',t('回复未完成：模型达到了输出上限。以下为已收到的正文。','Incomplete reply: the model reached its output limit. Only the text received so far is shown.'),'bp-research-incomplete'));
+  if(row.notification_state==="queue_unavailable")d.append(el("p",t("投研结果已保存，但本次消息提醒未能排队。","Research saved, but the notification could not be queued."),"bp-research-incomplete"));
   const packNode=renderAnalystPack(row.analyst_pack);
   if(packNode)d.append(packNode);
   const answer=el('div',null,'bp-research-answer');

@@ -32,6 +32,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 | 估算镜像、模型、CPU、内存和磁盘 | [部署资源与实测口径](docs/public/deployment-resources.md) |
 | 配置可选服务、保留数据卷、更新或回滚 | [Docker 部署手册](docs/public/docker-deployment.md) |
 | 设置行情、账户或本地密钥 | [行情与只读账户](docs/public/live-sources.md) · [凭据保险库](docs/public/credential-vault.md) |
+| 设置多渠道消息提醒 | [钉钉、飞书、企微的通知与授权](docs/public/im-notifications.md) |
 | 使用 AI 投研、证据回放或离线语音 | [AI 投研手册](docs/public/ai-research.md) |
 | 了解架构与后续计划 | [投研数据](docs/public/research-data.md) · [投研路线图](docs/public/research-roadmap.md) · [SaaS 基础设施边界](docs/public/saas-infra.md) |
 

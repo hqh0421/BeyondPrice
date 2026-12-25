@@ -31,3 +31,15 @@
  .bp-workspace-tools>.bp-pref-actions,.bp-workspace-tools>[data-workspace-message],.bp-workspace-tools [data-workspace-review]:not([hidden]){margin-inline:14px}
 }
 @media(max-width:440px){.bp-layout-options{grid-template-columns:minmax(0,1fr);gap:8px}}
+
+/* Compact IM channel configuration and delivery history. */
+.bp-im-policy{padding:0 22px 12px}
+.bp-im-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px;padding:0 22px 20px}
+.bp-im-card{min-width:0;border:1px solid var(--pref-line);border-radius:9px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.bp-im-card header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.bp-im-card h3{margin:0;font-size:15px}.bp-im-card p{overflow-wrap:anywhere;margin:0}
+.bp-im-card details summary{font-size:13px;cursor:pointer}
+.bp-im-card .bp-pref-actions{margin-top:auto}
+.bp-im-history .bp-im-list{padding:0 22px 16px}
+.bp-im-record{display:grid;grid-template-columns:1fr 1fr minmax(0,1.5fr) minmax(0,1.5fr);gap:8px;border-top:1px solid var(--pref-line);font-size:12px;padding:9px 0;overflow-wrap:anywhere}
+@media(max-width:620px){.bp-im-policy,.bp-im-grid,.bp-im-history .bp-im-list{padding-inline:14px}.bp-im-record{grid-template-columns:1fr 1fr}}

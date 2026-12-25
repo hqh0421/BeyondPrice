@@ -62,6 +62,7 @@ const prefsSections={
  display:[t('显示与图表','Display & charts'),'<div class="bp-live-pref">'+layoutSettings()+'<section class="bp-pref-panel" data-display-settings></section></div>'],
  sources:[window.BPDisplay.tr('行情来源','Data sources'),'<section data-live-settings></section>'],
  models:[window.BPDisplay.tr('模型配置','Models'),'<section data-model-settings></section>'],
+ notifications:[t("消息提醒","Notifications"),'<section data-notification-settings></section>'],
  backup:[t('工作区备份','Workspace backup'),'<div class="bp-live-pref"><section class="bp-pref-panel bp-workspace-tools" data-workspace-settings></section></div>']
 };
 function selectPrefs(key, focus=false){

@@ -69,6 +69,7 @@
 !app/beyondprice/data/hithink_ledger_oauth.py
 !frontend/workbench/display-preferences.js
 !frontend/workbench/model-settings.js
+!frontend/workbench/notification-settings.js
 !frontend/workbench/model-settings.css
 !frontend/workbench/hithink-ledger.js
 !app/beyondprice/data/global_context.py
@@ -80,3 +81,4 @@
 !frontend/workbench/market-board.css
 !app/beyondprice/account_cache.py
 !app/beyondprice/credential_vault.py
+!app/beyondprice/notifications.py

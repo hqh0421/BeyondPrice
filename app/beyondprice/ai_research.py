@@ -246,10 +246,11 @@ def _facts(live, symbol):
 
 
 class AiResearch:
-    def __init__(self, workspace: Path, live, models, *, global_context=None):
+    def __init__(self, workspace: Path, live, models, *, global_context=None, notifications=None):
         self.db = workspace / "ai-research.sqlite3"
         self.live, self.models = live, models
         self.global_context = global_context
+        self.notifications = notifications
         self.inflight = BoundedSemaphore(2)
         self._turn_lock = Lock()
         self._active_turns = set()
@@ -596,6 +597,9 @@ class AiResearch:
                 # not a pre-dispatch capacity denial (the model may be billed).
                 if conn.execute("SELECT count(*) FROM ai_reports").fetchone()[0] >= 2000:
                     raise ResearchProblem(409, "AI_RESEARCH_TURN_UNCERTAIN")
+                if self.notifications is not None and not incomplete:
+                    if not self.notifications.enqueue_research(conn, request_id):
+                        row["notification_state"] = "queue_unavailable"
                 conn.execute("INSERT INTO ai_reports VALUES (?,?,?)", (request_id, symbol, json.dumps(row, ensure_ascii=False)))
                 conn.executemany("INSERT INTO ai_report_symbols VALUES (?,?)", ((request_id, s) for s in subjects))
                 if turn_id is not None:

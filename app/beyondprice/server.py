@@ -33,6 +33,8 @@ from .account_cache import AccountCache
 from .data.hithink_ledger import LedgerAccounts, LedgerError
 from .data.hithink_ledger_oauth import LedgerOAuth
 from .model_settings import ModelSettings, ModelSettingsError
+from .notifications import Notifications, NotificationError
+from .credential_vault import VaultError
 from .ai_research import AiResearch, ResearchProblem
 from .factor_pool import FactorPool, FactorError
 from .ai_intent import resolve_intent
@@ -73,7 +75,7 @@ DESKTOP_ASSETS = frozenset(
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js",
+        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js", "notification-settings.js",
     )
 )
 
@@ -83,6 +85,9 @@ class LocalHTTPServer(ThreadingHTTPServer):
         cache = getattr(self.RequestHandlerClass, "account_cache", None)
         if cache:
             cache.stop.set()
+        notifications = getattr(self.RequestHandlerClass, "notifications", None)
+        if notifications:
+            notifications.close()
         super().server_close()
 
     def handle_error(self, request, client_address):
@@ -95,14 +100,16 @@ def make_handler(
     worker: ResearchWorker,
     static_root: Path,
     operational: OperationalLogs | None = None,
-    *, desktop_only: bool = False, desktop_port: int = 0,
+    *, desktop_only: bool = False, desktop_port: int = 0, notification_transport=None,
 ):
     static_root = static_root.resolve()
     local_data = LocalPackRepository(repo.path)
     live = LiveSources(repo.path.parent, allow_demo=not desktop_only)
     models = ModelSettings(repo.path)
     global_context = GlobalContext()
-    ai_research = AiResearch(repo.path.parent, live, models, global_context=global_context if desktop_only else None)
+    notifications = Notifications(repo.path.parent, transport=notification_transport) if desktop_only else None
+    ai_research = AiResearch(repo.path.parent, live, models, global_context=global_context if desktop_only else None,
+                             notifications=notifications)
     factor_pool = FactorPool(repo.path.parent, history_reader=live.factor_history) if desktop_only else None
     ai_attachments = AiAttachments()
     local_voice = LocalVoice()
@@ -170,6 +177,8 @@ def make_handler(
                 if path.startswith("/api/"):
                     if (path == "/api/v1/local-data" or path.startswith("/api/v1/local-data/")) and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "本机资料接口不接受查询参数。")
+                    if path.rstrip("/") == "/api/v1/notifications" and uri.query:
+                        raise Problem(400, "UNEXPECTED_QUERY", "Notifications do not accept query parameters.")
                     if path.rstrip("/") == "/api/v1/workspace" and uri.query:
                         raise Problem(400, "UNEXPECTED_QUERY", "Workspace does not accept query parameters.")
                     if method == "HEAD":
@@ -336,7 +345,7 @@ def make_handler(
                     return 200, {**ledger.status(), **cache.ledger_view()}
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["notifications"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -584,6 +593,30 @@ def make_handler(
                     raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
                 except ResearchProblem as exc:
                     raise Problem(exc.status, exc.code, "未生成投研报告。") from None
+            if tail == ["notifications"] and desktop_only:
+                if qs or self.headers.get_all("X-BP-Local", []) != ["1"]:
+                    raise Problem(403, "LOCAL_ONLY", "Notifications require the local workbench.")
+                if method == "GET":
+                    return 200, notifications.status()
+                if method != "POST":
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "Notifications support GET and POST.")
+                if self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host', '').lower()}":
+                    raise Problem(403, "CROSS_ORIGIN", "Notifications require the local Origin.")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "Expected one Content-Length header.")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(5)
+                    body = self._read_json(max_bytes=2048, strict=True)
+                    return 200, notifications.apply(body)
+                except TimeoutError:
+                    raise Problem(408, "INVALID_BODY", "Notification request timed out.") from None
+                except NotificationError as exc:
+                    raise Problem(exc.status, exc.code, "Notification settings not changed.") from None
+                except VaultError:
+                    raise Problem(409, "IM_VAULT_LOCKED", "Notification credentials unavailable.") from None
+                finally:
+                    self.connection.settimeout(timeout)
             if tail == ["workspace"] and desktop_only:
                 if qs:
                     raise Problem(400, "UNEXPECTED_QUERY", "Workspace does not accept query parameters.")
@@ -1065,6 +1098,7 @@ def make_handler(
                 self.wfile.write(data)
 
     Handler.account_cache = cache
+    Handler.notifications = notifications
     return Handler
 
 
@@ -1072,7 +1106,7 @@ def create_server(
     db: Path, port: int = 8765, *, static_root: Path | None = None,
     demo_wait: float = 0.4, bind_host: str = "127.0.0.1",
     operational: OperationalLogs | None = None,
-    desktop_only: bool = False,
+    desktop_only: bool = False, notification_transport=None,
 ):
     db.parent.mkdir(parents=True, exist_ok=True)
     repo = JobRepository(db)
@@ -1080,12 +1114,14 @@ def create_server(
     server = LocalHTTPServer((bind_host, port), BaseHTTPRequestHandler)
     try:
         server.RequestHandlerClass = make_handler(repo, worker, static_root or ROOT / "frontend", operational,
-            desktop_only=desktop_only, desktop_port=server.server_address[1])
+            desktop_only=desktop_only, desktop_port=server.server_address[1], notification_transport=notification_transport)
     except Exception:
         server.server_close()
         raise
     if server.RequestHandlerClass.account_cache:
         server.RequestHandlerClass.account_cache.start()
+    if server.RequestHandlerClass.notifications:
+        server.RequestHandlerClass.notifications.start()
     return server, worker
 
 
