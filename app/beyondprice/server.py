@@ -364,6 +364,14 @@ def make_handler(
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
                 return 200, watch_quotes.view()
+            if cache and tail == ["live", "detail-cache"]:
+                if method != "POST" or qs or self.headers.get("X-BP-Local") != "1" or self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host','').lower()}":
+                    raise Problem(403, "LOCAL_ONLY", "本机同源工作台。")
+                try:
+                    return 200, cache.detail_view(self._read_json(strict=True,max_bytes=512))
+                except LiveError as exc:
+                    raise Problem(503 if exc.code != "LIVE_INVALID_ACTION" else 422,
+                                  "DETAIL_UNAVAILABLE", "明细范围或读取授权不可用。") from None
             if cache and tail in (["live", "snapshots"], ["ledger", "snapshot"]):
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")

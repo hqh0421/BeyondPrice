@@ -77,7 +77,7 @@ window.MakeResearchConnections=function({body}){
    if(changed||!ready){
     const field=document.activeElement,key=field?.dataset.filter,id=field?.closest('[data-records]')?.dataset.records;
     const selection=key&&field.type==='search'?[field.selectionStart,field.selectionEnd]:null;
-    ready=true;paint();
+    ready=true;paint();void refreshRecords();
     if(key&&id){
      const input=current.querySelector('[data-records="'+CSS.escape(id)+'"] [data-filter="'+CSS.escape(key)+'"]');
      input?.focus({preventScroll:true});if(input&&selection)input.setSelectionRange(...selection);
@@ -86,7 +86,7 @@ window.MakeResearchConnections=function({body}){
   }catch{if(current===slot()&&!editing&&!busy&&overview()){notice=t('本机连接中断，显示的结果可能已过期。','Local connection lost. Results may be stale.');paint();}}
   finally{polling=false;}
  }
- setInterval(()=>{if(!document.hidden)void snapshots();},10000);
+ setInterval(()=>{if(!document.hidden){void snapshots();void refreshRecords();}},10000);
  const warning=a=>updates[a?.id]?.stale?t('更新失败或已过期，请检查连接。','Stale or failed. Check connection. '):'';
  const overview=()=>!!slot()?.hasAttribute('data-portfolio-live');
  const validAccount=a=>a&&typeof a.label==='string'&&typeof a.id==='string'&&/^[a-f0-9]{32}$/.test(a.version);
@@ -129,6 +129,7 @@ window.MakeResearchConnections=function({body}){
   fills:t('近 3 天成交。','Fills from the last 3 days.')
  };
  const detailState=new Map();
+ let detailPolling=false;
  function details(a){
   if(!detailState.has(a.version))detailState.set(a.version,{section:'balance',product:'SPOT',filters:{}});
   const state=detailState.get(a.version);
@@ -139,14 +140,16 @@ window.MakeResearchConnections=function({body}){
   if(section!=='positions')html+='<label>'+t('产品类型','Product')+' <select data-product>'+Object.entries(products).map(([k,v])=>'<option value="'+k+'" '+(product===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
   if(['orders','fills'].includes(short))html+='<button type="button" data-record="'+(section===short?short+'Archive':short)+'">'+(section===short?t('较早记录 · 近 3 个月','Archive · 3 months'):t('返回近期记录','Recent records'))+'</button>';
   html+='</div><p class="conn-subtext">'+notes[section]+(short==='fills'?t('费用负为扣费、正为返佣；平仓盈亏为单笔原值，不是账户累计净收益，未提供结算币种不推断。',' Negative fees are charges, positive fees are rebates. Closing P&L is per fill, not total account return; the settlement currency is not inferred.'):'')+(section==='positions'?'':t('每页至多 50 条。',' Up to 50 rows per page.'))+t('衍生品按张，现货成交按基础币。',' Derivatives use contracts, spot fills use base currency.')+'</p>';
-  if(state.loading)html+='<p role="status">'+t('读取中…','Loading…')+'</p>';
+  if(state.loading)html+='<p role="status">'+t('等待后台快照…','Waiting for background snapshot…')+'</p>';
+  if(state.denied)html+='<p role="status">'+t('读取授权失效，旧快照已隐藏。','Read authorization failed; previous snapshot hidden.')+'</p>';
   if(state.failed||data?.stale)html+='<p role="status">'+t('本项更新失败，记录可能过期。请检查读取权限。','Update failed. Records may be stale. Check read permissions.')+'</p>';
+  if(state.stale&&!state.failed)html+='<p role="status">'+t('当前显示上次快照，等待后台更新。','Showing the previous snapshot while updating.')+'</p>';
   if(data){
    html+='<div class="bp-asset-record-meta"><small>'+t('读取于 ','Retrieved ')+esc(window.BPDisplay.time(data.retrieved_at))+'</small><small>'+data.rows.length+t(' 条已加载',' rows loaded')+'</small></div>';
    const columns=fields[short].split(' ').filter(k=>data.rows.some(r=>r[k]!=null));
    html+=data.rows.length?'<div class="conn-scroll" tabindex="0" role="region" aria-label="'+t('账户明细，可横向滚动','Account records, scroll horizontally')+'"><table><thead><tr>'+columns.map(k=>'<th scope="col" data-column="'+k+'">'+headers[k]+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(r=>'<tr>'+columns.map(k=>'<td'+pnlClass(k,r[k])+'>'+esc(value(k,r[k]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>'+t('本页没有记录。','No records on this page.')+'</p>';
   }
-  return html+'<div class="conn-actions bp-asset-record-nav"><button type="button" data-record="'+section+'">'+t('刷新首页','Refresh first page')+'</button>'+(data?.after?'<button type="button" data-older>'+t('更早记录','Older records')+'</button>':'')+'</div></section>';
+  return html+'<div class="conn-actions bp-asset-record-nav">'+(state.after?'<button type="button" data-record="'+section+'">'+t('回到首页','First page')+'</button>':'')+(data?.after?'<button type="button" data-older>'+t('更早记录','Older records')+'</button>':'')+'</div></section>';
  }
  function filters(out){
   for(const node of out.querySelectorAll('[data-records]')){
@@ -161,19 +164,50 @@ window.MakeResearchConnections=function({body}){
    window.BPDisplay.filterTable(table,['instId','instType','side','posSide','state','ccy'].map(k=>[columns.indexOf(k),headers[k],k==='instId'?'search':'select',k]),state.filters,overview()?{pageSize:8}:{});
   }
  }
- async function showRecords(node,section,product,after=''){
+ function visibleRecord(){
+  const current=slot(), a=active(), node=current?.querySelector('[data-records]');
+  if(document.hidden||!current||!a||!node||node.dataset.records!==a.id||!node.getClientRects().length||editing||busy)return null;
+  const state=detailState.get(a.version);
+  return state&&state.section!=='balance'?{current,a,state}:null;
+ }
+ function repaintRecords(current){
+  const field=document.activeElement,key=field?.dataset.filter,id=field?.closest('[data-records]')?.dataset.records;
+  const selection=key&&field.type==='search'?[field.selectionStart,field.selectionEnd]:null;
+  paint();
+  if(key&&id){
+   const input=current.querySelector('[data-records="'+CSS.escape(id)+'"] [data-filter="'+CSS.escape(key)+'"]');
+   input?.focus({preventScroll:true});if(input&&selection)input.setSelectionRange(...selection);
+  }
+ }
+ async function refreshRecords(){
+  const context=visibleRecord();if(!context||detailPolling)return;
+  const {current,a,state}=context, rev=generation;
+  const valid=()=>{const next=visibleRecord();return next?.current===current&&next.a.version===a.version&&next.state===state&&rev===generation;};
+  detailPolling=true;
+  try{
+   const product=state.section==='positions'?'SPOT':state.product;
+   const response=await fetch('/api/v1/live/detail-cache',{method:'POST',headers:{'Content-Type':'application/json','X-BP-Local':'1'},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000),body:JSON.stringify({id:a.id,version:a.version,section:state.section,product,after:state.after||''})});
+   if(!response.ok){if(valid()){state.data=null;state.failed=true;state.loading=false;repaintRecords(current);}return;}
+   const packet=await response.json();if(!valid())return;
+   if(packet.account_id!==a.id||packet.account_version!==a.version||packet.section!==state.section||packet.product!==product||packet.cursor!==(state.after||'')||!['waiting','snapshot','stale','failed','denied'].includes(packet.state)||packet.snapshot!==null&&!Array.isArray(packet.snapshot?.rows))throw Error();
+   const old=JSON.stringify([state.data,state.loading,state.failed,state.stale,state.denied]);
+   state.data=packet.snapshot;state.loading=packet.state==='waiting';state.failed=packet.state==='failed';state.stale=packet.state==='stale';state.denied=packet.state==='denied';
+   if(old!==JSON.stringify([state.data,state.loading,state.failed,state.stale,state.denied]))repaintRecords(current);
+  }catch{if(valid()){state.failed=true;state.loading=false;state.stale=!!state.data;repaintRecords(current);}}
+  finally{detailPolling=false;const next=visibleRecord();if(next&&next.state!==state)void refreshRecords();}
+ }
+ function resumeRecords(){
+  const context=visibleRecord();if(!context)return;
+  const {state,current}=context;
+  state.data=null;state.loading=true;state.failed=false;state.denied=false;state.stale=false;
+  repaintRecords(current);void refreshRecords();
+ }
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeRecords();});
+ function showRecords(node,section,product,after=''){
   const a=list.find(x=>x.id===node.dataset.records);if(!a)return;
   const old=detailState.get(a.version);
-  const state={section,product,filters:old?.section===section&&old.product===product?old.filters:{},loading:section!=='balance',data:old?.section===section&&old.product===product?old.data:null};
-  detailState.set(a.version,state);
-  const draw=()=>{if(!editing&&slot()&&detailState.get(a.version)===state&&list.some(x=>x.version===a.version))paint();};
-  draw();if(!state.loading)return;
-  try{
-   const response=await fetch('/api/v1/live/detail',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),body:JSON.stringify({id:a.id,version:a.version,section,product,after})});
-   if(!response.ok)throw Error();
-   state.data=await response.json();
-  }catch{state.failed=true;}
-  finally{state.loading=false;draw();}
+  const state={section,product,after,filters:old?.section===section&&old.product===product?old.filters:{},loading:section!=='balance'};
+  detailState.set(a.version,state);paint();void refreshRecords();
  }
  body.addEventListener('change',e=>{
   const node=e.target.closest('[data-records]');
@@ -264,6 +298,7 @@ window.MakeResearchConnections=function({body}){
  }
  function drawPortfolio(){
   editing='';notice='';balance=null;ready=false;
+  detailState.clear();
   busy?.abort();busy=null;
   body.innerHTML='<section class="connections-page bp-asset-terminal"><header class="bp-asset-header"><h1 id="page-title">'+t('资产总览','Portfolio Overview')+'</h1><p class="sub">'+t('A 股账本与 OKX 交易账户独立展示，不折算或合计。只读 · 本机快照。','A-share ledger and OKX trading accounts are separate, without conversion or aggregation. Read-only · local snapshots.')+'</p></header>'+
    window.BPPageSections.render('portfolio',t('资产分类','Asset categories'),[
@@ -279,8 +314,9 @@ window.MakeResearchConnections=function({body}){
  document.addEventListener('click',e=>{const to=e.target.closest('[data-account-target]')?.dataset.accountTarget;if(['okx','hithink'].includes(to))provider=to;},true);
  body.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||!slot()||busy)return;
-  if(b.dataset.connProvider){provider=b.dataset.connProvider;editing='';balance=null;notice='';paint();return;}
-  if(b.dataset.connId&&list.some(a=>a.id===b.dataset.connId)){selected=b.dataset.connId;editing='';balance=null;notice='';paint('[aria-pressed="true"].conn-account');return;}
+  if(b.id==='portfolio-tab-okx'){setTimeout(resumeRecords,0);return;}
+  if(b.dataset.connProvider){provider=b.dataset.connProvider;editing='';balance=null;notice='';paint();void refreshRecords();return;}
+  if(b.dataset.connId&&list.some(a=>a.id===b.dataset.connId)){selected=b.dataset.connId;const state=detailState.get(active()?.version);if(state&&state.section!=='balance'){state.data=null;state.loading=true;state.failed=false;state.denied=false;}editing='';balance=null;notice='';paint('[aria-pressed="true"].conn-account');void refreshRecords();return;}
   const node=b.closest('[data-records]');
   if(node&&(b.hasAttribute('data-record')||b.hasAttribute('data-older'))){
    const a=list.find(x=>x.id===node.dataset.records),old=detailState.get(a?.version);
@@ -306,6 +342,6 @@ window.MakeResearchConnections=function({body}){
   f.querySelectorAll('[type=password]').forEach(x=>x.value='');
   void call('accounts',{action:editing,...(editing==='add'?{}:{id:selected}),...values});
  });
- new MutationObserver(()=>{if(!slot()&&(ready||busy||editing)){busy?.abort();busy=null;ready=false;editing='';list=[];balance=null;notice='';}}).observe(body,{childList:true,subtree:true});
+ new MutationObserver(()=>{if(!slot()&&(ready||busy||editing)){busy?.abort();busy=null;ready=false;editing='';list=[];balance=null;notice='';detailState.clear();}}).observe(body,{childList:true,subtree:true});
  return {draw,drawPortfolio};
 };

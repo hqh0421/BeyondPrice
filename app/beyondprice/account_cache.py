@@ -1,5 +1,6 @@
 """Local-only account cache. Never include in research or workspace exports."""
 import json
+import re
 from contextlib import closing
 from hashlib import sha256
 from threading import Event, RLock, Thread
@@ -11,6 +12,10 @@ from .live import LiveError
 from .data.okx_account import OKXAccountError
 
 
+DETAIL_DENIED = {"OKX_ACCOUNT_ENVIRONMENT","OKX_ACCOUNT_IP","OKX_ACCOUNT_PASSPHRASE",
+                 "OKX_ACCOUNT_KEY","OKX_ACCOUNT_SIGNATURE","OKX_ACCOUNT_DENIED","OKX_ACCOUNT_READ_PERMISSION_REQUIRED"}
+
+
 class AccountCache:
     def __init__(self, live, ledger, oauth):
         self.live, self.ledger, self.oauth = live, ledger, oauth
@@ -18,6 +23,8 @@ class AccountCache:
         self.lock, self.stop = RLock(), Event()
         self.records, self.busy, self.failures = {}, set(), {}
         self.pages, self.limits = {}, {}
+        self.detail_interests, self.detail_failures = {}, {}
+        self.detail_denied = set()
         self.next_okx = 0
         self.catalog, self.catalog_until = {}, 0
         self.last_report = 0
@@ -87,19 +94,99 @@ class AccountCache:
         for key in list(self.pages):
             if accounts.get(key[0], {}).get("version") != key[1]:
                 del self.pages[key]
+        for mapping in (self.detail_interests, self.detail_failures):
+            for key in list(mapping):
+                if accounts.get(key[0], {}).get("version") != key[1]:
+                    del mapping[key]
+        self.detail_denied.intersection_update((a["id"], a["version"]) for a in accounts.values())
         return accounts
 
-    def detail(self, body):
+    def detail_key(self, body):
+        if not isinstance(body, dict):
+            raise LiveError("LIVE_INVALID_ACTION")
         if set(body) != {"id","version","section","product","after"} or not all(
                 isinstance(v, str) and len(v) <= 40 for v in body.values()):
             raise LiveError("LIVE_INVALID_ACTION")
-        slot, version = body["id"], body["version"]
-        key = (slot, version, body["section"], body["product"], body["after"])
+        section, product, after = body["section"], body["product"], body["after"]
+        if product not in {"SPOT","MARGIN","SWAP","FUTURES","OPTION"} or not re.fullmatch(r"[0-9]{0,32}", after):
+            raise LiveError("LIVE_INVALID_ACTION")
+        if section == "positions":
+            if after:
+                raise LiveError("LIVE_INVALID_ACTION")
+            product = "SPOT" # one shared all-products positions request
+        elif section not in {"pending","orders","fills","ordersArchive","fillsArchive"}:
+            raise LiveError("LIVE_INVALID_ACTION")
+        return body["id"], body["version"], section, product, after
+
+    @staticmethod
+    def detail_interval(key):
+        if key[4] or key[2].endswith("Archive"):
+            return 600
+        return 60 if key[2] in {"positions","pending"} else 120
+
+    def detail_view(self, body):
+        # Registration + local read only, never waits on upstream.
+        key = self.detail_key(body)
+        with self.lock, self.live._config_lock:
+            if self.accounts().get(key[0], {}).get("version") != key[1]:
+                raise LiveError("OKX_READ_NOT_CONFIGURED")
+            now = time()
+            for k, until in list(self.detail_interests.items()):
+                if now >= until:
+                    del self.detail_interests[k]
+            # New cursor must have been provided by this exact account/product/section.
+            if key[4] and key not in self.pages and key not in self.detail_interests and not any(
+                    k[:4] == key[:4] and row[1].get("after") == key[4] for k,row in self.pages.items()):
+                raise LiveError("LIVE_INVALID_ACTION")
+            for k in list(self.detail_failures):
+                if k not in self.detail_interests and k not in self.pages and now >= self.detail_failures[k][1]:
+                    del self.detail_failures[k]
+            if key not in self.detail_interests and len(self.detail_interests) >= 12:
+                raise LiveError("LIVE_PROVIDER_LIMITED")
+            self.detail_interests[key] = now+45
+            previous = self.pages.get(key)
+            denied = key[:2] in self.detail_denied
+            failed = key in self.detail_failures
+            stale = bool(previous and (now >= previous[0] or previous[1].get("stale") or failed))
+            return {"account_id":key[0], "account_version":key[1], "section":key[2], "product":key[3],
+                    "cursor":key[4], "state":"denied" if denied else "failed" if failed else "stale" if stale
+                    else "snapshot" if previous else "waiting",
+                    "snapshot":None if denied or not previous else previous[1]}
+
+    def detail_tick(self):
+        with self.lock:
+            now = time()
+            for key, until in list(self.detail_interests.items()):
+                if now >= until:
+                    del self.detail_interests[key]
+            key = next((k for k in self.detail_interests if k[0] not in self.busy
+                        and now >= self.limits.get(k[0],0)
+                        and now >= self.detail_failures.get(k,(0,0))[1]
+                        and now >= self.pages.get(k,(0,None))[0]), None)
+            if key is None or now < self.next_okx:
+                return
+            self.next_okx = now+6
+            # Fair rotation without creating a second worker.
+            self.detail_interests[key] = self.detail_interests.pop(key)
+        try:
+            self.detail(dict(zip(("id","version","section","product","after"),key)))
+        except LiveError:
+            pass
+
+    def deny_details(self, slot, version):
+        self.detail_denied.add((slot,version))
+        for k in list(self.pages):
+            if k[:2] == (slot,version):
+                del self.pages[k]
+
+    def detail(self, body):
+        key = self.detail_key(body)
+        slot, version = key[:2]
         with self.lock, self.live._config_lock:
             if self.accounts().get(slot, {}).get("version") != version:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
             previous = self.pages.get(key)
-            if previous and time() < previous[0]:
+            if previous and time() < previous[0] and key[:2] not in self.detail_denied:
                 return previous[1]
             if slot in self.busy or time() < self.limits.get(slot, 0):
                 raise LiveError("LIVE_PROVIDER_LIMITED")
@@ -109,16 +196,30 @@ class AccountCache:
         try:
             try:
                 result = client.detail(*key[2:])
-            except OKXAccountError:
-                if not previous:
-                    raise LiveError("LIVE_PROVIDER_UNAVAILABLE") from None
-                result = {**previous[1], "stale": True}
+            except OKXAccountError as exc:
+                with self.lock:
+                    if self.accounts().get(slot, {}).get("version") != version:
+                        raise LiveError("OKX_READ_NOT_CONFIGURED") from None
+                    count = self.detail_failures.get(key,(0,0))[0]+1
+                    delay = min(900, max(120 if exc.code == "OKX_ACCOUNT_RATE_LIMIT" else 60, 60*2**min(count-1,4)))
+                    if len(self.detail_failures) >= 80 and key not in self.detail_failures:
+                        self.detail_failures.pop(next(iter(self.detail_failures)))
+                    self.detail_failures[key] = count, time()+delay
+                    self.limits[slot] = max(self.limits.get(slot,0),time()+delay)
+                    if exc.code in DETAIL_DENIED:
+                        self.deny_details(slot,version)
+                    if previous and key[:2] not in self.detail_denied:
+                        return {**previous[1], "stale": True}
+                raise LiveError("LIVE_PROVIDER_UNAVAILABLE") from None
             with self.lock:
                 if self.accounts().get(slot, {}).get("version") != version:
                     raise LiveError("OKX_READ_NOT_CONFIGURED")
-                if len(self.pages) >= 80:
-                    self.pages.pop(next(iter(self.pages)))
-                self.pages[key] = time() + (120 if key[2].startswith(("orders", "fills")) else 30), result
+                if len(self.pages) >= 80 and key not in self.pages:
+                    evicted=next(iter(self.pages))
+                    self.pages.pop(evicted)
+                self.detail_denied.discard(key[:2])
+                self.detail_failures.pop(key,None)
+                self.pages[key] = time() + self.detail_interval(key), result
                 return result
         finally:
             with self.lock:
@@ -143,7 +244,7 @@ class AccountCache:
         with self.lock:
             if self.accounts().get(slot, {}).get("version") != expected:
                 raise LiveError("OKX_READ_NOT_CONFIGURED")
-            if slot in self.busy or time() < self.next_okx:
+            if slot in self.busy or time() < self.next_okx or time() < self.limits.get(slot,0):
                 raise LiveError("LIVE_PROVIDER_LIMITED")
             self.next_okx = time() + 6
             self.busy.add(slot)
@@ -156,9 +257,11 @@ class AccountCache:
                 self.save(slot, {"data": data, "version": expected, "at": time()},
                           account.get("storage") == "vault")
                 return data
-        except Exception:
+        except Exception as exc:
             with self.lock:
                 if self.accounts().get(slot, {}).get("version") == expected:
+                    if isinstance(exc, OKXAccountError) and exc.code in DETAIL_DENIED:
+                        self.deny_details(slot,expected)
                     self.failed(slot)
             raise
         finally:
@@ -317,10 +420,13 @@ class AccountCache:
                 if time() < self.next_okx:
                     return
                 account = next((a for a in accounts.values() if a.get("storage") == "vault"
+                                and a["id"] not in self.busy and time() >= self.limits.get(a["id"],0)
                                 and self.due(a["id"], 300)), None)
         if not ledger:
             if account:
                 self.balance(account["id"], account["version"])
+            else:
+                self.detail_tick()
             return
         try:
             self.refresh_ledger(row)
