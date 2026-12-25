@@ -1,5 +1,7 @@
 # 价格之外 · BeyondPrice
 
+**开发/检索入口：[现行上下文与白名单](docs/public/CURRENT_CONTEXT.md)**；当前功能、待验收和历史参考分开，禁止默认从旧版本或旧分支取用。
+
 **看盘，不只看价格。** BeyondPrice 是面向 A 股与加密市场的本地只读投研工作台。把行情、基本面与宏观数据放在同一处，从一个问题出发，核对支持结论的证据。
 
 [快速开始](#快速开始) · [部署与资源](docs/public/deployment-resources.md) · [使用手册](docs/public/README.md) · [贡献指南](CONTRIBUTING.md)
@@ -34,7 +36,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 | 设置行情、账户或本地密钥 | [行情与只读账户](docs/public/live-sources.md) · [凭据保险库](docs/public/credential-vault.md) |
 | 设置多渠道消息提醒 | [钉钉、飞书、企微的通知与授权](docs/public/im-notifications.md) |
 | 使用 AI 投研、证据回放或离线语音 | [AI 投研手册](docs/public/ai-research.md) |
-| 了解架构与后续计划 | [投研数据](docs/public/research-data.md) · [投研路线图](docs/public/research-roadmap.md) · [SaaS 基础设施边界](docs/public/saas-infra.md) |
+| 了解架构与后续计划 | [投研数据](docs/public/research-data.md) · [投研路线图（规划）](docs/public/research-roadmap.md) · [SaaS 基础设施边界（参考）](docs/public/saas-infra.md) |
 
 `app/` 放后端，`frontend/workbench/` 放工作台，`docker/` 放容器配置和验收脚本，`docs/public/` 放公开文档。贡献前请读[贡献指南](CONTRIBUTING.md)。
 
