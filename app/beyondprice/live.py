@@ -546,7 +546,7 @@ class LiveSources:
             self._check_revision(revision)
         return result
 
-    def query(self, action, symbol=None, *, account_id=None, expected_version=None):
+    def query(self, action, symbol=None, *, account_id=None, expected_version=None, record_market=True):
         with self._config_lock:
             revision = self._config_revision
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
@@ -683,7 +683,7 @@ class LiveSources:
             fallback.remember(key, record)
             if action == "a_daily":
                 record = _with_exchange_coverage(record)
-            if self.tape:
+            if self.tape and record_market:
                 try:
                     return {**record, "capture_id": self.tape.capture(action, record)}
                 except (ValueError, KeyError, sqlite3.Error):

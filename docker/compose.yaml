@@ -22,6 +22,7 @@ services:
     environment:
       BP_PORT: "${BP_PORT:-8765}"
       BP_OPERATIONAL_LOGS: "${BP_OPERATIONAL_LOGS:-1}"
+      BP_DISABLE_WATCH_REFRESH: "${BP_DISABLE_WATCH_REFRESH:-0}"
     ports:
       - target: ${BP_PORT:-8765}
         published: "${BP_PORT:-8765}"

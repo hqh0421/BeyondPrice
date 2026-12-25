@@ -5,6 +5,7 @@ import argparse
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import BoundedSemaphore, Event, Thread
@@ -44,6 +45,7 @@ from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
 from .local_voice_stream import OnlineVoice, STREAM_MAX_CHUNK_BYTES
 from .workspace import MAX_BYTES as WORKSPACE_BYTES, Workspace, WorkspaceConflict, WorkspaceInvalid
+from .watch_quotes import WatchQuotes
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,6 +89,9 @@ class LocalHTTPServer(ThreadingHTTPServer):
         cache = getattr(self.RequestHandlerClass, "account_cache", None)
         if cache:
             cache.stop.set()
+        watch_quotes = getattr(self.RequestHandlerClass, "watch_quotes", None)
+        if watch_quotes:
+            watch_quotes.close()
         notifications = getattr(self.RequestHandlerClass, "notifications", None)
         if notifications:
             notifications.close()
@@ -119,6 +124,7 @@ def make_handler(
     voice_ingest = BoundedSemaphore(1)
     research_streams = BoundedSemaphore(4)
     workspace = Workspace(repo.path)
+    watch_quotes = WatchQuotes(live, workspace, repo.path.parent, disabled=os.getenv('BP_DISABLE_WATCH_REFRESH') == '1') if desktop_only else None
     market_alerts = MarketAlerts(notifications, workspace) if desktop_only else None
     ledger_oauth = LedgerOAuth(repo.path.parent, desktop_port) if desktop_only and desktop_port else None
     ledger = LedgerAccounts(token_getter=ledger_oauth.access_key) if ledger_oauth else LedgerAccounts()
@@ -338,6 +344,10 @@ def make_handler(
             if parts[:2] != ["api", "v1"]:
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             tail = parts[2:]
+            if watch_quotes and tail == ["watch-quotes"]:
+                if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
+                    raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
+                return 200, watch_quotes.view()
             if cache and tail in (["live", "snapshots"], ["ledger", "snapshot"]):
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")
@@ -639,6 +649,11 @@ def make_handler(
                     if body.keys() != {"version", "changes"} or type(body["version"]) is not int or body["version"] != 1:
                         raise WorkspaceInvalid()
                     result = workspace.write(body["changes"])
+                    if watch_quotes is not None and "watch" in body["changes"]:
+                        try:
+                            watch_quotes.reconcile()
+                        except (ValueError, sqlite3.Error):
+                            pass  # Workspace already committed; cache never changes write success.
                     if market_alerts is not None and "watch" in body["changes"]:
                         try:
                             market_alerts.reconcile_watch(set(result["sections"]["watch"]["value"]["symbols"]))
@@ -1117,6 +1132,7 @@ def make_handler(
                 self.wfile.write(data)
 
     Handler.account_cache = cache
+    Handler.watch_quotes = watch_quotes
     Handler.notifications = notifications
     return Handler
 
@@ -1139,6 +1155,8 @@ def create_server(
         raise
     if server.RequestHandlerClass.account_cache:
         server.RequestHandlerClass.account_cache.start()
+    if server.RequestHandlerClass.watch_quotes:
+        server.RequestHandlerClass.watch_quotes.start()
     if server.RequestHandlerClass.notifications:
         server.RequestHandlerClass.notifications.start()
     return server, worker

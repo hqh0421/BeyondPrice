@@ -265,3 +265,22 @@
 .bp-chart-crosshair{pointer-events:none;color:var(--soft)}
 .bp-chart-crosshair line{stroke:currentColor;stroke-width:1;vector-effect:non-scaling-stroke;stroke-dasharray:3 3}
 .bp-chart-crosshair circle{fill:var(--paper,#fff);stroke:currentColor;stroke-width:1.25;vector-effect:non-scaling-stroke}
+
+/* Cache-first self-selected quotes on the independent watchlist. */
+.bp-watchpage{max-width:1480px;width:100%;min-width:0}
+.bp-watchpage .bp-list-row,.bp-watchpage .bp-list-caption{grid-template-columns:minmax(0,1.1fr) minmax(80px,.48fr) minmax(155px,1fr) minmax(105px,.52fr);gap:10px;padding:8px 14px}
+.bp-watch-price-cell{display:grid;justify-items:end;min-width:0;text-align:right;gap:3px}
+.bp-watch-price-cell b{font-size:15px;font-weight:680;line-height:1.25;font-variant-numeric:tabular-nums}
+.bp-watch-price-cell small{font-size:11px;color:var(--soft);line-height:1.35;overflow-wrap:anywhere}
+[data-watch-quote-key]:is([data-quote-state=failed],[data-quote-state=stale],[data-quote-state=offline],[data-quote-state=paused]) [data-watch-state]{color:#8b591c}
+@media(max-width:700px){
+ .bp-watchpage .bp-list-row,.bp-watchpage .bp-list-caption{grid-template-columns:minmax(0,1fr) minmax(95px,.93fr) 31px;gap:5px;padding:7px 8px}
+ .bp-watchpage .bp-list-caption span:nth-child(2),.bp-watchpage .bp-list-row .bp-venue{display:none}
+ .bp-watchpage .bp-row-actions [data-official=open-watch]{display:none}
+ .bp-watchpage .bp-identity small{font-size:11px}
+ .bp-watchpage .bp-list-caption span:last-child{font-size:10px}
+ .bp-watch-price-cell b{font-size:13px}
+ .bp-watch-price-cell small{font-size:10px}
+}
+
+.bp-watchpage .bp-list-caption span:nth-child(3){text-align:right}

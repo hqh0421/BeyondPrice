@@ -11,6 +11,8 @@
 
 ## 行情时效与网络
 
+已保存自选采用缓存优先：唯一服务端调度、授权源、A 股日历/交易时段、BTC 独立24小时、全局至少5秒请求间隔与退避；浏览器只批读最近成功值，过期/失败/源停用明确标记。详见[行情口径与调度](professional-markets.md)。确认供应商留存许可才启用原落盘门禁，本机默认服务内存；`BP_DISABLE_WATCH_REFRESH=1` 可关闭轮转。后台不触发阈值 IM，不查询私有账户或模型。
+
 同花顺提供 A 股[行情快照](https://fuyao.aicubes.cn/docs/quickstart/)，当前按需请求，不是逐笔推送。页面区分批次数据时间和本机接收时间。响应耗时是请求发出到收到结果的时间；批次时间差只是从供应商批次标记到本机收到的时间。当前接口没有个股逐笔时间，不承诺逐笔延迟。盘前无价时不补造，日线也不替代盘中报价。
 
 [OKX 公开市场数据](https://www.okx.com/docs-v5/en/#order-book-trading-market-data)不需要账户密钥。本机后端以标准 TLS 直连，不使用浏览器代理、不自动探测代理；网络能否到达需在实际宿主和容器分别测试。若被服务拒绝，不切换路由、地区或数据商来绕过。1 小时 K 线只显示已收线，不叫实时成交价。
@@ -67,7 +69,7 @@ docker compose -f docker/compose.yaml -f docker/compose.live.yaml up -d --build 
 | --- | --- |
 | 本机工作界面 | 浏览器保存自选、布局偏好和用户研究笔记。清除浏览器数据会移除浏览器侧信息。 |
 | 研究事务与证据 | 历史版本写入的任务、冻结报告和导入仍保留在原 SQLite；当前桌面不读取这些历史开发资料。容器使用 `research` 卷，与普通 JSONL 日志分开。 |
-| 真实供应商行情 | 默认按需查询、进程内短缓存。只有确认市场数据留存许可后才可设置 `BP_LIVE_MARKET_RETENTION_APPROVED=1`，写独立 `market.sqlite3` 作为最多 250 批的技术暂存，按来源、范围、取数时间索引；不作为长期版本库或授权证明。 |
+| 真实供应商行情 | 按需明细保留原短缓存；自选公开报价由单服务调度器限速取得并保留每标的最近成功值，默认仅进程内缓存。确认供应商市场数据留存许可且设置 `BP_LIVE_MARKET_RETENTION_APPROVED=1` 后，按需查询可写独立 `market.sqlite3`（最多 250 批），自选最新价仅以最小字段另写 `watch_quotes.sqlite3`，不保存后台原始响应；许可关闭不恢复历史缓存。均不作为长期版本库或授权证明。 |
 | 用户账户 | 回显最小余额，本机内存短时处理；和行情、日志、公开包都不混用。 |
 
 后续大量历史分析借鉴 [同花顺 MarketDB](https://github.com/Hithink-Tech-Org/Financial-API/blob/main/python/toolkit/marketdb/README.md) 的 DuckDB 本地分析及增量加载、[Qlib PIT](https://qlib.readthedocs.io/en/stable/advanced/PIT.html) 的时点版本和 [LEAN 的数据格式](https://www.quantconnect.com/docs/v2/lean-engine/data-format/index) 的数据包分层：长期数据按供应商、市场、场所、品种、周期、年/月独立分区；为回放冻结清单与内容摘要，分开成交/收盘、披露、生效、接收等时间，不用接收时间推断历史可用性。不把 OKX 不同场所、现货／永续或 USDT／USD 互相拼接。借鉴 [QuantDinger](https://github.com/OpenByteInc/QuantDinger/blob/main/docs/architecture/PROCESS_ROLES_AND_TASKS.md) 的事务与缓存分离；只有多租户、并发写入和部署场景成立时才迁业务数据到 PostgreSQL，现阶段没有必要先加 Redis、Kafka 或照搬全栈。
