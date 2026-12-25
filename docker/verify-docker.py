@@ -65,6 +65,14 @@ def exercise(port, recreate, read_operational):
     require(request(f"/api/v1/ai-research/turn?turn_id={unseen_turn}", status=404)["code"]
             == "AI_RESEARCH_TURN_NOT_FOUND", "missing read-only paid turn recovery route")
     require(not any(request("/api/v1/live/status").values()), "default image connected a provider")
+    # New read-only quote cache and separate test gate are part of the shipped image.
+    request("/api/v1/watch-quotes", status=403)
+    local_headers = {"X-BP-Local": "1"}
+    watch = request("/api/v1/watch-quotes", headers=local_headers)
+    require(watch["retention"] == "session" and not watch["paused"]
+            and not any(row["quote"] for row in watch["rows"]), "default watch cache unexpectedly contains data")
+    im = request("/api/v1/notifications", headers=local_headers)
+    require(im["test_allowed"] is False and im["delivery_allowed"] is False, "default image enabled IM outbound")
     require(request("/api/v1/factors")["items"], "missing offline factor pool")
     headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
     request("/api/v1/live/settings", body={"action": "set_public_ashare", "enabled": True},
