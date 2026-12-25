@@ -45,7 +45,7 @@ def exercise(port, recreate, read_operational):
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
                  "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
                  "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css",
-                 "factor-pool.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js"):
+                 "factor-pool.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     for path in ("/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
                  "/workbench/session.js", "/.git/config"):
@@ -117,6 +117,26 @@ def exercise(port, recreate, read_operational):
     require(failed and failed["route"] == "unmatched" and failed["error_code"] == "NOT_FOUND", "missing error receipt")
     require(all(x.get("schema_version") == 1 and x["timestamp"].endswith("+00:00") for x in entries), "invalid logs")
     require(sentinel not in json.dumps(entries), "secret or query leaked into operational logs")
+
+    # New overview endpoints: verify only disconnected public scopes after recreation.
+    # Macro requires explicit visible interest and must not be contacted by this test.
+    request("/api/v1/market-cache", status=403)
+    market_before = request("/api/v1/market-cache", headers=local_headers)
+    require(market_before["retention"] == "session" and len(market_before["entries"]) == 6
+            and not any(entry["data"] for entry in market_before["entries"].values()), "unexpected market cache")
+    require(market_before["entries"]["index"]["state"] == market_before["entries"]["btc"]["state"] == "disabled",
+            "default market sources enabled")
+    interest_headers = {**headers, **local_headers}
+    request("/api/v1/market-cache-interest", body={"section": "overview", "index": "invalid"},
+            headers=interest_headers, status=422)
+    for _ in range(3):
+        require(request("/api/v1/market-cache-interest", body={"section": "overview", "index": "000001.SH"},
+                        headers=interest_headers) == {"accepted": True, "lease_seconds": 75}, "wrong market lease")
+    time.sleep(6)
+    require(request("/api/v1/market-cache", headers=local_headers) == market_before,
+            "disconnected overview lease unexpectedly changed cached data")
+    require(not any(request("/api/v1/live/status").values()), "market lease enabled a provider")
+    print("PASS: disconnected market cache and duplicate overview leases; exact market JS/CSS resources", flush=True)
 
 
 def main():

@@ -85,3 +85,4 @@
 !app/beyondprice/notifications.py
 !app/beyondprice/market_alerts.py
 !app/beyondprice/watch_quotes.py
+!app/beyondprice/market_overview.py
