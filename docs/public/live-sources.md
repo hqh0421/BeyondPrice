@@ -37,7 +37,7 @@ docker compose -f docker/compose.yaml -f docker/compose.live.yaml -f docker/comp
 
 ## 不需额外 Key 的参考来源
 
-- **沪深交易日历**：同花顺与 BaoStock 的日线分别以对应交易所 2025/2026 年公告核对首末日之间的日期。显示计划休市、应开市但无该标的记录的日期（可能停牌）、供应商返回了休市日数据的异常。日历不能推断实时停牌或证实数据丢失，不能覆盖尚未核实的年份，也不会补行情。数据来自 [上交所 2026 年公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)及[深交所 2026 年公告](https://www.szse.cn/disclosure/notice/general/t20251222_618087.html)等官方年报式休市通知，页面按实际标的提供出处；不在线抓取网站。
+- **沪深交易日历**：同花顺与 BaoStock 的日线分别以对应交易所 2025–2027 年公告核对首末日之间的日期。显示计划休市、应开市但无该标的记录的日期（可能停牌）、供应商返回了休市日数据的异常。日历不能推断实时停牌或证实数据丢失，不能覆盖尚未核实的年份，也不会补行情。数据来自 [上交所 2026 年公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml)及[深交所 2026 年公告](https://www.szse.cn/disclosure/notice/general/t20251222_618087.html)等官方年报式休市通知，2027年依据2026-12-23发布的[上交所上证函〔2026〕4229号](https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml)与[深交所深证会〔2026〕492号](https://stcn.com/xinpi/jg-detail.html?id=10140063)（证券时报资本市场信息披露平台刊载的交易所署名原文，未检得官网直链）。两所日期相同，调休周末仍休市；2028年及以后未核实时标记未知。页面按实际标的提供出处；不在线抓取网站。
 - **BaoStock**：其[网站隐私政策](https://www.baostock.com/privacy)列出运营方为阿尔法联合（上海）软件技术有限公司。这并不证明底层行情的原始来源或再分发权。
 - **免费候选的筛选**：[Ashare](https://github.com/mpquant/Ashare)包装腾讯、新浪，不增加独立来源。[AKShare](https://github.com/akfamily/akshare/blob/main/docs/special.md)定位研究使用，与东财同源端点不当作独立互证。[Tushare 日线](https://tushare.pro/document/1?doc_id=27)属于盘后、带积分的试用，不作为已开通源。[Qlib](https://github.com/microsoft/qlib/blob/main/README.md#data-preparation)暂停官方数据包，社区采集包不自动成为授权源。旧雪球抓取依赖会话，[雪球服务协议](https://xueqiu.com/about/terms)对未经授权的抓取和缓存有限制，当前不启用。
 - **宏观**：[世界银行 WDI 中国 GDP 增长率](https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG?locations=CN)是无需 Key 的年度参考，H 本次容器直连超时，未纳入默认。即使连通也应单独标年频、修订和系列许可，不拿它作个股行情。

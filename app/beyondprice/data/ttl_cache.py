@@ -29,8 +29,7 @@ def is_ashare_trading_now(now: datetime | None = None) -> bool:
     if local.weekday() >= 5:
         return False
     # Check both venues conservatively; holiday calendar matches across SSE/SZSE.
-    state = market_day("XSHG", local.date())
-    if state == "scheduled_closed":
+    if any(market_day(venue, local.date()) != "scheduled_open" for venue in ("XSHG", "XSHE")):
         return False
     t = local.time()
     return (_MORNING[0] <= t <= _MORNING[1]) or (_AFTERNOON[0] <= t <= _AFTERNOON[1])

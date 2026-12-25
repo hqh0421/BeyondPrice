@@ -48,7 +48,7 @@ class Scope(unittest.TestCase):
                         {"last_price":"NaN"},{"quote_state":"no_quote"},{"source":"private"}):
             self.assertIsNone(sample("a_quote","600000.SH",{**stock(START),**changed},START))
         for date in (datetime(2026,12,26,2,tzinfo=timezone.utc), datetime(2026,12,25,4,tzinfo=timezone.utc),
-                     datetime(2027,1,4,2,tzinfo=timezone.utc)):
+                     datetime(2028,1,4,2,tzinfo=timezone.utc)):
             now=date.timestamp()
             self.assertIsNone(sample("a_quote","600000.SH",stock(now),now))
         self.assertIsNone(sample("btc_ticker",None,{**btc(START),"product":"SWAP"},START))

@@ -1,6 +1,6 @@
 """Versioned scheduled A-share closures from venue annual public notices.
 
-Only 2025 and 2026 are currently verified. This is a scheduled calendar,
+2025–2027 annual venue schedules are currently verified. This is a scheduled calendar,
 not a real-time market status feed or a source of individual suspensions.
 """
 from collections.abc import Mapping, Sequence
@@ -21,12 +21,19 @@ _RANGE_MMDD = MappingProxyType({
     2026: (("01-01", "01-03"), ("02-15", "02-23"), ("04-04", "04-06"),
            ("05-01", "05-05"), ("06-19", "06-21"), ("09-25", "09-27"),
            ("10-01", "10-07")),
+    2027: (("01-01", "01-03"), ("02-05", "02-13"), ("04-03", "04-05"),
+           ("05-01", "05-05"), ("06-09", "06-09"), ("09-15", "09-15"),
+           ("10-01", "10-07")),
 })
 _NOTICES = MappingProxyType({
     (2025, "XSHG"): ("2024-12-23", "https://www.sse.com.cn/disclosure/announcement/general/c/c_20241223_10767108.shtml"),
     (2025, "XSHE"): ("2024-12-23", "https://investor.szse.cn/disclosure/notice/general/t20241223_611283.html"),
     (2026, "XSHG"): ("2025-12-22", "https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml"),
     (2026, "XSHE"): ("2025-12-22", "https://www.szse.cn/disclosure/notice/general/t20251222_618087.html"),
+    # 2027 issuer notices: SSE 4229, SZSE 492 (issuer text published on the
+    # Securities Times capital-market disclosure platform, not a direct venue URL).
+    (2027, "XSHG"): ("2026-12-23", "https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml"),
+    (2027, "XSHE"): ("2026-12-23", "https://stcn.com/xinpi/jg-detail.html?id=10140063"),
 })
 _RANGES = {
     year: tuple((date.fromisoformat(f"{year}-{lo}"), date.fromisoformat(f"{year}-{hi}"))

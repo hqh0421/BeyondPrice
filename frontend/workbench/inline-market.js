@@ -402,7 +402,8 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   const dates=arr=>Array.isArray(arr)?[...new Set(arr.filter(iso))].sort():[];
   const sources=Array.isArray(c.source_urls)?[...new Set(c.source_urls.filter(s=>typeof s==='string'&&(
    /^https:\/\/www\.sse\.com\.cn\/disclosure\/announcement\/general\/c\/c_\d{8}_\d{8}\.shtml$/.test(s)||
-   /^https:\/\/(?:www|investor)\.szse\.cn\/disclosure\/notice\/general\/t\d{8}_\d{6}\.html$/.test(s)
+   /^https:\/\/(?:www|investor)\.szse\.cn\/disclosure\/notice\/general\/t\d{8}_\d{6}\.html$/.test(s)||
+   s==="https://stcn.com/xinpi/jg-detail.html?id=10140063"
   )))].slice(0,8):[];
   const closed=Number.isSafeInteger(c.known_closure_between)&&c.known_closure_between>=0?c.known_closure_between:null;
   return {complete:c.coverage_complete===true&&sources.length>0,closed,missing:dates(c.candidate_missing_dates),unexpected:dates(c.unexpected_dates),sources};
@@ -410,7 +411,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  function calendarLine(c){
   if(!c)return '';
   const shortened=xs=>xs.slice(0,6).join('、')+(xs.length>6?window.BPDisplay.copy(' 等 ')+xs.length+window.BPDisplay.copy(' 日'):'');
-  const links=c.sources.map(url=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+(url.includes('sse.com.cn')?window.BPDisplay.copy('上交所'):window.BPDisplay.copy('深交所'))+'</a>').join(' · ');
+  const links=c.sources.map(url=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+(url==='https://stcn.com/xinpi/jg-detail.html?id=10140063'?t('深交所（披露平台刊载）','SZSE (disclosure platform)'):url.includes('sse.com.cn')?window.BPDisplay.copy('上交所'):window.BPDisplay.copy('深交所'))+'</a>').join(' · ');
   return window.BPDisplay.copy('<div class="official-calendar"><p class="sub"><b>交易日历核对</b> · ')+(c.complete?window.BPDisplay.copy('已覆盖该段日期'):window.BPDisplay.copy('部分日期未核实'))+
    (c.closed!==null?window.BPDisplay.copy(' · 已识别 ')+c.closed+window.BPDisplay.copy(' 个计划休市或周末日期'):'')+'</p>'+
    (c.missing.length?window.BPDisplay.copy('<p class="official-warn">候选缺口：')+esc(shortened(c.missing))+window.BPDisplay.copy('。可能是个股停牌或数据未返回，不画跨缺口连线。</p>'):'')+
