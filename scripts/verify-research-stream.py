@@ -153,6 +153,10 @@ class HttpResearchStream(unittest.TestCase):
             self.assertEqual(terminal["type"], "result")
             self.assertEqual(terminal["item"]["report_mode"], "report")
             self.assertIn("[E1]", terminal["item"]["answer"])
+            review = terminal["item"]["quality_meta"]["report_review"]
+            self.assertFalse(review["aligned"])
+            self.assertEqual(len(review["missing_sections"]), 8)
+            self.assertEqual(self.recovered()["item"]["quality_meta"]["report_review"], review)
             self.assertEqual(self.recovered()["item"]["evidence"][0]["value"], "10 CNY")
             _, replay = self.connect(STREAM, payload)
             self.assertEqual(json.loads(replay.readline())["item"]["id"], self.turn)

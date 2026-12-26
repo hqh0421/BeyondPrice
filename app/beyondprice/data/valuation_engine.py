@@ -76,7 +76,10 @@ def compute_valuation_scenarios(valuation: dict | None, quote: dict | None) -> d
     price = _d((valuation or {}).get("last_price")) or _d((quote or {}).get("last_price"))
     if price is None or price <= 0:
         return None
-    pe = _d((valuation or {}).get("pe_ttm")) or _d((valuation or {}).get("pe_dynamic"))
+    pe = _d((valuation or {}).get("pe_ttm"))
+    pe_label = "PE TTM" if pe is not None else "动态 PE"
+    if pe is None:
+        pe = _d((valuation or {}).get("pe_dynamic"))
     pb = _d((valuation or {}).get("pb"))
     factors = (
         ("保守 (Bear -15%)", Decimal("0.85")),
@@ -87,14 +90,14 @@ def compute_valuation_scenarios(valuation: dict | None, quote: dict | None) -> d
     if pe is not None and pe > 0:
         tbl = _scenario_table(
             "PE 倍数情景法", "PE", pe, price,
-            "以当前 PE(TTM/动态) 隐含每股收益为基准做 ±15% 估值弹性测算，未包含未来业绩增速假设。",
+            f"固定由现价和{pe_label}反推的每股收益，仅改变倍数 ±15%，不独立验证价值。",
             factors,
         )
         if tbl:
             methods.append(tbl)
     if pb is not None and pb > 0:
         note = ("以当前 PB 隐含每股净资产为基准做 ±15% 估值弹性测算。"
-                + (" 低 PB (<1.0) 或金融/重资产标的建议优先参考 PB 锚。" if pb < Decimal("1.0") else ""))
+                + (" 低 PB 本身不能证明低估。" if pb < Decimal("1.0") else ""))
         tbl = _scenario_table("PB 倍数情景法", "PB", pb, price, note, factors)
         if tbl:
             methods.append(tbl)
@@ -117,6 +120,46 @@ def _latest_matching_period(items: list[dict], target_period: str | None = None)
     eligible = [row for row in items if isinstance(row, dict) and isinstance(row.get("period_end"), str)
                 and (target_period is None or row["period_end"] == target_period)]
     return max(eligible, key=lambda row: row["period_end"], default=None)
+
+
+def annual_bridge(income, balance, cash):
+    """Work only from projected annual rows with local evidence IDs, never model output."""
+    records = [r for r in (income, balance, cash) if r]
+    periods = sorted({item["period_end"] for r in records for item in r["items"]}, reverse=True)
+    result = []
+    previous = None
+    for period in reversed(periods[:3]):
+        rows = [_latest_matching_period((r or {}).get("items", []), period) or {}
+                for r in (income, balance, cash)]
+        inc, bal, cf = rows
+        rev = _d(inc.get("operating_income"))
+        op = _d(inc.get("operating_profit"))
+        ni = _d(inc.get("parent_holder_net_profit"))
+        ocf = _d(cf.get("act_cash_flow_net"))
+        capex = _d(cf.get("pay_fixed_assets_etc_cash"))
+        margin = op / rev if rev is not None and rev > 0 and op is not None else None
+        item = {"period": period, "inputs": [r["evidence_id"] for r in rows if r],
+                "revenue": _fmt(rev), "op": _fmt(op), "parent_profit": _fmt(ni),
+                "margin_pct": _fmt(margin * 100) if margin is not None else None,
+                "ocf": _fmt(ocf), "receivables": _fmt(_d(bal.get("accounts_receivable"))),
+                "capex": _fmt(capex) if capex is not None and capex >= 0 else None,
+                "cash_after_capex": _fmt(ocf - capex) if ocf is not None and capex is not None and capex >= 0 else None}
+        year = int(period[:4])
+        if previous and previous[0] == year - 1 and inc.get("disclosed_date") and rev is not None:
+            _, base, base_op, base_margin, base_ni, base_id = previous
+            if base is not None and base > 0:
+                item["prior_income"] = base_id
+                item["revenue_yoy_pct"] = _fmt(_pct(rev - base, base))
+                if base_ni is not None and base_ni > 0 and ni is not None and ni >= 0:
+                    item["profit_yoy_pct"] = _fmt(_pct(ni - base_ni, base_ni))
+                if margin is not None and base_margin is not None:
+                    scale = (rev - base) * base_margin
+                    item.update(op_change=_fmt(op - base_op), scale_effect=_fmt(scale),
+                                margin_effect=_fmt(op - base_op - scale),
+                                margin_change_pp=_fmt((margin - base_margin) * 100))
+        previous = (year, rev, op, margin, ni, inc.get("evidence_id")) if inc.get("disclosed_date") else None
+        result.append({k: v for k, v in item.items() if v is not None})
+    return result
 
 
 def compute_financial_quality(income: dict | None, balance: dict | None, cash: dict | None) -> dict | None:
@@ -146,23 +189,19 @@ def compute_financial_quality(income: dict | None, balance: dict | None, cash: d
         and (not cf_row or cf_row.get("period_end") == period_end)
     )
 
-    ocf_to_ni = (ocf / net_profit) if (ocf is not None and net_profit is not None and net_profit > 0 and same_period) else None
-    op_margin = _pct(op_profit, rev)
-    debt_ratio = _pct(debt, assets)
-    roe = _pct(net_profit, equity) if (equity is not None and equity > 0 and same_period) else None
+    same_cash_source = (income or {}).get("source") == (cash or {}).get("source")
+    same_equity_source = (income or {}).get("source") == (balance or {}).get("source")
+    ocf_to_ni = (ocf / net_profit) if (ocf is not None and net_profit is not None and net_profit > 0 and same_period and same_cash_source) else None
+    op_margin = _pct(op_profit, rev) if rev is not None and rev > 0 else None
+    debt_ratio = _pct(debt, assets) if assets is not None and assets > 0 else None
+    roe = _pct(net_profit, equity) if (equity is not None and equity > 0 and same_period and same_equity_source) else None
 
-    if ocf_to_ni is None:
-        cash_grade = "待核验（缺同报告期数据或利润为负）"
-    elif ocf_to_ni >= Decimal("1.0"):
-        cash_grade = "优质（经营现金流完全覆盖归母净利润）"
-    elif ocf_to_ni >= Decimal("0.6"):
-        cash_grade = "正常（利润现金转化率尚可）"
-    else:
-        cash_grade = "偏弱（现金转化偏低，需重点核查应收与资本开支）"
+    cash_grade = ("不可比（缺同源同期数据或归母利润非正）" if ocf_to_ni is None else
+                  "经营现金流覆盖归母利润" if ocf_to_ni >= 1 else "经营现金流低于归母利润")
 
     return {
         "period_end": period_end or (bal_row or cf_row or {}).get("period_end"),
-        "period_aligned": bool(same_period and inc_row and bal_row and cf_row),
+        "period_aligned": bool(same_period and inc_row and bal_row and cf_row and same_cash_source and same_equity_source),
         "operating_income_yi": _fmt(rev / Decimal("100000000")) if rev is not None else None,
         "parent_net_profit_yi": _fmt(net_profit / Decimal("100000000")) if net_profit is not None else None,
         "operating_cash_flow_yi": _fmt(ocf / Decimal("100000000")) if ocf is not None else None,
@@ -171,7 +210,7 @@ def compute_financial_quality(income: dict | None, balance: dict | None, cash: d
         "operating_margin_pct": _fmt(op_margin),
         "debt_to_assets_pct": _fmt(debt_ratio),
         "roe_period_pct": _fmt(roe),
-        "note": "按同一年度合并报表计算。ROE 为归母净利润与期末权益的简化比值，未使用平均权益。",
+        "note": "经营现金流为合并口径，分母为归母净利润。roe_period_pct 为归母利润/期末总权益，非标准 ROE。金融业不据此评级。",
     }
 
 
@@ -228,10 +267,10 @@ def compute_technical_risk(daily: dict | None) -> dict | None:
         ann_vol = _fmt(Decimal(str(math.sqrt(var) * math.sqrt(252) * 100)))
 
     # Volume ratio (latest / 20d average)
-    vols = [x[4] for x in valid if x[4] is not None and x[4] > 0]
+    vols = [x[4] for x in valid[-21:]]
     vol_ratio_20 = None
-    if len(vols) >= 6:
-        baseline = vols[-21:-1] if len(vols) >= 21 else vols[:-1]
+    if len(vols) == 21 and all(v is not None and v > 0 for v in vols):
+        baseline = vols[:-1]
         avg = sum(baseline, Decimal("0")) / Decimal(len(baseline))
         if avg > 0:
             vol_ratio_20 = _fmt(vols[-1] / avg)
@@ -303,7 +342,7 @@ def build_falsification_triggers(val: dict | None, fin: dict | None,
         triggers.append({
             "dimension": "技术/风控",
             "condition": f"若收盘价有效跌破近期区间低点 {tech['window_low_cny']} CNY",
-            "meaning": "区间支撑失效，需重新评估下行风险与波动放大。",
+            "meaning": "复查除权及波动，不能单凭价格证伪经营判断。",
         })
     if tech and tech.get("annualized_volatility_pct"):
         v = _d(tech["annualized_volatility_pct"])
@@ -316,7 +355,7 @@ def build_falsification_triggers(val: dict | None, fin: dict | None,
     if fin and fin.get("ocf_to_net_profit"):
         triggers.append({
             "dimension": "财报质量",
-            "condition": f"下一报告期净现比（当前 {fin['ocf_to_net_profit']}）若跌破 0.60 或由正转负",
+            "condition": f"示例观察线，下一年度经营现金流/归母利润（当前 {fin['ocf_to_net_profit']}）若跌破 0.60 或由正转负",
             "meaning": "盈利现金转化转弱，需排查应收账款与非经常损益。",
         })
     if val and val.get("methods"):
@@ -385,7 +424,7 @@ def build_analyst_pack(*, symbol: str, raw_records: dict[str, dict],
             ("行情报价", quote is not None),
             ("估值指标", valuation is not None),
             ("日线技术", daily is not None),
-            ("财务三表", bool(income and balance and cash)),
+            ("财务三表", bool(fin_pack and fin_pack["period_aligned"])),
             ("主力资金", money_flow is not None),
             ("分红回报", dividend is not None),
             ("公告索引", raw_records.get("a_notices") is not None),

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from beyondprice.ai_public_tools import _plan, collect_public_tools
-from beyondprice.ai_research import AiResearch, ResearchProblem, _collect_report_evidence, _facts
+from beyondprice.ai_research import AiResearch, ResearchProblem, _collect_report_evidence, _facts, _report_review
 from beyondprice.data.ashare_public import ASharePublicFallback, PublicAShareError
 from beyondprice.data.ashare_research import ASharePublicResearch, PublicResearchError
 from beyondprice.data.ttl_cache import TTLCache, ttl_for
@@ -41,6 +41,27 @@ def bars(symbol):
                           low=str(price - 1), volume=str(1200 + n)))
     return dict(synthetic=False, market="CN_A", instrument_id=symbol, kind="daily",
                 source="Tencent Quote", venue="XSHG" if symbol.endswith(".SH") else "XSHE", interval="1d", adjust="none", currency="CNY", items=items)
+
+
+def annual_sample(action, symbol=SYMBOL):
+    """Synthetic contract fixture. No real issuer observations."""
+    base = dict(synthetic=False, market="CN_A", instrument_id=symbol, currency="CNY",
+                source="HiThink Financial-API", received_at=NOW.isoformat())
+    if action == "a_quote":
+        return dict(base, kind="quote", last_price="10", quote_state="reported")
+    if action == "a_daily":
+        return {**bars(symbol), **base}
+    keys, numbers = {
+        "a_income": (("operating_income", "operating_profit", "parent_holder_net_profit"),
+                     [(100, 10, -2), (120, 18, 9), (150, 24, 12)]),
+        "a_balance": (("accounts_receivable", "assets_total", "total_debt", "holder_equity_total"),
+                      [(5, 50, 20, 30), (6, 60, 25, 35), (14, 80, 30, 50)]),
+        "a_cash": (("act_cash_flow_net", "pay_fixed_assets_etc_cash"), [(3, 2), (8, 4), (7, 8)]),
+    }[action]
+    items = [dict(period_end=f"{year}-12-31", disclosed_date=f"{year+1}-03-01",
+                  **{k: str(v * 100000000) for k, v in zip(keys, values)})
+             for year, values in enumerate(numbers, 2022)]
+    return dict(base, kind=action[2:], period="annual", scope="consolidated", items=items)
 
 
 class Offline(unittest.TestCase):
@@ -133,6 +154,93 @@ class Offline(unittest.TestCase):
         self.assertEqual(pack["valuation_scenarios"]["pe_used"], "20.00")
         self.assertIsNone(pack["cross_check"])
         self.assertIn("quant_valuation_scenarios", [f["kind"] for f in facts])
+
+    def test_full_pack_includes_every_calculation_and_honors_bar_count(self):
+        def read(action, symbol):
+            if action == "a_valuation":
+                return {**QUOTE, "kind": "valuation", "pe_dynamic": "20", "pb": "1.5"}
+            rec = annual_sample(action, symbol)
+            if action == "a_daily":
+                rec["items"] = rec["items"][:20]
+            return rec
+        live = Mock()
+        live.status.return_value = {"hithink_market": False, "public_ashare_standby": True}
+        live.query.side_effect = read
+        facts, _, pack = _collect_report_evidence(live, SYMBOL)
+        self.assertEqual(len(facts), 20)
+        self.assertEqual(facts[-1]["kind"], "quant_falsification")
+        self.assertIn("动态 PE", pack["valuation_scenarios"]["methods"][0]["basis_note"])
+        self.assertIsNone(pack["technical_risk"]["volume_ratio_vs_20d"])
+        self.assertEqual(live.query.call_count, 5)
+
+    def test_full_annual_bridge_reconciles_and_keeps_source_ids(self):
+        live = Mock()
+        live.status.return_value = {"hithink_market": False}
+        live.query.side_effect = annual_sample
+        facts, _, pack = _collect_report_evidence(live, SYMBOL)
+        self.assertEqual(live.query.call_count, 5)
+        self.assertLessEqual(len(facts), 20)
+        first, second, third = pack["annual_bridge"]
+        self.assertNotIn("profit_yoy_pct", second)
+        self.assertEqual(second["revenue_yoy_pct"], "20.00")
+        self.assertEqual(second["op_change"], "800000000.00")
+        self.assertEqual(second["scale_effect"], "200000000.00")
+        self.assertEqual(second["margin_effect"], "600000000.00")
+        self.assertEqual(third["cash_after_capex"], "-100000000.00")
+        self.assertEqual(third["margin_change_pp"], "1.00")
+        self.assertEqual(third["prior_income"], second["inputs"][0])
+        for entry in pack["annual_bridge"]:
+            self.assertEqual([e["as_of"] for e in facts if e["id"] in entry["inputs"]], [entry["period"]] * 3)
+        self.assertEqual(json.loads(next(e["value"] for e in facts if e["kind"] == "quant_annual_bridge")),
+                         pack["annual_bridge"])
+        self.assertTrue(_report_review("事实 [E1]", pack)["aligned"])
+
+    def test_bridge_no_future_missing_disclosure_or_ambiguous_period_comparison(self):
+        for change in ("duplicate", "future", "missing", "zero", "gap", "unknown"):
+            def read(action, symbol):
+                rec = annual_sample(action, symbol)
+                if action == "a_income":
+                    middle = rec["items"][1]
+                    if change == "duplicate":
+                        rec["items"].append(dict(middle, operating_income="3"))
+                    elif change == "gap":
+                        rec["items"].pop(1)
+                    elif change == "zero":
+                        middle["operating_income"] = "0"
+                    elif change == "unknown":
+                        middle["value_basis"] = "provider_unconfirmed"
+                    else:
+                        middle["disclosed_date"] = "2099-03-01" if change == "future" else None
+                return rec
+            live = Mock()
+            live.status.return_value = {"hithink_market": False}
+            live.query.side_effect = read
+            facts, _, pack = _collect_report_evidence(live, SYMBOL)
+            self.assertNotIn("scale_effect", pack["annual_bridge"][-1], change)
+            self.assertNotIn("2099-03", json.dumps(facts))
+
+    def test_no_cash_conversion_for_mixed_sources_or_imputed_capex(self):
+        def read(action, symbol):
+            rec = annual_sample(action, symbol)
+            if action == "a_cash":
+                rec.update(source="Eastmoney", fallback_source="provider_failover")
+                for item in rec["items"]:
+                    item.pop("pay_fixed_assets_etc_cash")
+            return rec
+        live = Mock()
+        live.status.return_value = {"hithink_market": False}
+        live.query.side_effect = read
+        _, _, pack = _collect_report_evidence(live, SYMBOL)
+        self.assertIn("ocf", pack["annual_bridge"][-1])
+        self.assertNotIn("cash_after_capex", pack["annual_bridge"][-1])
+        self.assertIsNone(pack["financial_quality"]["ocf_to_net_profit"])
+        self.assertNotIn("财务三表", pack["coverage_dims"])
+
+    def test_report_review_flags_uncited_numeric_lines_and_missing_headings(self):
+        review = _report_review("# 结论与核心分歧\n收入 20 [E1]\n利润率 5%\n1. 待验证", None)
+        self.assertEqual(review["uncited_numeric_lines"], [3])
+        self.assertEqual(len(review["missing_sections"]), 7)
+        self.assertFalse(review["bridge"])
 
     def test_invalid_symbol_or_stale_record_never_enters_factor_validation(self):
         for changed in ({"stale": True}, {"synthetic": True}, {"source": "unknown"}, {"adjust": "qfq"}):

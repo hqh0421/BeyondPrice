@@ -200,13 +200,68 @@ window.MakeAIResearch=function(){
    else if(part)parent.append(document.createTextNode(part));
   }
  }
+ function reportNotes(review){
+  if(!review)return [];
+  const notes=[t('研究草稿 · 未核验分部经营数据、同业估值、公司指引或市场一致预期。','Research draft · Segment data, peers, guidance and consensus are unverified.')];
+  if(!review.aligned)notes.push(t('缺同源同期三表。','No aligned statements from one source.'));
+  if(!review.bridge)notes.push(t('缺可拆解的连续年度利润表。','No comparable annual profit bridge.'));
+  if(review.missing_sections?.length)notes.push(t('未匹配章节标题 ','Unmatched headings ')+review.missing_sections.join('、')+'。');
+  if(review.uncited_count)notes.push(t('含数字但未见同行引用的正文行数 ','Numeric lines without inline citations ')+review.uncited_count+t('，请核对行号 ',' · Check lines ')+review.uncited_numeric_lines.join(', ')+t('（最多列十二行）。',' (first twelve).'));
+  return notes;
+ }
+ function bridgeTable(rows){
+  if(!Array.isArray(rows)||!rows.length)return null;
+  const fields=[
+   ['revenue','营业收入','Revenue'],['revenue_yoy_pct','收入同比 %','Revenue YoY %'],
+   ['op','营业利润','Operating profit'],['margin_pct','营业利润率 %','Operating margin %'],
+   ['margin_change_pp','利润率变化（百分点）','Margin change (pp)'],
+   ['op_change','营业利润变动','Operating profit change'],
+   ['scale_effect','其中 · 收入规模影响','Revenue effect'],['margin_effect','其中 · 利润率影响','Margin effect'],
+   ['parent_profit','归母净利润','Profit to parent'],['profit_yoy_pct','归母同比 %','Profit YoY %'],
+   ['receivables','期末应收账款','Receivables'],['ocf','经营净现金流','Operating cash flow'],
+   ['capex','购建长期资产支出','Cash capex'],['cash_after_capex','经营净现金流减上述支出','OCF less cash capex']
+  ];
+  const title=t('年度财务与营业利润变动拆解','Annual financials and operating profit bridge');
+  const display=(key,value)=>{
+   if(value==null)return '—';
+   if(key.endsWith('_pct')||key.endsWith('_pp'))return value;
+   // Convert exact CNY cents to 100m CNY; round half away from zero without floating point.
+   const cents=BigInt(value.replace('.','')),sign=cents<0n?'-':'';
+   const rounded=((cents<0n?-cents:cents)+50000000n)/100000000n;
+   if(!rounded&&cents)return cents<0n?'(−0.01, 0)':'(0, 0.01)';
+   return sign+(rounded/100n).toLocaleString('en-US')+'.'+String(rounded%100n).padStart(2,'0');
+  };
+  const head=[t('合并 · 亿元','CNY 100m'),...rows.map(r=>r.period.slice(0,4)+'A')];
+  const body=fields.filter(([key])=>rows.some(r=>r[key]!=null)).map(([key,zh,en])=>
+   [t(zh,en),...rows.map(r=>display(key,r[key]))]);
+  body.push([t('原表证据','Source IDs'),...rows.map(r=>r.inputs.join(' / '))]);
+  const note=t('A 为历史列报，横线为缺失或不可比。收入影响按上年营业利润率计算，利润率影响按当年收入计算，尾差来自舍入。此拆解不能确定量价原因，现金差额不等于企业自由现金流。','A = reported. Dashes indicate missing or incomparable data. Revenue effect uses prior margin, margin effect uses current revenue. Rounding may differ. No price/volume attribution or FCFF implied.');
+  return {title,head,body,note};
+ }
  function renderAnalystPack(pack){
   if(!pack||typeof pack!=='object')return null;
   const wrap=el('section',null,'bp-analyst-pack');
+  const bridge=bridgeTable(pack.annual_bridge);
+  if(bridge){
+   const box=el('div',null,'bp-ap-table-box bp-ap-bridge');
+   box.tabIndex=0;box.setAttribute('role','region');box.setAttribute('aria-label',bridge.title);
+   const tbl=el('table',null,'bp-ap-table'),head=el('thead'),body=el('tbody');
+   for(const cells of [bridge.head,...bridge.body]){
+    const header=cells===bridge.head,tr=el('tr');
+    cells.forEach((value,i)=>{
+     const cell=el(header||i===0?'th':'td',value);
+     if(header||i===0)cell.scope=header?'col':'row';
+     tr.append(cell);
+    });
+    (header?head:body).append(tr);
+   }
+   tbl.append(head,body);box.append(tbl);
+   wrap.append(el('h3',bridge.title,'bp-ap-title'),box,el('small',bridge.note,'sub bp-ap-note'));
+  }
   const val=pack.valuation_scenarios;
   if(val&&Array.isArray(val.methods)&&val.methods.length){
    const block=el('div',null,'bp-ap-block');
-   block.append(el('h3',t('三档情景估值测算（非单一目标价）','Scenario Valuation (Not a Target Price)'),'bp-ap-title'));
+   block.append(el('h3',t('静态倍数敏感性（非盈利预测或目标价）','Static multiple sensitivity (no forecast or target)'),'bp-ap-title'));
    if(val.current_price_cny)block.append(el('p',t('基准现价：','Base price: ')+val.current_price_cny+' CNY'+(val.pe_used?' · PE '+val.pe_used:'')+(val.pb_used?' · PB '+val.pb_used:'')+(val.total_market_cap_yi?t(' · 总市值 ',' · Mkt Cap ')+val.total_market_cap_yi+t(' 亿元',' ×100M CNY'):''),'sub'));
    const tablesRow=el('div',null,'bp-ap-tables');
    for(const m of val.methods){
@@ -231,8 +286,8 @@ window.MakeAIResearch=function(){
   const kpis=[];
   const fin=pack.financial_quality;
   if(fin){
-   if(fin.ocf_to_net_profit)kpis.push([t('净现比','OCF/NI'),fin.ocf_to_net_profit,fin.period_end||'']);
-   if(fin.roe_period_pct)kpis.push(['ROE',fin.roe_period_pct+'%',fin.period_end||'']);
+   if(fin.ocf_to_net_profit)kpis.push([t('经营现金流 / 归母利润','OCF / parent profit'),fin.ocf_to_net_profit,fin.period_end||'']);
+   if(fin.roe_period_pct)kpis.push([t('归母利润 / 期末总权益','Parent profit / closing equity'),fin.roe_period_pct+'%',fin.period_end||'']);
    if(fin.debt_to_assets_pct)kpis.push([t('资产负债率','Debt/Assets'),fin.debt_to_assets_pct+'%','']);
    if(fin.operating_margin_pct)kpis.push([t('营业利润率','Op Margin'),fin.operating_margin_pct+'%','']);
   }
@@ -270,9 +325,16 @@ window.MakeAIResearch=function(){
   if(qm){
    lines.push('**质量摘要**：模式 `'+(qm.mode||'')+'` · 引用 `'+(qm.cited_evidence??0)+'/'+(qm.total_evidence??0)+'`'+(qm.coverage_score?' · 维度覆盖 `'+qm.coverage_score+'`':'')+(qm.cross_verified?' · 双源核验一致':''),'');
   }
+  for(const note of reportNotes(qm?.report_review))lines.push('> '+note,'');
+  const bridge=bridgeTable(row.analyst_pack?.annual_bridge);
+  if(bridge){
+   lines.push('## '+bridge.title,'','| '+bridge.head.join(' | ')+' |','| '+bridge.head.map(()=>'---').join(' | ')+' |');
+   for(const cells of bridge.body)lines.push('| '+cells.join(' | ')+' |');
+   lines.push('',bridge.note,'');
+  }
   const val=row.analyst_pack?.valuation_scenarios;
   if(val?.methods?.length){
-   lines.push('## 三档情景估值测算（非目标价）','');
+   lines.push('## 静态倍数敏感性（非盈利预测或目标价）','');
    for(const m of val.methods){
     lines.push('### '+m.method+'（基准现价 '+val.current_price_cny+' CNY）','');
     lines.push('| 情景 | 假设倍数 | 隐含估值 (CNY) | 相对现价 |','| --- | --- | --- | --- |');
@@ -348,6 +410,8 @@ window.MakeAIResearch=function(){
   if(row.incomplete===true)d.append(el('p',t('回复未完成：服务商因长度限制停止，以下保留已收到的正文。','Incomplete reply: the provider stopped at a length limit. Received text is preserved.'),'bp-research-incomplete'));
   if(row.generation_limits?.requested_output_tokens)d.append(el('p',budgetText(row.generation_limits),'sub bp-research-budget'));
   if(row.notification_state==="queue_unavailable")d.append(el("p",t("投研结果已保存，但本次消息提醒未能排队。","Research saved, but the notification could not be queued."),"bp-research-incomplete"));
+  const notes=reportNotes(qm?.report_review);
+  if(notes.length)d.append(el('p',notes.join(' '),'bp-report-notes'));
   const packNode=renderAnalystPack(row.analyst_pack);
   if(packNode)d.append(packNode);
   const answer=el('div',null,'bp-research-answer');
