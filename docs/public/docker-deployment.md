@@ -43,3 +43,19 @@ python docker/verify-docker.py
 ### 深度研报取证来源
 
 `BP_SEC_USER_AGENT` 用于 SEC 自动查询，值为获授权的组织或个人标识与有效联系邮箱。未设时不自动查询 SEC。可用 `BP_RESEARCH_PUBLIC_REFERENCE_IDS` 为指定本机实例登记已核对并可用于报告的公开披露快照，只从同标的读取已保存的公开观察。默认不登记。A 股公开备源仍由原部署开关和应用设置决定。入口、计划次数及缺项见[AI 投研](ai-research.md)。
+
+
+## 启用千智 Harness 深研（可选）
+
+普通镜像仍可运行快问及标准投研，未安装 SDK 时明确关闭自动深研。SDK 源码固定为独立 [qianzhi-harness](https://github.com/hqh0421/qianzhi-harness) `fe691932a986284aa8fa29de6163517f5011ef26`，版本 0.2.0。构建前在宿主机准备轮包目录，不将轮包、个人配置或密钥加入Git；仅支持 Linux amd64 Python 3.12 的当前锁。
+
+```bash
+python docker/prepare-harness-wheelhouse.py --sdk-repo /path/to/qianzhi-harness --output /tmp/bp-harness-wheels --download
+docker build -f docker/Dockerfile -t beyondprice-core:local .
+docker build --pull=false --network=none -f "$PWD/docker/Dockerfile.harness" --build-arg BP_RUNTIME_IMAGE=beyondprice-core:local -t beyondprice-harness:local /tmp/bp-harness-wheels
+BP_HARNESS_IMAGE=beyondprice-harness:local docker compose -f docker/compose.yaml -f docker/compose.harness.yaml up -d --no-build --pull never
+```
+
+轮包准备校验全部固定SDK模块源码（归一化Windows行尾）及许可证、12个依赖SHA256；安装在镜像构建阶段离线完成。镜像导入后通过 `/api/v1/ai-research/capabilities` 确认 `deep=true`。可选 `BP_RESEARCH_DEEP_PRICE` 仅本地部署环境设置为 JSON，例如 `{"profile_id":"<32位当前模型ID>","model_revision":"<32位当前版本>","input_cny_per_million":"1.00","output_cny_per_million":"2.00","max_cny":"0.10"}`（数字为接口演示而非厂商报价）。费率须用户核实且绑定当前模型版本，保守请求量预留不是精确账单；未配置时UI明确提示金额无硬上限。
+
+验收：`python docker/verify-docker.py --image sha256:<本机SDK镜像ID> --require-harness` 使用一个独立临时容器、合成两发行人、真实SDK与Mock、持久化及静态页面；不会触发付费模型、真实账户或真实SEC。临时资源全部回收。

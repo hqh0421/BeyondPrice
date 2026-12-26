@@ -189,10 +189,10 @@ def main():
     docker = ["docker", "--context", context]
     extra_files = []
 
-    def compose(*args, capture=False):
+    def compose(*args, capture=False, input_text=None):
         return subprocess.run(
             [*docker, "compose", "-f", "docker/compose.yaml", *extra_files, "-p", project, *args],
-            cwd=ROOT, env=env, check=True, text=True, stdout=subprocess.PIPE if capture else None
+            cwd=ROOT, env=env, check=True, text=True, encoding="utf-8", input=input_text, stdout=subprocess.PIPE if capture else None
         ).stdout
 
     def start(*args):
@@ -231,6 +231,9 @@ print(json.dumps([json.loads(line) for f in files for line in f.read_text().spli
             else:
                 compose("build", "--builder", "default")
             start("--no-build", "--pull", "never")
+            if cli.require_harness:
+                script = (ROOT / "scripts" / "verify-sec-live-agent.py").read_text(encoding="utf-8")
+                compose("exec", "-T", "workspace", "python", "-B", "-", "--fixture", "--agent-mode", "deep", input_text=script)
             exercise(port, lambda: start("--no-build", "--pull", "never", "--force-recreate"), read_operational, require_harness=cli.require_harness)
         finally:
             # Only the randomly named project, disposable volumes and optional temporary image tag.

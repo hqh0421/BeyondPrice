@@ -96,4 +96,4 @@ docker build --network none --build-context voice_wheels=.local/voice-assets/whe
 
 ## 研究 Agent 工具范围与编排边界
 
-当前 25 个工具定义包括 A 股 17、BTC 3、SEC 3、公共宏观 1、经审核公司披露证据 1。未启用或不适用于当前标的的工具不得被模型调用。SEC 历史年度、季度及公告共享同一发行人读取批次，保存证据原链接，模型请求压缩重复元数据而不丢证据编号。当前最多一次模型规划、总五工具及一次生成，非多轮 ReAct。对标及下一轮有界混合编排候选见 [金融研究 Agent 架构](research-agent-architecture.md)。
+当前 25 个工具定义包括 A 股 17、BTC 3、SEC 3、公共宏观 1、经审核公司披露证据 1。未启用或不适用于当前标的的工具不得被模型调用。SEC 历史年度、季度及公告共享同一发行人读取批次，保存证据原链接，模型请求压缩重复元数据而不丢证据编号。标准模式保持一次规划、总五工具及一次生成；深研已接入真实SDK有界Verify&Refine，最多3轮、同一5工具上限。默认自动意图识别，手动可覆盖；深研需确认。对标、预算与验收边界见 [金融研究 Agent 架构](research-agent-architecture.md)。

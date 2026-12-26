@@ -14,6 +14,10 @@
 
 当前程序共有 25 个数据工具定义：A 股 17、BTC 3、SEC 3、宏观 1、经核对公司披露证据 1。启用数量取决于部署授权及标的，不能认为全部默认连通。当前投研一次规划最多五工具，不是完整 ReAct；新一轮候选架构见 [金融研究 Agent 编排](research-agent-architecture.md)，先验证收益再采用。
 
+## 金融 Agent 第一版：千智 Harness 集成
+
+本机 8765 当前运行 `c4a753f`（真实千智 Harness 0.2.0，独立 SDK 源码 `fe691932`），默认自动意图路由和三种手动覆盖。深研有条件地通过 SDK Verify&Refine 补证，3 轮/5 工具共享预算、SQLite 回查、不自动重放；金额费率未配置时不保证实际金额。188 项 Python、8 轮 Edge 交互、隔离 Linux Docker 和两发行人真实SDK Mock 通过，原数据卷与已配置 SEC 保留。真实模型质量待用户验收；主线仍待合并。见 [金融研究 Agent 架构](research-agent-architecture.md)。
+
 ## 集成候选（尚未进入正式开发分支）
 
 当前正式 main 为 `8428c4b96e4daf7918e609408f67e34cabcd52c0`（含离线因子预算模块），正式 dev 仍为 `6b9b8b6619d439a3eeeb3fba9ff5559a9db85af6`。本独立候选承接账户缓存/展示精度 `f94ac59b47b9027f01e6e2fbcfbd1408362ce949` 及模型 DNS/上下文输出预算 `fcf2069be971905f29b945f1f0b69d6ac657f9fc`，并合入正式 main。先前集成候选 9adf79f 在云端合成环境通过 116 项 Python、36 项 JS/CJS 语法和 76 项资产精度测试；这是合并 main 之前的证据，不代表新组合通过完整验收。以 350edea 为基线的 Windows 修复版已完成离线验收，仍待合入正式主线。

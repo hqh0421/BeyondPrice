@@ -12,3 +12,6 @@
 
 
 研报合成验收：`python scripts/verify-sec-live-agent.py` 默认离线，两个合成发行人、三种 SEC 投影及幂等重放；仅在明确授权真实 SEC 和配置 `BP_SEC_USER_AGENT` 时显式使用 `--live`，模型始终 Mock。`python scripts/verify-research-studio-ui.py` 用真实本地 HTTP + 隔离 Edge（需 Node Playwright），检查原 AI 投研、旧路由跳转、双尺寸、流式合成、预览与 Word。`python docker/verify-docker.py --image sha256:<本机镜像ID>` 复用已验证的本地构建，独立空白卷、不会拉取镜像或接触真实 SEC；在测试结束时回收专属资源。
+
+
+三档Agent验收（Python环境需已安装锁定SDK0.2.0）：`python scripts/verify-financial-agent.py`；`python scripts/verify-sec-live-agent.py --fixture --agent-mode fast|standard|deep`（分别执行）；`python scripts/verify-financial-agent-ui.py` 真实Edge自动/手动双尺寸。运行全套之前默认清空付费模型配置，仅使用临时库和Mock。
