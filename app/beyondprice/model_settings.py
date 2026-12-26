@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from http.client import HTTPSConnection, HTTPConnection, HTTPException
 import ipaddress
 import json
@@ -122,10 +123,85 @@ def _deployment_public_dns(host):
     return _public_dns_host(host) and host in direct_hosts
 
 
+_ZHISHU_LOCAL_URL = "http://127.0.0.1:18887/v1"
+_ZHISHU_ALIAS = "zhishu-gateway"
+_ZHISHU_PORT = 8080
+_ZHISHU_PRIVATE_RANGES = tuple(ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def _zhishu_local(profile):
+    return profile.get("provider") == "openai_compatible" and profile.get("endpoint") == _ZHISHU_LOCAL_URL
+
+
+def _zhishu_key(key):
+    return isinstance(key, str) and re.fullmatch(r"zsk_[0-9a-f]{64}", key) is not None
+
+
+def _zhishu_target(parsed):
+    # Deployment grants exactly one peer on a dedicated bridge. User profiles cannot
+    # choose arbitrary addresses, ports, paths, DNS or send other provider keys.
+    configured = os.getenv("BP_ZHISHU_GATEWAY_IP", "")
+    try:
+        address = ipaddress.IPv4Address(configured)
+        if not any(address in network for network in _ZHISHU_PRIVATE_RANGES):
+            return None
+        found = {ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(_ZHISHU_ALIAS, _ZHISHU_PORT, type=socket.SOCK_STREAM)}
+    except (OSError, ValueError):
+        return None
+    if found != {address}:
+        return None
+    return parsed, _ZHISHU_ALIAS, _ZHISHU_PORT, str(address)
+
+
+def _zhishu_probe(profile, key):
+    if not _zhishu_key(key):
+        return "auth_failed"
+    target = _pinned_target(profile)
+    if target is None:
+        return "blocked"
+    parsed, _, port, address = target
+    try:
+        with closing(HTTPConnection(address, port, timeout=_PROBE_TIMEOUT)) as conn:
+            conn.request("GET", parsed.path + "/models", headers={"Authorization": "Bearer " + key,
+                         "Accept": "application/json", "Accept-Encoding": "identity"})
+            with closing(conn.getresponse()) as resp:
+                if resp.status != 200:
+                    return _provider_http_error(resp, False)
+                if resp.getheader("Content-Encoding", "identity").lower() != "identity":
+                    return "unsupported"
+                raw = resp.read(65537)
+                if len(raw) > 65536:
+                    return "unsupported"
+                obj = json.loads(raw)
+                data = obj.get("data") if isinstance(obj, dict) else None
+                if not isinstance(data, list):
+                    return "unsupported"
+                item = next((row for row in data if isinstance(row, dict) and row.get("id") == profile["model"]), None)
+                if item is None:
+                    return "model_not_found"
+                # The old gateway did not publish capabilities. Its verified contract is
+                # non-streaming and max 4096; only accept explicit catalog upgrades.
+                maximum = item.get("max_output_tokens")
+                context = item.get("context_window")
+                cap = maximum if type(maximum) is int and 64 <= maximum <= _MAX_CONTEXT_WINDOW else 4096
+                ctx = context if type(context) is int and 1024 <= context <= _MAX_CONTEXT_WINDOW else None
+                profile["_zhishu_catalog"] = {"stream": item.get("stream") is True and type(maximum) is int and 64 <= maximum <= _MAX_CONTEXT_WINDOW,
+                                              "max_output_tokens": cap, "context_window": ctx}
+                return "available"
+    except TimeoutError:
+        return "timeout"
+    except (OSError, HTTPException):
+        return "unreachable"
+    except (ValueError, UnicodeError, RecursionError):
+        return "unsupported"
+
+
 def _pinned_target(profile):
     """Resolve per call and return an exact destination; never resolve again during connect."""
     parsed = urlsplit(_endpoint(profile["endpoint"]))
     host, port = parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+    if _zhishu_local(profile):
+        return _zhishu_target(parsed)
     local = profile["provider"] == "ollama" and host in {"localhost", "127.0.0.1", "::1"} and port == 11434
     if not local:
         if parsed.scheme != "https":
@@ -156,6 +232,8 @@ class _ProbeError(ModelSettingsError):
 
 
 def _probe(profile, key, *, reported_usage=None):
+    if _zhishu_local(profile):
+        return _zhishu_probe(profile, key)  # GET catalog only, no inference or token consumption.
     deadline = monotonic() + _PROBE_TIMEOUT
     try:
         body = _research_payload(profile, [{"role": "user", "content": "Reply only: OK."}], probe=True)
@@ -205,12 +283,16 @@ def _research_policy(profile, context_limit=None, output_mode="planner"):
     if output_mode not in _RESEARCH_OUTPUT:
         raise ModelSettingsError("context_invalid")
     ceiling = _cap_number(profile.get("context_window"), 1024, _MAX_CONTEXT_WINDOW)
+    if _zhishu_local(profile) and profile.get("gateway_context_window") is not None:
+        provider_context = _cap_number(profile["gateway_context_window"], 1024, _MAX_CONTEXT_WINDOW)
+        ceiling = min(ceiling, provider_context) if ceiling else provider_context
     selected = _cap_number(context_limit, 1024, _MAX_CONTEXT_WINDOW)
     if selected is not None and ceiling is not None and selected > ceiling:
         raise ModelSettingsError("context_invalid")
     context = selected if selected is not None else ceiling
     maximum = _cap_number(profile.get("max_output_tokens"), 64, _MAX_PROVIDER_OUTPUT)
-    target = min(_RESEARCH_OUTPUT[output_mode], maximum or _MAX_PROVIDER_OUTPUT)
+    gateway_max = _cap_number(profile.get("gateway_max_output_tokens"), 64, _MAX_CONTEXT_WINDOW) or 4096 if _zhishu_local(profile) else _MAX_PROVIDER_OUTPUT
+    target = min(_RESEARCH_OUTPUT[output_mode], maximum or _MAX_PROVIDER_OUTPUT, gateway_max)
     return context, target
 
 
@@ -237,6 +319,8 @@ def _research_payload(profile, messages, *, probe=False, stream=False, context_l
         if remaining < min(target, 32 if probe else 256):
             raise ModelSettingsError("context_input_limit")
         target = min(target, remaining)
+    if _zhishu_local(profile) and profile.get("gateway_stream") is not True:
+        stream = False
     payload = {"model": profile["model"], "messages": messages, "stream": stream}
     if profile["provider"] == "ollama":
         payload["options"] = {"num_predict": target}
@@ -244,7 +328,7 @@ def _research_payload(profile, messages, *, probe=False, stream=False, context_l
         payload["max_tokens"] = target
         if stream:
             payload["stream_options"] = {"include_usage": True}
-        if re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
+        if not _zhishu_local(profile) and re.fullmatch(r"(?:deepseek(?:-ai)?/)?deepseek-v4\.1-flash-1214", profile["model"], re.I):
             payload["thinking"] = {"type": "disabled"}
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(body) > 24576:
@@ -419,6 +503,13 @@ def _generate_once(profile, key, body, deadline, *, probe=False, on_delta=None):
     route = "/api/chat" if ollama else "/chat/completions"
     accept = "application/json" if on_delta is None else "application/x-ndjson" if ollama else "text/event-stream"
     headers = {"Accept": accept, "Content-Type": "application/json", "Accept-Encoding": "identity"}
+    if _zhishu_local(profile):
+        if not _zhishu_key(key):
+            raise ModelSettingsError("auth_failed")
+        idempotency = profile.get("_zhishu_request_id")
+        if not isinstance(idempotency, str) or not re.fullmatch(r"[0-9a-f]{64}", idempotency):
+            raise ModelSettingsError("blocked")
+        headers["Idempotency-Key"] = idempotency
     if key:
         headers["Authorization"] = "Bearer " + key
     with closing(conn):
@@ -442,6 +533,14 @@ def _generate_once(profile, key, body, deadline, *, probe=False, on_delta=None):
             conn.request("POST", parsed.path.rstrip("/") + route, body=body, headers=headers)
             with closing(conn.getresponse()) as resp:
                 if resp.status != 200:
+                    if _zhishu_local(profile) and resp.status == 409:
+                        # Gateway records requests, never resubmit an ambiguous dispatch.
+                        try:
+                            error = json.loads(resp.read(8193)).get("error", {})
+                        except (ValueError, RecursionError, AttributeError):
+                            error = {}
+                        if isinstance(error, dict) and error.get("code") == "request_already_recorded":
+                            raise ModelSettingsError("gateway_recorded")
                     raise ModelSettingsError(_provider_http_error(resp, ollama))
                 if resp.getheader("Content-Encoding", "identity").lower() != "identity":
                     raise ModelSettingsError("unsupported")
@@ -503,6 +602,10 @@ class ModelSettings:
                     profile_id TEXT PRIMARY KEY, provider TEXT NOT NULL, endpoint TEXT NOT NULL,
                     model TEXT NOT NULL, context_window INTEGER, max_output_tokens INTEGER, revision TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS model_gateway_capabilities (
+                    profile_id TEXT PRIMARY KEY, revision TEXT NOT NULL, stream INTEGER NOT NULL,
+                    max_output_tokens INTEGER NOT NULL, context_window INTEGER
+                );
                 CREATE TABLE IF NOT EXISTS model_network_policy (
                     profile_id TEXT PRIMARY KEY, provider TEXT NOT NULL, endpoint TEXT NOT NULL,
                     model TEXT NOT NULL, credential TEXT NOT NULL
@@ -547,6 +650,7 @@ class ModelSettings:
         profile = dict(zip(self._fields, row))
         profile["public_dns"] = self._public_dns_policy(profile, db)
         profile.update(self._capabilities(profile, db))
+        profile.update(self._gateway_capabilities(profile, db))
         return profile
 
     @staticmethod
@@ -557,6 +661,15 @@ class ModelSettings:
         if not row:
             return {"context_window": None, "max_output_tokens": None, "model_revision": None}
         return dict(zip(("context_window", "max_output_tokens", "model_revision"), row))
+
+    @staticmethod
+    def _gateway_capabilities(profile, db):
+        if not _zhishu_local(profile):
+            return {}
+        row = db.execute("SELECT stream,max_output_tokens,context_window FROM model_gateway_capabilities WHERE profile_id=? AND revision=?", (profile["id"], profile.get("model_revision"))).fetchone()
+        if not row:
+            return {"gateway_stream": False, "gateway_max_output_tokens": 4096, "gateway_context_window": None, "gateway_catalog_verified": False}
+        return {"gateway_stream": row[0] == 1, "gateway_max_output_tokens": row[1], "gateway_context_window": row[2], "gateway_catalog_verified": True}
 
     def research_policy(self, profile_id, context_limit=None, model_revision=None, output_mode="planner"):
         if context_limit is not None and model_revision is None:
@@ -612,6 +725,7 @@ class ModelSettings:
                 profile = dict(zip(self._fields, row))
                 profile["public_dns"] = self._public_dns_policy(profile, db)
                 profile.update(self._capabilities(profile, db))
+                profile.update(self._gateway_capabilities(profile, db))
                 parsed = urlsplit(profile["endpoint"])
                 profile["public_dns_deployment"] = parsed.scheme == "https" and _deployment_public_dns(parsed.hostname)
                 profile["key_configured"] = bool(self._credential(profile, db))
@@ -657,6 +771,16 @@ class ModelSettings:
                 pass
         with self._lock:
             if self._versions.get(profile["id"]) is version:
+                if _zhishu_local(profile):
+                    with closing(self._db()) as db, db:
+                        db.execute("BEGIN IMMEDIATE")
+                        current = self._get(db, profile["id"])
+                        if current and current["model_revision"] == profile["model_revision"]:
+                            cap = profile.get("_zhishu_catalog")
+                            if state == "available" and cap:
+                                db.execute("INSERT OR REPLACE INTO model_gateway_capabilities VALUES(?,?,?,?,?)", (profile["id"], profile["model_revision"], int(cap["stream"]), cap["max_output_tokens"], cap["context_window"]))
+                            else:
+                                db.execute("DELETE FROM model_gateway_capabilities WHERE profile_id=?", (profile["id"],))
                 self._checks[profile["id"]] = {"status": state, "checked_at": datetime.now(timezone.utc).isoformat()}
 
     def configure(self, payload):
@@ -741,6 +865,8 @@ class ModelSettings:
                            "model=excluded.model,credential=excluded.credential", (saved, label, provider, endpoint, model, credential))
                 db.execute("INSERT OR REPLACE INTO model_capabilities VALUES(?,?,?,?,?,?,?)",
                            (saved, provider, endpoint, model, context_window, max_output, revision))
+                if identity_changed or network_changed or caps_changed:
+                    db.execute("DELETE FROM model_gateway_capabilities WHERE profile_id=?", (saved,))
                 db.execute("DELETE FROM model_network_policy WHERE profile_id=?", (saved,))
                 if direct:
                     db.execute("INSERT INTO model_network_policy VALUES(?,?,?,?,?)", (saved, provider, endpoint, model, credential))
@@ -755,7 +881,8 @@ class ModelSettings:
                     self._versions[saved] = object()
                 # New credentials/identity retain the explicit save-and-test contract.
                 # Label/network-only edit does not spend tokens or repeat last generation.
-                if not legacy and identity_changed:
+                if not legacy and (identity_changed or (caps_changed and provider == "openai_compatible" and endpoint == _ZHISHU_LOCAL_URL)):
+                    self._versions[saved] = object()
                     profile = self._get(db, saved)
                     test = (profile, self._credential(profile, db), self._versions[saved])
             elif action in ("select", "clear", "delete", "test"):
@@ -778,6 +905,7 @@ class ModelSettings:
                         raise ModelSettingsError()
                     db.execute("DELETE FROM model_vault_secrets WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_capabilities WHERE profile_id=?", (profile_id,))
+                    db.execute("DELETE FROM model_gateway_capabilities WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_network_policy WHERE profile_id=?", (profile_id,))
                     db.execute("DELETE FROM model_profiles WHERE id=?", (profile_id,))
                     if default_id == profile_id:
@@ -813,7 +941,13 @@ class ModelSettings:
                 key = self._credential(profile, db)
                 if profile["credential"] != "none" and not key:
                     raise ModelSettingsError("missing_key")
-            body = _research_payload(profile, messages, stream=on_delta is not None, context_limit=context_limit, output_mode=output_mode)
+            gateway = _zhishu_local(profile)
+            if gateway:
+                if not _zhishu_key(key):
+                    raise ModelSettingsError("auth_failed")
+                profile = dict(profile, _zhishu_request_id=sha256(call_id.encode("utf-8")).hexdigest())
+            wire_delta = None if gateway and profile.get("gateway_stream") is not True else on_delta
+            body = _research_payload(profile, messages, stream=wire_delta is not None, context_limit=context_limit, output_mode=output_mode)
             request = json.loads(body)
             output_tokens = request.get("max_tokens") if profile["provider"] != "ollama" else request["options"]["num_predict"]
             effective_context, _ = _research_policy(profile, context_limit, output_mode)
@@ -824,11 +958,11 @@ class ModelSettings:
         if not _RESEARCH_WORKERS.acquire(blocking=False):
             raise ModelSettingsError("busy")
         result = []
-        deadline = monotonic() + (_RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT)
+        deadline = monotonic() + (45 if gateway and on_delta is None else _RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT)
 
         def run():
             try:
-                kwargs = {} if on_delta is None else {"on_delta": on_delta}
+                kwargs = {} if wire_delta is None else {"on_delta": wire_delta}
                 result.append(self._generate(profile, key, body, deadline, **kwargs))
             except ModelSettingsError as exc:
                 result.append(exc)
@@ -870,7 +1004,11 @@ class ModelSettings:
         reason = response[3] if len(response) >= 4 else ("length" if incomplete else None)
         if reason not in (None, "stop", "length") or incomplete != (reason == "length"):
             raise ModelSettingsError("unsupported")
+        # The gateway is non-streaming: emit the verified complete answer exactly once.
+        if gateway and on_delta is not None and wire_delta is None:
+            on_delta(response[0])
         return {"answer": response[0], "model": profile["model"],
+                **({"transport":"zhishu_stream" if wire_delta is not None else "zhishu_nonstream", "gateway_request_id":profile["_zhishu_request_id"]} if gateway else {}),
                 "generation_limits": {"context_window": effective_context, "requested_output_tokens": output_tokens,
                                       "provider_output_tokens": counts[1],
                                       "finish_reason": reason},

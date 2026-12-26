@@ -1,0 +1,13 @@
+# Apply in Zhishu live project, without exposing storage/database.
+services:
+  gateway:
+    networks:
+      storage: {}
+      egress: {}
+      bp_zhishu_link:
+        ipv4_address: "${ZHISHU_BP_LINK_GATEWAY_IP:?set the fixed gateway IPv4}"
+        aliases: [zhishu-gateway]
+networks:
+  bp_zhishu_link:
+    external: true
+    name: bp-zhishu-local-link

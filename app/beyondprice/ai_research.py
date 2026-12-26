@@ -808,6 +808,7 @@ class AiResearch:
                     "busy": "AI_RESEARCH_MODEL_BUSY",
                     "empty_response": "AI_RESEARCH_MODEL_EMPTY_RESPONSE",
                     "truncated_response": "AI_RESEARCH_MODEL_TRUNCATED_RESPONSE",
+                    "gateway_recorded": "AI_RESEARCH_GATEWAY_ALREADY_RECORDED",
                     "unsupported": "AI_RESEARCH_MODEL_UNSUPPORTED",
                 }.get(exc.state, "AI_RESEARCH_MODEL_UNAVAILABLE")
                 raise ResearchProblem(502, code) from None
@@ -835,6 +836,7 @@ class AiResearch:
                     "studio_id": studio["draft_id"], "studio_fingerprint": studio["fingerprint"],
                     "studio_review": studio["review"](answer.strip(), evidence, incomplete=incomplete)}
                    if studio else {}),
+                **({"model_transport": result["transport"], "gateway_request_id": result["gateway_request_id"]} if result.get("transport") in ("zhishu_nonstream", "zhishu_stream") and isinstance(result.get("gateway_request_id"), str) else {}),
                 "cited_evidence": len(mentions),
                 "total_evidence": len(evidence),
                 "sources": sorted({f.get("source") for f in evidence if isinstance(f.get("source"), str)}),

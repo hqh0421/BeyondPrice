@@ -1,0 +1,13 @@
+# Local development only. Exact private bridge shared exclusively by BP and the Zhishu gateway.
+services:
+  workspace:
+    environment:
+      BP_ZHISHU_GATEWAY_IP: "${ZHISHU_BP_LINK_GATEWAY_IP:?set the fixed gateway IPv4}"
+    networks:
+      default: {}
+      bp_zhishu_link:
+        ipv4_address: "${ZHISHU_BP_LINK_CLIENT_IP:?set the fixed client IPv4}"
+networks:
+  bp_zhishu_link:
+    external: true
+    name: bp-zhishu-local-link

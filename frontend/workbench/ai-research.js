@@ -116,6 +116,7 @@ window.MakeAIResearch=function(){
  }
  function message(e){
   const code=e?.code;
+  if(code==='AI_RESEARCH_GATEWAY_ALREADY_RECORDED')return t('智枢已记录此请求，请核对智枢回执，不会自动重发。','Zhishu already recorded this request; check its receipt. It will not be replayed.');
   if(code==='AI_RESEARCH_HARNESS_REQUIRED')return t('当前部署未启用千智 Harness 深研，请使用标准投研。','Qianzhi Harness is not enabled for this deployment; use standard research.');
   if(code==='AI_RESEARCH_AGENT_BUDGET')return t('深研累计预算不足，已停止，不会自动追加调用。','Deep research budget exhausted. No extra calls were sent.');
   const modelState=typeof code==='string'?code.replace(/^AI_RESEARCH_MODEL_/,''):'';
@@ -662,6 +663,8 @@ window.MakeAIResearch=function(){
   const metaParts=[isDeep?t('深度研报','Institutional report'):t('AI 研究员','Research assistant'),qm?.studio_subject||scope,row.model,when];
   if(qm?.coverage_score)metaParts.push(t('覆盖 ','Coverage ')+qm.coverage_score);
   if(typeof qm?.cited_evidence==='number'&&typeof qm?.total_evidence==='number')metaParts.push(t('引用 ','Cited ')+qm.cited_evidence+'/'+qm.total_evidence);
+  if(qm?.model_transport==='zhishu_nonstream')metaParts.push(t('智枢 · 非流式','Zhishu · Non-streaming'));
+  if(qm?.model_transport==='zhishu_stream')metaParts.push(t('智枢 · 流式','Zhishu · Streaming'));
   if(qm?.agent_budget?.engine==='qianzhi-harness'){metaParts.push(t('深研 ','Deep ')+qm.agent_budget.rounds+t('轮 · 工具 ',' rounds · tools ')+qm.agent_budget.tools_attempted+'/'+qm.agent_budget.max_tools);}
   if(qm?.cross_verified===true)metaParts.push(t('双源核验一致','Cross-verified'));
   d.append(el('p',metaParts.filter(v=>typeof v==='string'&&v).join(' · '),'bp-chat-response-meta'));
@@ -1001,15 +1004,15 @@ window.MakeAIResearch=function(){
  }
  function contextOptions(s,force=false){
   const p=profileCache?.profiles.find(p=>p.id===s.picker.value),identity=p?.id+'|'+(p?.model_revision||'');
-  const limit=Number.isSafeInteger(p?.context_window)&&p.context_window>=1024?p.context_window:null;
+  const ceilings=[p?.context_window,p?.gateway_context_window].filter(v=>Number.isSafeInteger(v)&&v>=1024);const limit=ceilings.length?Math.min(...ceilings):null;
   if(force||s.contextIdentity!==identity){
    s.contextIdentity=identity;s.contextPicker.replaceChildren();
    const title=limit?t('上下文 最大 ','Context max ')+tokenText(limit):t('上下文 自动（上限未知）','Context auto (max unknown)');
    s.contextPicker.append(new Option(title,limit?String(limit):''));
    for(const n of [1024,2048,4096,8192,16384,32768,65536,131072,262144,1048576])if(limit===null||n<limit)s.contextPicker.append(new Option((limit?t('上下文 ','Context '):t('输入预算 ','Context budget '))+tokenText(n),String(n)));
   }
-  const output=Math.min(s.modePicker.value==='report'?8192:4096,Number.isSafeInteger(p?.max_output_tokens)&&p.max_output_tokens>0?p.max_output_tokens:262144);
-  const cap=s.modePicker.value==='auto'?t('自动：快问/标准 ','Auto: quick/standard ')+tokenText(Math.min(4096,output))+t('，深研 ','; deep ')+tokenText(Math.min(8192,Number.isSafeInteger(p?.max_output_tokens)&&p.max_output_tokens>0?p.max_output_tokens:262144)):tokenText(output);
+  const limits=[p?.max_output_tokens,p?.gateway_max_output_tokens].filter(v=>Number.isSafeInteger(v)&&v>0);const modelMax=limits.length?Math.min(...limits):262144;const output=Math.min(s.modePicker.value==='report'?8192:4096,modelMax);
+  const cap=s.modePicker.value==='auto'?t('自动：快问/标准 ','Auto: quick/standard ')+tokenText(Math.min(4096,output))+t('，深研 ','; deep ')+tokenText(Math.min(8192,modelMax)):tokenText(output);
   s.contextNote.textContent=p?t('正文输出上限：','Final answer output cap: ')+cap+t(' 词元；上下文：',' tokens; context: ')+tokenText(limit)+t('。规划额外调用按所选模式限制，实际词元由供应商报告。','. Planning calls depend on the selected mode; actual token counts come from the provider.'):'';
  }
  function controls(s){

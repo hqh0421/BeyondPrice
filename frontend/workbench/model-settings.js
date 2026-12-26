@@ -37,7 +37,7 @@
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
     root.innerHTML=
-      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('新增模型、修改模型身份或凭据、主动验证时发送一条极短测试消息，可能消耗少量词元。只改名称、DNS 或模型上限不验证；测试不发送投研问题、附件或账户数据。','Saving a new model or changing its identity or credentials, or explicitly testing, sends one short test and may use a few tokens. Name, DNS or capability-only edits do not test. Research and account data are never sent in tests.')+'</p></div><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div>'+
+      '<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+text('模型配置','Model configuration')+'</h2><p>'+text('新增模型、修改模型身份或凭据、主动验证时发送一条极短测试消息，可能消耗少量词元。只改名称、DNS 或模型上限不验证；测试不发送投研问题、附件或账户数据。','Saving a new model or changing its identity or credentials may send a short test; Zhishu only checks its catalog without inference. Name, DNS or capability-only edits do not test. Research and account data are never sent in tests.')+'</p></div><div class="bp-pref-actions"><button type="button" data-model-zhishu>'+text('接入智枢','Connect Zhishu')+'</button><button type="button" data-model-add>'+text('＋ 添加模型','+ Add model')+'</button></div></div>'+
       '<div data-model-list class="bp-model-list" aria-label="'+text('已保存模型','Saved models')+'"></div>'+
       '<form data-model-form autocomplete="off" class="bp-model-form" novalidate><h3 data-model-editor-title></h3><div class="bp-pref-fields">'+
       label('label',text('显示名称（选填）','Display name (optional)'),'<input name="label" maxlength="80" autocomplete="off">')+
@@ -50,7 +50,7 @@
       '<small class="bp-model-url sub">'+text('请按供应商已确认的模型或网关限制填写；空白表示未知。短测试不验证上下文/输出上限，也不会自动猜测。','Enter confirmed provider/model or gateway limits; blank means unknown. A short test does not verify limits, and they are never guessed.')+'</small>'+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
       '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-environment hidden>'+text('部署侧凭据可能在产品之外轮换，仅部署侧精确域名允许清单可启用公网 DNS；此配置选项不可用。','Deployment credentials may rotate outside the product. Only the deployment exact-host allowlist can enable public DNS; this option is unavailable.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
-      '</div><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
+      '</div><p class="sub">'+text('智枢专属连接只核对模型目录，不消耗推理 Token。','Zhishu validates its model catalog without inference.')+'</p><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
     let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled';
@@ -90,7 +90,7 @@
       list.querySelectorAll('button').forEach(x=>x.disabled=busy);
       keyState();
     }
-    const checkedLabel=p=>issue[p?.check?.status]||issue.unchecked;
+    const checkedLabel=p=>p?.gateway_catalog_verified===true?t('智枢目录已验证','Zhishu catalog verified'):(issue[p?.check?.status]||issue.unchecked);
     function cards(){
       list.replaceChildren();
       if(!profiles.length){
@@ -99,7 +99,7 @@
       for(const p of profiles){
         const b=document.createElement('button');b.type='button';b.className='bp-model-choice';b.dataset.modelId=p.id;b.setAttribute('aria-pressed',String(p.id===selected));
         const name=document.createElement('strong');name.textContent=p.label||p.model;
-        const detail=document.createElement('small');detail.textContent=(p.id===defaultId?t('默认 · ','Default · '):'')+checkedLabel(p)+(p.check?.checked_at?' · '+window.BPDisplay.time(p.check.checked_at):'');
+        const detail=document.createElement('small');detail.textContent=(p.id===defaultId?t('默认 · ','Default · '):'')+checkedLabel(p)+(p.gateway_catalog_verified===true?' · '+(p.gateway_stream?t('流式','Streaming'):t('非流式','Non-streaming'))+' · '+String(p.gateway_max_output_tokens)+' tokens':'')+(p.check?.checked_at?' · '+window.BPDisplay.time(p.check.checked_at):'');
         b.append(name,detail);list.append(b);
       }
     }
@@ -156,6 +156,7 @@
     for(const k of ['provider','endpoint','model'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.context_window.value='';fields.max_output_tokens.value='';});
     fields.credential.addEventListener('change',()=>{fields.public_dns.checked=false;keyState();});
     list.addEventListener('click',e=>{const b=e.target.closest('[data-model-id]');if(!busy&&b){open(b.dataset.modelId);list.querySelector('[aria-pressed=true]')?.focus();setStatus('');}});
+    q('[data-model-zhishu]').addEventListener('click',()=>{if(!busy&&ready){open(null);fields.label.value=t('智枢本机网关','Zhishu local gateway');fields.provider.value='openai_compatible';fields.endpoint.value='http://127.0.0.1:18887/v1';fields.credential.value=vaultState==='ready'?'vault':'session';fields.context_window.value='';fields.max_output_tokens.value='';keyState();setStatus(t('从智枢复制已启用模型 ID 和下游 zsk_ 密钥。保存时只查询模型目录，不发起推理。','Copy an enabled model ID and a downstream zsk_ key from Zhishu. Saving queries its model catalog without inference.'));fields.model.focus();}});
     q('[data-model-add]').addEventListener('click',()=>{if(!busy){open(null);setStatus('');fields.label.focus();}});
     form.addEventListener('submit',ev=>{
       ev.preventDefault();if(!ready||busy)return;
