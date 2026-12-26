@@ -791,10 +791,15 @@ class ResearchStudio:
         def collect(models, profile, call_id_factory, scope):
             menu = {name: entry[0] for name, entry in available.items()}
             chosen, method = plan_report_tools(question, [symbol], menu, models, profile, call_id_factory, **scope)
-            defaults = ["sec_financials", "sec_filings", "issuer_reference"]
+            defaults = ["sec_financials", "sec_filings"]
+            if "issuer_reference" in available:
+                defaults.append("issuer_reference")
             order = list(dict.fromkeys([*chosen, *(name for name in defaults if name in available)]))
             evidence, trace = [], ["mode:tool_report", method]
             for name in order[:5]:
+                if (name == "issuer_reference" and name not in chosen
+                        and any(item.get("kind") in ("filed_fact", "sec_quarterly_fact") for item in evidence)):
+                    continue
                 try:
                     items = available[name][1]()
                 except (OSError, ValueError):

@@ -191,6 +191,22 @@ class Cases(unittest.TestCase):
             self.assertEqual(err.exception.code,"PUBLIC_ASHARE_RATE_LIMIT")
         self.assertEqual(len(calls),1)
 
+    def test_sec_prompt_keeps_all_fact_ids_and_compacts_filing_metadata(self):
+        from beyondprice.ai_research import _sec_prompt_evidence
+        source = dict(kind="sec_quarterly_fact", source="SEC", url="https://www.sec.gov/Archives/example.htm",
+                      unit="USD", period_end="2025-06-30", period_start="2025-01-01", as_of="2025-07-29",
+                      period_basis="fiscal_ytd", fiscal_year=2025, fiscal_period="Q2")
+        rows = [dict(source, id=f"E{i+1}", field=field, value=str(i)) for i, field in enumerate(("ocf", "capex"))]
+        rows.append(dict(rows[-1], id="E3", period_basis="standalone_quarter", period_start="2025-04-01"))
+        compact, periods = _sec_prompt_evidence(rows)
+        self.assertEqual([row["id"] for row in compact], ["E1","E2","E3"])
+        self.assertEqual(compact[0]["period_context"], compact[1]["period_context"])
+        self.assertNotEqual(compact[0]["period_context"], compact[2]["period_context"])
+        self.assertEqual(periods[compact[0]["period_context"]]["url"], rows[0]["url"])
+        self.assertEqual(periods[compact[2]["period_context"]]["period_start"], "2025-04-01")
+        self.assertEqual(periods[compact[0]["period_context"]]["period_basis"], "fiscal_ytd")
+        self.assertLess(len(json.dumps([compact, periods])), len(json.dumps(rows)))
+
     def test_sec_import_and_macro_explicit(self):
         p=self.req({"action":"sec_import","symbol":"EXAMPLE","industry":"software","companyfacts":sec()})
         self.assertEqual(p["source_kind"],"sec_import")
