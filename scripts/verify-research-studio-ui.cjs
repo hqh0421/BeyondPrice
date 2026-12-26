@@ -24,6 +24,13 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(base)&&out&&/^[a-f0-9]{32}$/.test(id)&
    await page.goto(base+'/workbench/research-studio.html?draft='+id);
    assert.equal(new URL(page.url()).pathname,'/workbench/');
    assert.equal(new URL(page.url()).searchParams.get('research_draft'),id);
+   // Deep research is a conversation mode; legacy links must not recreate a separate module.
+   await page.locator('#rail [data-page="chat"]').waitFor({state:"attached"});
+   await page.locator('#bp-research-mode').waitFor({state:"attached"});
+   const nav=await page.locator('#rail [data-page]').evaluateAll(nodes=>nodes.map(n=>({id:n.dataset.page,label:n.getAttribute('aria-label')||n.innerText})));
+   assert(nav.some(n=>n.id==='chat')&&nav.some(n=>n.id==='journal'));
+   assert(!nav.some(n=>/report|studio|深度研报/i.test(n.id+' '+n.label)));
+   assert.deepEqual(await page.locator('#bp-research-mode option').evaluateAll(nodes=>nodes.map(n=>n.value)),['auto','quick','brief','report']);
    const preview=page.locator('.bp-chat-report-preview');await preview.waitFor();
    assert.match(await page.locator('.bp-report-preview-content').innerText(),/600519\.SH/);
    await page.locator('.bp-report-preview-size summary').click();

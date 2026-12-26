@@ -49,3 +49,9 @@
 ### 2026-12-26 本机候选验收
 
 当前原 AI 投研集成版运行 `64982ad`，原 8765 服务健康、原挂载和 SEC 配置完整保留。前置 `9396091` 通过真实 SEC 苹果/微软测试（两家公司各五年年度历史；年度证据各 24 条，季度证据 24/26 条，披露索引各 12 条；三种工具均通过，重放不增加调用；模型使用 Mock，实际模型请求为零）。本轮额外完成双尺寸真实 Edge 流式合成、右栏预览与 Word 下载，隔离 Docker 完整 HTTP 与重启持久化、旧链接 GET/HEAD 请求关联和异常参数测试。真实用户模型质量与实际供应商授权仍待验收，未触发任何交易或真实付费模型。
+
+## One research workspace / 统一投研入口
+
+Deep report is a mode inside AI Research, not a rail module. The composer offers Auto, Quick, Standard research and Deep report; the latter exposes the existing report evidence dialog. Saved evidence and report history remain usable; legacy `/workbench/research-studio.html?draft=...` links redirect into the existing conversation rather than opening a separate app page. The real Edge regression verifies the four modes and absence of a standalone report/studio sidebar item.
+
+深度研报是 AI 投研的对话模式，不设置单独的侧边栏模块；历史有据研报及资料保留，旧链接仅兼容跳转到对话。
