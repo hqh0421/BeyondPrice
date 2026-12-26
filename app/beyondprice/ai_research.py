@@ -509,7 +509,7 @@ class AiResearch:
                 or (bool(subjects) if symbol in _UNSCOPED else not subjects or subjects[0] != symbol)):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
         if studio is not None:
-            if symbol != "GENERAL" or report_mode != "report" or not data.get("turn_id") or "parent_id" in data:
+            if symbol != "GENERAL" or subjects or report_mode != "report" or not data.get("turn_id"):
                 raise ResearchProblem(422, "AI_RESEARCH_INVALID")
             is_report = True
         elif report_mode == "report" and (not is_report or len(subjects) != 1):
@@ -683,7 +683,10 @@ class AiResearch:
                          else "single_pass"),
                 "replanned": any(t in ("ledger:replan", "ledger:fallback_gap") for t in tool_trace),
                 **({"report_review": _report_review(answer.strip(), analyst_pack)} if is_report and not studio else {}),
-                **({"studio_origin": studio["origin"], "studio_id": studio["draft_id"], "studio_fingerprint": studio["fingerprint"]} if studio else {}),
+                **({"studio_origin": studio["origin"], "studio_subject": studio["symbol"],
+                    "studio_id": studio["draft_id"], "studio_fingerprint": studio["fingerprint"],
+                    "studio_review": studio["review"](answer.strip(), evidence, incomplete=incomplete)}
+                   if studio else {}),
                 "cited_evidence": len(mentions),
                 "total_evidence": len(evidence),
                 "sources": sorted({f.get("source") for f in evidence if isinstance(f.get("source"), str)}),

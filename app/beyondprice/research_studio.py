@@ -698,13 +698,10 @@ class ResearchStudio:
                 raise StudioError("请先在行情来源启用 A 股公开备源。", 409) from None
             raise StudioError("公开资料设置发生变化或读取失败，请重新发起。", 409) from None
 
-    def _write(self, body):
-        _strict(body, ("action", "draft_id", "turn_id", "profile_id", "consent"), ("model_revision", "context_limit"))
-        pack, baseline = self._load(body["draft_id"])
-        turn = _id(body["turn_id"])
-        profile = _id(body["profile_id"])
-        if body["consent"] is not True:
+    def research_context(self, ident, consent):
+        if consent is not True:
             raise StudioError("需明确确认将本地数值及情景结果发送给所选模型。", 403)
+        pack, baseline = self._load(ident)
         if pack["draft"]["synthetic"]:
             raise StudioError("合成示例不允许调用付费模型。")
         if not any(model.HISTORY_FIELDS.intersection(_numerics(row)) for row in pack["result"]["history"]):
@@ -720,6 +717,17 @@ class ResearchStudio:
         evidence = _model_evidence(pack)
         if len(_json(evidence).encode("utf-8")) > 160 * 1024:
             raise StudioError("精简研究证据仍超过模型发送上限；请缩小研究范围。", 413)
+        context = {"symbol": pack["draft"]["symbol"], "system": _SYSTEM,
+                   "evidence": evidence, "origin": pack["origin"], "review": _review,
+                   "draft_id": pack["draft_id"], "fingerprint": _studio_fingerprint(pack, evidence)}
+        return pack, context
+
+    def _write(self, body):
+        _strict(body, ("action", "draft_id", "turn_id", "profile_id", "consent"), ("model_revision", "context_limit"))
+        turn = _id(body["turn_id"])
+        profile = _id(body["profile_id"])
+        pack, context = self.research_context(body["draft_id"], body["consent"])
+        evidence = context["evidence"]
         request = {"symbol": "GENERAL", "question": "基于本版数值、情景和缺口证据撰写研究草稿。",
                    "mode": "report", "profile_id": profile, "turn_id": turn}
         for key in ("model_revision", "context_limit"):
@@ -736,9 +744,7 @@ class ResearchStudio:
                 if conn.execute("SELECT count(*) FROM studio_writes").fetchone()[0] >= 2000:
                     raise StudioError("本地模型研报记录已达容量上限。", 409)
                 conn.execute("INSERT INTO studio_writes VALUES(?,?,?)", (turn, pack["draft_id"], datetime.now(timezone.utc).isoformat()))
-        result = self.ai.run(request, studio={"symbol": pack["draft"]["symbol"], "system": _SYSTEM,
-                                             "evidence": evidence, "origin": pack["origin"],
-                                             "draft_id": pack["draft_id"], "fingerprint": _studio_fingerprint(pack, evidence)})
+        result = self.ai.run(request, studio=context)
         if result.get("state") == "pending":
             return {"draft_id": pack["draft_id"], "state": "pending"}
         item = result["item"]

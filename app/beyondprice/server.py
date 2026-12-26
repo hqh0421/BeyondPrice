@@ -77,7 +77,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "ai-research.js", "turn-rail.js", "turn-rail.css", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
-        "factor-pool.js", "research-studio.html", "research-studio.js", "research-studio.css", "research-document.js",
+        "factor-pool.js", "research-document.js",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
@@ -667,7 +667,7 @@ def make_handler(
                     if method != "POST" or qs:
                         raise ResearchProblem(422, "AI_RESEARCH_INVALID")
                     request = self._read_research_request()
-                    result = ai_research.run(request)
+                    result = self._run_research(request)
                     if result.get("state") == "pending":
                         return 202, result
                     self._correlate({"run_id": result["item"]["id"]})
@@ -1066,6 +1066,16 @@ def make_handler(
             return value
 
         def _static(self, path, head):
+            if desktop_only and path == "/workbench/research-studio.html":
+                draft = parse_qs(urlsplit(self.path).query, max_num_fields=8).get("draft", [])
+                query = "?research_draft=" + draft[0] if len(draft) == 1 and re.fullmatch(r"[0-9a-f]{32}", draft[0]) else ""
+                self._op_status = 302
+                self.send_response(302)
+                self.send_header("Location", "/workbench/" + query)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if desktop_only:
                 if path in {"/", "/index.html", "/research", "/workbench", "/workbench/", "/workbench/index.html"}:
                     rel = "workbench/index.html"
@@ -1111,6 +1121,22 @@ def make_handler(
                 self._correlate({"run_id": turn_id})
             return data
 
+        def _run_research(self, request, *, stream=None):
+            if "research_draft_id" not in request and "research_consent" not in request:
+                return ai_research.run(request, stream=stream)
+            params = dict(request)
+            now = params.pop("research_draft_id", None)
+            consent = params.pop("research_consent", None)
+            if (not studio or not isinstance(now, str) or not re.fullmatch(r"[0-9a-f]{32}", now)
+                    or params.get("symbol") != "GENERAL" or params.get("symbols") not in (None, [])
+                    or params.get("mode") != "report"):
+                raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+            try:
+                _, context = studio.research_context(now, consent)
+            except StudioError as exc:
+                raise ResearchProblem(exc.status, "AI_RESEARCH_DRAFT_UNAVAILABLE") from None
+            return ai_research.run(params, stream=stream, studio=context)
+
         def _stream_research(self, request):
             turn_id = request.get("turn_id")
             if not isinstance(turn_id, str) or not re.fullmatch(r"[0-9a-f]{32}", turn_id):
@@ -1127,7 +1153,7 @@ def make_handler(
 
             def produce():
                 try:
-                    result = ai_research.run(request, stream=emit)
+                    result = self._run_research(request, stream=emit)
                     emit({"type": "result", **result}, 202 if result.get("state") == "pending" else 200)
                 except ResearchProblem as exc:
                     emit({"type": "error", "code": exc.code}, exc.status)

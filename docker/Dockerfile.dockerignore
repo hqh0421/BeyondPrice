@@ -89,7 +89,4 @@
 !app/beyondprice/research_studio.py
 !app/beyondprice/data/research_sources.py
 !app/beyondprice/data/research_model.py
-!frontend/workbench/research-studio.html
-!frontend/workbench/research-studio.css
-!frontend/workbench/research-studio.js
 !frontend/workbench/research-document.js

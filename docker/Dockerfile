@@ -22,7 +22,7 @@ COPY app/beyondprice/research/__init__.py ./app/beyondprice/research/
 
 COPY frontend/workbench/index.html frontend/workbench/styles.css frontend/workbench/connections.css frontend/workbench/connections.js frontend/workbench/hithink-ledger.js frontend/workbench/global-context.js frontend/workbench/app.js frontend/workbench/workspace.js frontend/workbench/display-preferences.js frontend/workbench/model-settings.js frontend/workbench/model-settings.css frontend/workbench/notification-settings.js frontend/workbench/market-alert-settings.js frontend/workbench/inline-settings.js frontend/workbench/inline-settings.css frontend/workbench/market-chart.js frontend/workbench/index-quotes.js frontend/workbench/market-board.js frontend/workbench/market-board.css frontend/workbench/inline-market.js frontend/workbench/inline-market.css ./frontend/workbench/
 COPY frontend/workbench/brand/mark-mono.svg ./frontend/workbench/brand/
-COPY frontend/workbench/research-document.js frontend/workbench/research-studio.html frontend/workbench/research-studio.js frontend/workbench/research-studio.css ./frontend/workbench/
+COPY frontend/workbench/research-document.js ./frontend/workbench/
 COPY frontend/workbench/ai-research.js ./frontend/workbench/
 COPY frontend/workbench/turn-rail.js frontend/workbench/turn-rail.css ./frontend/workbench/
 COPY frontend/workbench/factor-pool.js ./frontend/workbench/

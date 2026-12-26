@@ -66,6 +66,15 @@ class Cases(unittest.TestCase):
                 ev=msg.get("evidence",[])
                 citation=f" [{ev[0]['id']}]" if ev else ""
                 answer="\n\n".join("# "+heading+"\n\n"+"Synthetic mock report"+citation for heading in _SECTIONS)
+                if req.get("stream"):
+                    frames = [
+                        {"choices":[{"index":0,"delta":{"content":answer},"finish_reason":"stop"}]},
+                        {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}},
+                    ]
+                    body = ("".join("data: "+json.dumps(frame)+"\n\n" for frame in frames)+"data: [DONE]\n\n").encode()
+                    self.send_response(200);self.send_header("Content-Type","text/event-stream")
+                    self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+                    return
                 body=json.dumps({"model":"fixture-model","choices":[{"index":0,"message":{"role":"assistant","content":answer},
                                  "finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).encode()
                 self.send_response(200);self.send_header("Content-Type","application/json")
@@ -265,6 +274,31 @@ class Cases(unittest.TestCase):
         restored=self.req({"action":"get","draft_id":p["draft_id"]})
         self.assertEqual(restored["ai"]["id"],turn)
         replay=self.req(write);self.assertEqual(replay["ai"]["id"],turn)
+        self.assertEqual(len(self.calls),1)
+
+    def test_original_chat_stream_writes_from_selected_sources(self):
+        draft = self.req({"action":"evaluate","draft":manual()})
+        profile = self.profile()
+        turn = uuid4().hex
+        request = dict(symbol="GENERAL",symbols=[],mode="report",question="现金流与利润来源？",
+                       profile_id=profile,turn_id=turn,research_draft_id=draft["draft_id"],research_consent=False)
+        def send(body):
+            with Connection(self.port) as conn:
+                conn.request("POST","/api/v1/ai-research/stream",json.dumps(body).encode(),
+                             {"Content-Type":"application/json","Origin":f"http://127.0.0.1:{self.port}"})
+                response=conn.getresponse()
+                self.assertEqual(response.status,200)
+                return [json.loads(line) for line in response]
+        self.assertEqual(send(request)[-1]["code"],"AI_RESEARCH_DRAFT_UNAVAILABLE")
+        self.assertEqual(self.calls,[])
+        events=send({**request,"research_consent":True})
+        self.assertTrue(any(e["type"]=="delta" for e in events),events)
+        saved=events[-1]["item"]
+        self.assertEqual(saved["question"],request["question"])
+        self.assertEqual(saved["quality_meta"]["studio_subject"],"600519.SH")
+        self.assertEqual(saved["quality_meta"]["studio_review"]["status"],"reviewable")
+        self.assertTrue(self.calls[0]["stream"])
+        self.assertEqual(send({**request,"research_consent":True})[-1]["item"]["id"],turn)
         self.assertEqual(len(self.calls),1)
 
     def test_collision_with_nonstudio_turn_never_visible(self):
