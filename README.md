@@ -1,8 +1,12 @@
 # 价格之外 · BeyondPrice
 
+**简体中文** · [English](README.en.md)
+
 **开发/检索入口：[现行上下文与白名单](docs/public/CURRENT_CONTEXT.md)**；当前功能、待验收和历史参考分开，禁止默认从旧版本或旧分支取用。
 
 **看盘，不只看价格。** BeyondPrice 是面向 A 股与加密市场的本地只读投研工作台。把行情、基本面与宏观数据放在同一处，从一个问题出发，核对支持结论的证据。
+
+![价格之外：只读投研流程](docs/public/assets/research-workflow.zh-CN.svg)
 
 [快速开始](#快速开始) · [部署与资源](docs/public/deployment-resources.md) · [使用手册](docs/public/README.md) · [贡献指南](CONTRIBUTING.md)
 

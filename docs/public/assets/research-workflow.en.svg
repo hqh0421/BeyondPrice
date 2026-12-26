@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="270" viewBox="0 0 960 270" role="img" aria-labelledby="title desc" xml:lang="en">
+  <title id="title">BeyondPrice · Read-only research workflow</title>
+  <desc id="desc">Public market and macro data feed a local workspace. Research starts with a question, gathers evidence and supports review. Authorized accounts are viewed separately; no orders are placed.</desc>
+  <rect x="1" y="1" width="958" height="268" rx="12" fill="#F7F7F6" stroke="#D2D4D1"/>
+  <g font-family="Segoe UI, Arial, Noto Sans CJK SC, Microsoft YaHei, sans-serif" fill="#252827">
+    <text x="24" y="34" font-size="20" font-weight="700">Read-only research workflow</text>
+    <text x="936" y="33" font-size="13" text-anchor="end" fill="#656B68">Local · Single user</text>
+    <rect x="24" y="52" width="272" height="132" rx="10" fill="#FFFFFF" stroke="#D2D4D1"/>
+    <text x="40" y="78" fill="#656B68" font-size="12" font-weight="600">01</text>
+    <text x="40" y="105" font-size="19" font-weight="700">Public data</text>
+    <text x="40" y="135" font-size="13" fill="#434946">Markets · Fundamentals · Macro</text>
+    <text x="40" y="158" font-size="13" fill="#656B68">Source and timestamp</text>
+    <path d="M306 118H332m-8 -6 8 6 -8 6" fill="none" stroke="#656B68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="344" y="52" width="272" height="132" rx="10" fill="#FFFFFF" stroke="#D2D4D1"/>
+    <text x="360" y="78" fill="#656B68" font-size="12" font-weight="600">02</text>
+    <text x="360" y="105" font-size="19" font-weight="700">Local workspace</text>
+    <text x="360" y="135" font-size="13" fill="#434946">Start with a question</text>
+    <text x="360" y="158" font-size="13" fill="#656B68">Configure models as needed</text>
+    <path d="M626 118H652m-8 -6 8 6 -8 6" fill="none" stroke="#656B68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="664" y="52" width="272" height="132" rx="10" fill="#FFFFFF" stroke="#D2D4D1"/>
+    <text x="680" y="78" fill="#656B68" font-size="12" font-weight="600">03</text>
+    <text x="680" y="105" font-size="19" font-weight="700">Research &amp; review</text>
+    <text x="680" y="135" font-size="13" fill="#434946">View evidence snapshots</text>
+    <text x="680" y="158" font-size="13" fill="#656B68">Check citations and conclusions</text>
+    <rect x="24" y="202" width="912" height="46" rx="8" fill="#ECEDEB" stroke="#D2D4D1"/>
+    <text x="38" y="230" font-size="12" font-weight="600">Separate authorized accounts · Read-only view</text>
+    <text x="922" y="230" font-size="12" text-anchor="end" fill="#656B68">No orders · No personalized investment advice</text>
+  </g>
+</svg>

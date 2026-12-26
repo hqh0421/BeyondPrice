@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="270" viewBox="0 0 960 270" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">价格之外 · 只读投研流程</title>
+  <desc id="desc">公开行情与宏观资料进入本地工作台，从问题出发收集证据并做研究与复盘。仅授权账户的只读查看，不发送订单。</desc>
+  <rect x="1" y="1" width="958" height="268" rx="12" fill="#F7F7F6" stroke="#D2D4D1"/>
+  <g font-family="Segoe UI, Arial, Noto Sans CJK SC, Microsoft YaHei, sans-serif" fill="#252827">
+    <text x="24" y="34" font-size="20" font-weight="700">只读投研流程</text>
+    <text x="936" y="33" font-size="13" text-anchor="end" fill="#656B68">本机单用户</text>
+    <rect x="24" y="52" width="272" height="132" rx="10" fill="#FFFFFF" stroke="#D2D4D1"/>
+    <text x="40" y="78" fill="#656B68" font-size="12" font-weight="600">01</text>
+    <text x="40" y="105" font-size="19" font-weight="700">公开数据</text>
+    <text x="40" y="135" font-size="13" fill="#434946">行情 · 基本面 · 宏观</text>
+    <text x="40" y="158" font-size="13" fill="#656B68">注明来源与时点</text>
+    <path d="M306 118H332m-8 -6 8 6 -8 6" fill="none" stroke="#656B68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="344" y="52" width="272" height="132" rx="10" fill="#FFFFFF" stroke="#D2D4D1"/>
+    <text x="360" y="78" fill="#656B68" font-size="12" font-weight="600">02</text>
+    <text x="360" y="105" font-size="19" font-weight="700">本地工作台</text>
+    <text x="360" y="135" font-size="13" fill="#434946">从问题出发</text>
+    <text x="360" y="158" font-size="13" fill="#656B68">按需配置模型</text>
+    <path d="M626 118H652m-8 -6 8 6 -8 6" fill="none" stroke="#656B68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="664" y="52" width="272" height="132" rx="10" fill="#FFFFFF" stroke="#D2D4D1"/>
+    <text x="680" y="78" fill="#656B68" font-size="12" font-weight="600">03</text>
+    <text x="680" y="105" font-size="19" font-weight="700">研究与复盘</text>
+    <text x="680" y="135" font-size="13" fill="#434946">查看证据快照</text>
+    <text x="680" y="158" font-size="13" fill="#656B68">检查引用与结论</text>
+    <rect x="24" y="202" width="912" height="46" rx="8" fill="#ECEDEB" stroke="#D2D4D1"/>
+    <text x="38" y="230" font-size="12" font-weight="600">独立授权账户视图 · 只读展示</text>
+    <text x="922" y="230" font-size="12" text-anchor="end" fill="#656B68">不发送订单 · 不提供个性化投资建议</text>
+  </g>
+</svg>
