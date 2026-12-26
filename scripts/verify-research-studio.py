@@ -1,0 +1,245 @@
+"""Offline research-studio acceptance; actual loopback HTTP and mock-only model dispatch."""
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import unittest
+from copy import deepcopy
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from beyondprice.server import create_server
+from beyondprice.live import LiveError
+from beyondprice.research_studio import _SECTIONS
+
+ROUTE = "/api/v1/research-studio"
+
+def manual():
+    return {"symbol":"600519.SH","industry":"consumer","currency":"CNY","history":[
+        {"year":2024,"period_end":"2024-12-31","disclosed_date":"2025-04-01","revenue":"100000000",
+         "net_income":"10000000","op_profit":"15000000","ocf":"11000000","capex":"5000000"}],
+        "assumptions":{},"manual_source":"PRIVATE-LOCAL-SOURCE-NOTE"}
+
+def china():
+    def item(fields):
+        return {"year":2024,"period_end":"2024-12-31","disclosed_date":"2025-04-15","updated":"2025-04-15",
+                "org_type":"通用","fields":fields}
+    return 7, {"income":{"items":[item({"TOTAL_OPERATE_INCOME":"100000000","PARENT_NETPROFIT":"10000000",
+               "OPERATE_PROFIT":"15000000"})]}}
+
+def sec():
+    fact={"start":"2024-01-01","end":"2024-12-31","filed":"2025-03-01",
+          "accn":"0000012345-25-000001","fy":2024,"fp":"FY","form":"10-K","val":1000}
+    return {"cik":12345,"entityName":"Example","facts":{"us-gaap":{
+        "RevenueFromContractWithCustomerExcludingAssessedTax":{"units":{"USD":[fact]}},
+        "NetIncomeLoss":{"units":{"USD":[dict(fact,val=100)]}}}}}
+
+class Cases(unittest.TestCase):
+    def setUp(self):
+        self.calls=[]
+        owner=self
+        original_connect=socket.socket.connect
+        def guarded(s,address):
+            if not isinstance(address,tuple) or address[0] not in ("127.0.0.1","::1"):
+                raise AssertionError("external connection prohibited")
+            return original_connect(s,address)
+        self.guard=patch.object(socket.socket,"connect",guarded)
+        self.guard.start();self.addCleanup(self.guard.stop)
+        self.env=patch.dict(os.environ,{"BP_DISABLE_WATCH_REFRESH":"1"},clear=False)
+        self.env.start();self.addCleanup(self.env.stop)
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db=Path(self.tmp.name)/"research.sqlite3"
+        class Model(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def do_POST(self):
+                req=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                owner.calls.append(req)
+                msg=json.loads(req["messages"][-1]["content"])
+                ev=msg.get("evidence",[])
+                citation=f" [{ev[0]['id']}]" if ev else ""
+                answer="\n\n".join("# "+heading+"\n\n"+"Synthetic mock report"+citation for heading in _SECTIONS)
+                body=json.dumps({"model":"fixture-model","choices":[{"index":0,"message":{"role":"assistant","content":answer},
+                                 "finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).encode()
+                self.send_response(200);self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+        self.mock=ThreadingHTTPServer(("127.0.0.1",0),Model)
+        Thread(target=self.mock.serve_forever,daemon=True).start()
+        self.addCleanup(self.mock.server_close);self.addCleanup(self.mock.shutdown)
+        self.model_port=self.mock.server_address[1]
+        def pin(profile,*args,**kwargs):
+            u=urlsplit(profile["endpoint"])
+            if u.hostname!="127.0.0.1" or u.port!=self.model_port:
+                raise AssertionError("fixture refused non-mock model")
+            return u,"127.0.0.1",self.model_port,"127.0.0.1"
+        p=patch("beyondprice.model_settings._pinned_target",pin);p.start();self.addCleanup(p.stop)
+        self.launch()
+
+    def launch(self):
+        self.app,_=create_server(self.db,0,desktop_only=True)
+        Thread(target=self.app.serve_forever,daemon=True).start()
+        self.port=self.app.server_address[1]
+        # Cleanup closure captures each server even after reopen.
+        app=self.app
+        self.addCleanup(app.server_close);self.addCleanup(app.shutdown)
+
+    def req(self,body,expected=200,*,path=ROUTE,desktop=True,origin=True):
+        headers={"Content-Type":"application/json"}
+        if desktop:headers["X-BeyondPrice-Desktop"]="1"
+        if origin:headers["Origin"]=f"http://127.0.0.1:{self.port}"
+        with Connection(self.port) as conn:
+            conn.request("POST",path,json.dumps(body,ensure_ascii=False).encode(),headers)
+            r=conn.getresponse();data=json.loads(r.read())
+            self.assertEqual(r.status,expected,data)
+            return data
+
+    def profile(self):
+        data=self.req({"action":"save","provider":"openai_compatible","endpoint":f"http://127.0.0.1:{self.model_port}",
+                       "model":"fixture-model","credential":"none","api_key":""},path="/api/v1/models/settings")
+        return data["last_saved_id"]
+
+    def test_boundary_and_example(self):
+        self.req({"action":"example","industry":"consumer"},403,desktop=False)
+        self.req({"action":"example","industry":"consumer"},403,origin=False)
+        self.req({"action":"example","industry":"consumer","unexpected":"x"},422)
+        for industry in ("consumer","manufacturing","bank","software","resources","semiconductor"):
+            pack=self.req({"action":"example","industry":industry})
+            self.assertTrue(pack["draft"]["synthetic"])
+            self.assertEqual(pack["draft"]["symbol"],"DEMO")
+            self.assertTrue(all(not e["url"] for e in pack["evidence"]))
+            self.assertTrue(pack["result"]["scenarios"][0]["years"])
+            self.req({"action":"write","draft_id":pack["draft_id"],"profile_id":uuid4().hex,"turn_id":uuid4().hex,"consent":True},422)
+            edited=deepcopy(pack["draft"]);edited["symbol"]="600519.SH"
+            self.req({"action":"evaluate","draft_id":pack["draft_id"],"draft":edited},422)
+        self.assertEqual(self.calls,[])
+
+    def test_public_evidence_mutation_and_scope(self):
+        with patch("beyondprice.live.LiveSources.studio_reads",return_value=china()) as reads, patch("beyondprice.live.LiveSources.check_studio_source") as gate:
+            p=self.req({"action":"company","symbol":"600519.SH","industry":"consumer"})
+            self.assertEqual(reads.call_count,1)
+            gate.assert_called_once_with(7)
+            self.assertEqual(p["source_kind"],"public_cn")
+            self.assertTrue(any(e["source"]=="Eastmoney F10" for e in p["evidence"]))
+            self.assertTrue(all(e["id"].startswith("E") for e in p["evidence"]))
+            self.assertEqual(p["result"]["history"][0]["revenue"],"100000000")
+            price_draft=deepcopy(p["draft"]);price_draft["price"]="5";price_draft["price_date"]="2025-04-16"
+            mixed=self.req({"action":"evaluate","draft_id":p["draft_id"],"draft":price_draft})
+            self.assertEqual(mixed["source_kind"],"mixed")
+            d=deepcopy(p["draft"]);d["history"][0]["revenue"]="120000000";d["history"][0]["evidence_ids"]=["E999"]
+            updated=self.req({"action":"evaluate","draft_id":p["draft_id"],"draft":d})
+            self.assertEqual(updated["source_kind"],"manual")
+            self.assertFalse(any(e["source"]=="Eastmoney F10" for e in updated["evidence"]))
+            self.assertNotIn("E999",updated["result"]["history"][0]["evidence_ids"])
+            old=self.req({"action":"get","draft_id":p["draft_id"]})
+            self.assertEqual(old["result"]["history"][0]["revenue"],"100000000")
+            self.assertNotEqual(p["draft_id"],updated["draft_id"])
+            self.assertEqual(reads.call_count,1)
+            gate.side_effect=LiveError("LIVE_SETTINGS_CHANGED")
+            self.req({"action":"write","draft_id":p["draft_id"],"profile_id":uuid4().hex,"turn_id":uuid4().hex,"consent":True},409)
+        self.assertEqual(self.calls,[])
+        with patch("beyondprice.live.LiveSources.studio_reads",side_effect=LiveError("PUBLIC_ASHARE_NOT_ENABLED")):
+            self.req({"action":"company","symbol":"600519.SH","industry":"consumer"},409)
+
+    def test_ashare_statement_fixture_and_cooldown(self):
+        from datetime import datetime,timezone
+        from urllib.parse import parse_qs,urlsplit
+        from beyondprice.data.ashare_research import ASharePublicResearch,PublicResearchError
+        seen=[]
+        row={"SECUCODE":"600519.SH","CURRENCY":"CNY","REPORT_DATE":"2024-12-31",
+             "REPORT_TYPE":"年报","NOTICE_DATE":"2025-03-15","UPDATE_DATE":"2025-03-15",
+             "ORG_TYPE":"通用","TOTAL_OPERATE_INCOME":"1000","PARENT_NETPROFIT":"100"}
+        data=[row,dict(row,SECUCODE="600000.SH"),dict(row,REPORT_DATE="2023-06-30"),
+              dict(row,REPORT_DATE="2023-12-31",NOTICE_DATE="2099-01-01"),
+              dict(row,REPORT_DATE="2022-12-31"),dict(row,REPORT_DATE="2022-12-31",PARENT_NETPROFIT="200")]
+        def transport(host,path,headers):
+            seen.append((host,path))
+            query=parse_qs(urlsplit(path).query)
+            self.assertEqual(host,"datacenter-web.eastmoney.com")
+            self.assertEqual(query["reportName"],["RPT_F10_FINANCE_GINCOME"])
+            self.assertIn("600519.SH",query["filter"][0])
+            return json.dumps({"success":True,"result":{"data":data}},ensure_ascii=False).encode()
+        reader=ASharePublicResearch(transport=transport,clock=lambda:datetime(2025,4,1,tzinfo=timezone.utc))
+        result=reader.studio_statement("600519.SH","income")
+        self.assertEqual([x["year"] for x in result["items"]],[2024])
+        self.assertEqual(result["items"][0]["fields"]["TOTAL_OPERATE_INCOME"],"1000")
+        self.assertNotIn("debt",result["items"][0]["fields"])
+        calls=[]
+        def limited(*args):
+            calls.append(args);raise PublicResearchError("PUBLIC_ASHARE_RATE_LIMIT")
+        reader=ASharePublicResearch(transport=limited)
+        for kind in ("income","balance"):
+            with self.assertRaises(PublicResearchError) as err:
+                reader.studio_statement("600519.SH",kind)
+            self.assertEqual(err.exception.code,"PUBLIC_ASHARE_RATE_LIMIT")
+        self.assertEqual(len(calls),1)
+
+    def test_sec_import_and_macro_explicit(self):
+        p=self.req({"action":"sec_import","symbol":"EXAMPLE","industry":"software","companyfacts":sec()})
+        self.assertEqual(p["source_kind"],"sec_import")
+        self.assertEqual(p["result"]["history"][0]["revenue"],"1000")
+        self.assertTrue(any(e.get("origin")=="user_import_unverified" for e in p["evidence"]))
+        self.assertTrue(all(e["source"]!="SEC" for e in p["evidence"] if e.get("kind")=="filed_fact"))
+        with patch("beyondprice.data.research_sources.ResearchSources.macro",return_value={"scope":"latest_available_observations","warnings":["fixture"],"evidence":[]}) as macro:
+            out=self.req({"action":"macro"})
+            self.assertEqual(out["warnings"],["fixture"]);macro.assert_called_once()
+        self.assertEqual(self.calls,[])
+
+    def test_manual_review_persistence_and_model_replay(self):
+        p=self.req({"action":"evaluate","draft":manual()})
+        self.assertEqual(p["source_kind"],"manual")
+        self.assertEqual(p["result"]["valuation"]["absolute"]["base"]["status"],"blocked")
+        self.assertEqual(self.req({"action":"review","draft_id":p["draft_id"],"text":"Wrong [E999]"})["review"]["status"],"blocked")
+        self.assertEqual(self.req({"action":"review","draft_id":p["draft_id"],"text":"Unlinked amount 123"})["review"]["uncited_numeric_lines"],[1])
+        profile=self.profile()
+        turn=uuid4().hex
+        write={"action":"write","draft_id":p["draft_id"],"profile_id":profile,"turn_id":turn,"consent":True}
+        self.req({**write,"consent":False},403)
+        self.assertEqual(self.calls,[])
+        item=self.req(write)
+        self.assertEqual(item["ai"]["id"],turn)
+        self.assertEqual(item["ai"]["quality_meta"]["studio_id"],p["draft_id"])
+        self.assertEqual(len(self.calls),1)
+        outbound=json.dumps(self.calls[0],ensure_ascii=False)
+        self.assertNotIn("PRIVATE-LOCAL-SOURCE-NOTE",outbound)
+        self.assertNotIn("api_key",outbound)
+        again=self.req(write)
+        self.assertEqual(again["ai"]["id"],turn)
+        self.assertEqual(len(self.calls),1)
+        revised=manual();revised["history"][0]["revenue"]="110000000"
+        p2=self.req({"action":"evaluate","draft":revised,"draft_id":p["draft_id"]})
+        self.req({**write,"draft_id":p2["draft_id"]},409)
+        self.assertEqual(len(self.calls),1)
+        history=self.req({"action":"history"})
+        self.assertTrue(any(i["draft_id"]==p["draft_id"] for i in history["items"]))
+        reopened=self.req({"action":"get","draft_id":p["draft_id"]})
+        self.assertEqual(reopened["ai"]["id"],turn)
+        # Reopen actual server and same DB; no model resend.
+        self.app.shutdown();self.app.server_close();self.launch()
+        restored=self.req({"action":"get","draft_id":p["draft_id"]})
+        self.assertEqual(restored["ai"]["id"],turn)
+        replay=self.req(write);self.assertEqual(replay["ai"]["id"],turn)
+        self.assertEqual(len(self.calls),1)
+
+    def test_collision_with_nonstudio_turn_never_visible(self):
+        p=self.req({"action":"evaluate","draft":manual()})
+        profile=self.profile();turn=uuid4().hex
+        ordinary={"symbol":"EDUCATION","question":"Synthetic question","profile_id":profile,"turn_id":turn}
+        self.req(ordinary,path="/api/v1/ai-research")
+        self.req({"action":"write","draft_id":p["draft_id"],"profile_id":profile,"turn_id":turn,"consent":True},409)
+        out=self.req({"action":"get","draft_id":p["draft_id"]})
+        self.assertNotIn("ai",out)
+        self.assertEqual(len(self.calls),1)
+
+class Connection(HTTPConnection):
+    def __init__(self,port): super().__init__("127.0.0.1",port,timeout=20)
+    def __enter__(self): return self
+    def __exit__(self,*args): self.close()
+
+if __name__=="__main__":unittest.main(verbosity=2)

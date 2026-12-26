@@ -40,6 +40,7 @@ from .market_alerts import MarketAlerts, MarketAlertError
 from .credential_vault import VaultError
 from .ai_research import AiResearch, ResearchProblem
 from .factor_pool import FactorPool, FactorError
+from .research_studio import ResearchStudio, StudioError
 from .ai_intent import resolve_intent
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
@@ -76,7 +77,7 @@ class Problem(Exception):
 DESKTOP_ASSETS = frozenset(
     f"/workbench/{name}" for name in (
         "ai-research.js", "turn-rail.js", "turn-rail.css", "ai-history.js", "ai-history.css", "ai-tools.js", "ai-tools.css",
-        "factor-pool.js",
+        "factor-pool.js", "research-studio.html", "research-studio.js", "research-studio.css",
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
@@ -126,6 +127,7 @@ def make_handler(
     research_streams = BoundedSemaphore(4)
     workspace = Workspace(repo.path)
     refresh_disabled = os.getenv('BP_DISABLE_WATCH_REFRESH') == '1'
+    studio = ResearchStudio(live, ai_research) if desktop_only else None
     market_overview = MarketOverview(live, global_context, disabled=refresh_disabled) if desktop_only else None
     watch_quotes = WatchQuotes(live, workspace, repo.path.parent, disabled=refresh_disabled, overview=market_overview) if desktop_only else None
     market_alerts = MarketAlerts(notifications, workspace) if desktop_only else None
@@ -269,7 +271,7 @@ def make_handler(
 
         def _read_json(self, required=True, *, max_bytes=MAX_BODY, strict=False):
             raw = self.headers.get("Content-Length", "0")
-            if not raw.isdigit() or len(raw) > 7:
+            if not raw.isdigit() or len(raw) > max(7, len(str(max_bytes))):
                 raise Problem(400, "INVALID_BODY", "无效的请求长度。")
             size = int(raw)
             if size > max_bytes:
@@ -393,6 +395,37 @@ def make_handler(
                 with cache.lock:
                     cache.reconcile()
                     return 200, {**ledger.status(), **cache.ledger_view()}
+            if tail == ["research-studio"]:
+                if not desktop_only:
+                    raise Problem(404, "NOT_FOUND", "仅限桌面版。")
+                if method != "POST" or urlsplit(self.path).query:
+                    raise Problem(405, "METHOD_NOT_ALLOWED", "仅支持无参数的 POST。")
+                if (self.headers.get_all("X-BeyondPrice-Desktop") != ["1"]
+                        or self.headers.get("Origin", "").lower() != "http://" + self.headers.get("Host", "").lower()):
+                    raise Problem(403, "CROSS_ORIGIN", "请在本机研报工作台操作。")
+                if len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise Problem(400, "INVALID_BODY", "缺少请求长度。")
+                if not studio.slots.acquire(blocking=False):
+                    raise Problem(429, "STUDIO_BUSY", "研报工作台忙，请稍后重试。")
+                timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(12)
+                    body = self._read_json(strict=True, max_bytes=24 * 1024 * 1024)
+                    self.connection.settimeout(timeout)
+                    if body.get("action") != "sec_import" and int(self.headers["Content-Length"]) > 256 * 1024:
+                        raise Problem(413, "BODY_TOO_LARGE", "研究输入超过上限。")
+                    return 200, studio.apply(body)
+                except StudioError as exc:
+                    raise Problem(exc.status, "STUDIO_INVALID", str(exc)) from None
+                except ResearchProblem as exc:
+                    raise Problem(exc.status, exc.code, "模型未返回可保存的报告，请检查配置、用量或历史记录。不会自动重新发送。") from None
+                except (ArithmeticError, TypeError, ValueError, RecursionError):
+                    raise Problem(422, "STUDIO_INVALID", "请核对行业、历史数据及假设的格式和范围。") from None
+                except TimeoutError:
+                    raise Problem(408, "STUDIO_TIMEOUT", "请求超时，未自动重试。") from None
+                finally:
+                    self.connection.settimeout(timeout)
+                    studio.slots.release()
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
                 ["workspace"], ["notifications"], ["market-alerts"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],

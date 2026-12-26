@@ -1,5 +1,7 @@
 # BeyondPrice 本机运行与验收
 
+独立深度研报候选：[功能边界、数据源配置和验收口径](research-studio.md)。原有投研对话继续保留。
+
 **没有生产鉴权，只供本机单人使用。** 同源前端与 API 只接受对应端口的 localhost 或 127.0.0.1，拒绝跨站请求。不要反代到公网或挂入共享容器网络。
 
 - Docker Desktop（Linux 容器）或 Docker Engine：`docker compose -f docker/compose.yaml up -d --build --wait`，默认打开 http://127.0.0.1:8765。基础镜像用固定摘要，首次不在缓存时需要下载。支持 `--wait` 的 Compose 可通过 `docker compose -f docker/compose.yaml ps` 检查健康状态。

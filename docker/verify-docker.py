@@ -45,7 +45,7 @@ def exercise(port, recreate, read_operational):
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
                  "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
                  "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css", "model-settings.js", "model-settings.css", "hithink-ledger.js", "display-preferences.js",
-                 "factor-pool.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
+                 "factor-pool.js", "research-studio.html", "research-studio.js", "research-studio.css", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     for path in ("/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
                  "/workbench/session.js", "/.git/config"):

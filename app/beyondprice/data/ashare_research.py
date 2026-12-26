@@ -615,6 +615,77 @@ class ASharePublicResearch:
             "items": items,
         }
 
+    def studio_statement(self, symbol: str, kind: str) -> dict:
+        """A separate FY projection for modelling. Never treat liabilities as debt."""
+        _validate_stock_safe(symbol)
+        fields = {
+            "income": ("TOTAL_OPERATE_INCOME", "OPERATE_INCOME", "OPERATE_COST", "OPERATE_PROFIT",
+                       "PARENT_NETPROFIT", "DEDUCT_PARENT_NETPROFIT", "INCOME_TAX", "TOTAL_PROFIT",
+                       "RESEARCH_EXPENSE", "SALE_EXPENSE", "MANAGE_EXPENSE", "DILUTED_EPS"),
+            "balance": ("TOTAL_ASSETS", "TOTAL_LIABILITIES", "TOTAL_EQUITY", "TOTAL_PARENT_EQUITY",
+                        "MINORITY_EQUITY", "MONETARYFUNDS", "INVENTORY", "ACCOUNTS_RECE",
+                        "ACCOUNTS_PAYABLE", "CONTRACT_LIAB", "SHORT_LOAN", "LONG_LOAN", "BOND_PAYABLE",
+                        "LEASE_LIAB", "NONCURRENT_LIAB_1YEAR", "PREFERRED_SHARES"),
+            "cashflow": ("NETCASH_OPERATE", "CONSTRUCT_LONG_ASSET", "BEGIN_CCE", "END_CCE",
+                         "NETCASH_INVEST", "NETCASH_FINANCE", "RATE_CHANGE_EFFECT",
+                         "FA_IR_DEPR", "IA_AMORTIZE", "LPE_AMORTIZE"),
+        }[kind]
+        key = ("studio_fy", kind, symbol)
+        if self._cache is not None:
+            cached = self._cache.get(key)
+            if cached is not None:
+                return cached
+        # A 429 is source-wide backoff, not a reason to try another statement
+        # immediately. Cached public snapshots remain available without a read.
+        cooldown = "studio:datacenter"
+        if self._is_cooling(cooldown):
+            raise PublicResearchError("PUBLIC_ASHARE_RATE_LIMIT")
+        common = ("SECUCODE", "CURRENCY", "REPORT_DATE", "REPORT_TYPE", "NOTICE_DATE",
+                  "UPDATE_DATE", "ORG_TYPE", "SECURITY_NAME_ABBR")
+        query = urlencode({
+            "reportName": "RPT_F10_FINANCE_G" + kind.upper(), "columns": ",".join(common + fields),
+            "filter": f'(SECUCODE="{symbol}")(REPORT_TYPE="年报")',
+            "pageNumber": "1", "pageSize": "6", "sortTypes": "-1", "sortColumns": "REPORT_DATE",
+        })
+        try:
+            raw = self._transport("datacenter-web.eastmoney.com", "/api/data/v1/get?" + query,
+                                  {"Referer": "https://data.eastmoney.com/"})
+        except PublicResearchError as exc:
+            if exc.code == "PUBLIC_ASHARE_RATE_LIMIT":
+                self._mark(cooldown, False, exc.code)
+            raise
+        self._mark(cooldown, True)
+        now = self._clock()
+        today = now.astimezone(CST).date()
+        annual = {}
+        for row in _em_datacenter_rows(_parse_json_safe(raw)):
+            if row.get("SECUCODE") != symbol or row.get("CURRENCY") != "CNY" or row.get("REPORT_TYPE") != "年报":
+                continue
+            try:
+                end, announced, updated = [datetime.strptime(_day(row.get(k)) or "", "%Y-%m-%d").date()
+                                           for k in ("REPORT_DATE", "NOTICE_DATE", "UPDATE_DATE")]
+            except ValueError:
+                continue
+            if end.month != 12 or end.day != 31 or not end <= announced <= today or not end <= updated <= today:
+                continue
+            if end.year in annual:
+                annual[end.year] = None
+                continue
+            values = {k: v for k in fields if (v := _signed_dec(row.get(k))) is not None}
+            if values:
+                annual[end.year] = {"year": end.year, "period_end": end.isoformat(),
+                                    "disclosed_date": announced.isoformat(), "updated": updated.isoformat(),
+                                    "org_type": _clean_text(row.get("ORG_TYPE"), 24),
+                                    "name": _clean_text(row.get("SECURITY_NAME_ABBR"), 40), "fields": values}
+        items = [val for _, val in sorted(annual.items()) if val][-5:]
+        if not items:
+            raise PublicResearchError("PUBLIC_ASHARE_UNAVAILABLE")
+        result = {**_base_meta(SOURCE_EASTMONEY, symbol, kind, now),
+                  "currency": "CNY", "period": "annual", "scope": "consolidated", "items": items}
+        if self._cache is not None:
+            self._cache.set(key, result, ttl_for("statement", now))
+        return result
+
     def notices(self, symbol: str) -> dict:
         _validate_stock_safe(symbol)
         digits = symbol[:6]

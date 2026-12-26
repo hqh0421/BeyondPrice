@@ -2,13 +2,13 @@
 
 更新：2026-12-26。功能基线：`dev/0.1.0-research-slice` 的 `6b9b8b6619d439a3eeeb3fba9ff5559a9db85af6`（本轮文档基线，非永久固定的 HEAD）。以该分支最新经核对的功能提交、本页及对应专题为当前事实；main 为已验收主线；开发分支可在独立候选验收后回流，独立量化开发分支不属于同一发布线。不要从旧分支推断当前功能，也不自动合并整支量化开发历史。
 
-## 深度研报 v1 独立候选 · 2026-12-26
+## 深度研报工作台独立候选 · 2026-12-26
 
-基于本机 a20c606，单只 A 股新增年度财务拆解、缺证提示及 Markdown 导出。见[AI 投研](ai-research.md)和[机构样本及数据目录](report-standard.md)。Windows 离线合成验证 56 项（合并 28、上下文 7、流式 14、DNS 7）及 Edge 1440/390 模拟生成、证据跳转和导出。未替换运行服务、未做本版容器或真实模型验收。美股仅作样本研究，数据目录不代表已接入。下文保留基础版本的验收背景，远端分支状态以另行核验为准。
+基于 a20c606 和 4423965，新增可复算的 A 股/美股单公司研究工作台：六个行业模板、三种明确假设情景、盈利/现金流预测、专业估值、数字和证据审核、独立 SQLite 草稿历史、可选的显式授权模型撰稿。免费源与许可、配置和缺失边界见[深度研报工作台](research-studio.md)和[机构研究标准](report-standard.md)。Python 3.12 全量离线合成回归 17 组全部通过（157 项 unittest 及独立因子预算回归，原14项流式均通过）；真实模型、上游资料与用户验收仍未完成。原 8765 服务和数据保留，离线验证不代表真实上游或生产使用已验。
 
 ## 集成候选（尚未进入正式开发分支）
 
-当前正式 main 为 `1dfad91247caea56cde68b6d3839ce3e7698763a`（含离线因子预算模块），正式 dev 仍为 `6b9b8b6619d439a3eeeb3fba9ff5559a9db85af6`。本独立候选承接账户缓存/展示精度 `f94ac59b47b9027f01e6e2fbcfbd1408362ce949` 及模型 DNS/上下文输出预算 `fcf2069be971905f29b945f1f0b69d6ac657f9fc`，并合入正式 main。先前集成候选 9adf79f 在云端合成环境通过 116 项 Python、36 项 JS/CJS 语法和 76 项资产精度测试；这是合并 main 之前的证据，不代表新组合通过完整验收。以 350edea 为基线的 Windows 修复版已完成离线验收，仍待合入正式主线。
+当前正式 main 为 `8428c4b96e4daf7918e609408f67e34cabcd52c0`（含离线因子预算模块），正式 dev 仍为 `6b9b8b6619d439a3eeeb3fba9ff5559a9db85af6`。本独立候选承接账户缓存/展示精度 `f94ac59b47b9027f01e6e2fbcfbd1408362ce949` 及模型 DNS/上下文输出预算 `fcf2069be971905f29b945f1f0b69d6ac657f9fc`，并合入正式 main。先前集成候选 9adf79f 在云端合成环境通过 116 项 Python、36 项 JS/CJS 语法和 76 项资产精度测试；这是合并 main 之前的证据，不代表新组合通过完整验收。以 350edea 为基线的 Windows 修复版已完成离线验收，仍待合入正式主线。
 
 - 模型 DNS：系统 Fake-IP 不发送模型请求；仅精确公网 HTTPS 域名选择/部署允许清单可启用公网 DNS，核验公网地址/原域名 TLS，拒绝私网混合及重定向。产品同意按可追踪凭据/身份绑定，环境密钥不继承产品同意；DNS 临时失败仅发送模型前有限重试，模型 POST 不自动重放。[AI 投研](ai-research.md)。
 - 模型能力：未知上下文与供应商输出上限保持未知，可按确认能力设定，显式范围（含 Auto/null）严格绑定模型 revision；保守字节输入预算非精确 token，正文简报最多4096、研报8192、工具规划768，按边界缩减。保留最近三轮摘要及公开证据；明确 length 保留部分结果、不自动续写，缺失终止原因如实未知，已完成 turn 同 ID 回放不新增模型请求。[AI 投研](ai-research.md)。
@@ -44,7 +44,7 @@
 | 项目入口、运行验收 | [README](../../README.md)、[本机运行](README.md)、[贡献指南](../../CONTRIBUTING.md) |
 | 运行与更新、资源、日志 | [Docker 部署](docker-deployment.md)、[部署资源](deployment-resources.md)、[运维日志](operational-logs.md) |
 | 授权、来源与行情 | [行情与账户](live-sources.md)、[密钥](credential-vault.md)、[投资账本](hithink-ledger.md)、[行情口径](professional-markets.md)、[指数](index-quotes.md)、[来源顺序](provider-order.md)、[来源契约](source-contracts.md) |
-| 投研、证据和宏观 | [AI 投研](ai-research.md)、[投研数据](research-data.md)、[宏观背景](global-context.md) |
+| 投研、证据和宏观 | [AI 投研](ai-research.md)、[深度研报工作台](research-studio.md)、[投研数据](research-data.md)、[宏观背景](global-context.md) |
 | 通知与缓存 | [IM 通知和授权](im-notifications.md)、[本地快照与自动刷新职责](local-data-refresh.md) |
 
 仅取与任务有关的上述文档；对具体 API、代码行为、默认值，以本分支实现与同版本实测为准。未列出的文档不是默认上下文。

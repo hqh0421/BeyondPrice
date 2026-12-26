@@ -309,6 +309,32 @@ class LiveSources:
             public_fallback=self._public_ashare,
         )
 
+    def studio_reads(self, symbol):
+        """Only explicit, uncredentialed public data. Abort a batch on any settings change."""
+        with self._config_lock:
+            revision, reader = self._config_revision, self._public_research
+            if reader is None:
+                raise LiveError("PUBLIC_ASHARE_NOT_ENABLED")
+        results = {}
+        for action in ("income", "balance", "cashflow", "a_valuation", "a_notices"):
+            with self._config_lock:
+                self._check_revision(revision)
+            try:
+                results[action] = (reader.query(action, symbol) if action.startswith("a_")
+                                   else reader.studio_statement(symbol, action))
+            except PublicResearchError as exc:
+                if exc.code == "PUBLIC_ASHARE_RATE_LIMIT":
+                    break
+        with self._config_lock:
+            self._check_revision(revision)
+        return revision, results
+
+    def check_studio_source(self, revision):
+        with self._config_lock:
+            self._check_revision(revision)
+            if self._public_research is None:
+                raise LiveError("PUBLIC_ASHARE_NOT_ENABLED")
+
     def factor_history(self, symbol):
         """Explicit 240-day public read. No implicit fallback or private data."""
         with self._config_lock:

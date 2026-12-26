@@ -86,3 +86,9 @@
 !app/beyondprice/market_alerts.py
 !app/beyondprice/watch_quotes.py
 !app/beyondprice/market_overview.py
+!app/beyondprice/research_studio.py
+!app/beyondprice/data/research_sources.py
+!app/beyondprice/data/research_model.py
+!frontend/workbench/research-studio.html
+!frontend/workbench/research-studio.css
+!frontend/workbench/research-studio.js

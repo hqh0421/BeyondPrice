@@ -8,8 +8,8 @@ const icon=(n,w=17)=>'<svg viewBox="0 0 24 24" width="'+w+'" height="'+w+'" stro
 const workspace=window.BPWorkspace;
 const prefs=workspace.get('layout'), notes=workspace.get('notes');
 const pro=['lab','backtest','strategy'];
-let page=location.hash==='#display-preferences'?'preferences':'chat', tier=prefs.tier==='desk'?'desk':'learn', fold=false, mobile=false;
-let activePrefs='display', noteIndex=0;
+let page=['#display-preferences','#model-settings'].includes(location.hash)?'preferences':'chat', tier=prefs.tier==='desk'?'desk':'learn', fold=false, mobile=false;
+let activePrefs=location.hash==='#model-settings'?'models':'display', noteIndex=0;
 const mq=matchMedia('(max-width: 730px)');
 const t=window.BPDisplay.tr;
 const menu=(k,short=false)=>{
@@ -17,7 +17,7 @@ const menu=(k,short=false)=>{
  const current=page===k||k==='portfolio'&&page==='connections'||k==='watch'&&page==='profile';
  return '<button type="button" class="rail-item'+(short?' rail-utility':'')+'" data-page="'+k+'" title="'+label+'" aria-label="'+label+'" '+(current?'aria-current="page"':'')+'>'+icon(paths[k][1])+(!short?'<span>'+label+'</span>':'')+(k==='watch'?'<small data-watch-count class="rail-count" aria-hidden="true"></small>':'')+'</button>';
 };
-const navGroup=(title,keys)=>'<section class="rail-group"><div class="rail-caption">'+title+'</div>'+keys.map(k=>menu(k)).join('')+'</section>';
+const navGroup=(title,keys)=>'<section class="rail-group"><div class="rail-caption">'+title+'</div>'+keys.map(k=>menu(k)+(k==='chat'?'<a class="rail-item" href="/workbench/research-studio.html" title="'+t('深度研报','Research studio')+'" aria-label="'+t('深度研报','Research studio')+'">'+icon('file')+'<span>'+t('深度研报','Research studio')+'</span></a>':'')).join('')+'</section>';
 const heading=(k,line)=>window.BPDisplay.copy('<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">')+paths[k][0]+'</h1><p class="sub">'+line+'</p></header>';
 function syncLayoutControls(){
  for(const b of document.querySelectorAll('[data-tier-settings] [data-tier]'))b.setAttribute('aria-pressed',String(b.dataset.tier===tier));
