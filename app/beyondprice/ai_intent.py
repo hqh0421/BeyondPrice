@@ -169,8 +169,11 @@ def known_ashare_report(question):
     if len(aliases) != 1 or found:
         return None
     symbol, name = next(iter(aliases.items()))
-    if _SPLIT.search(question) and len([part for part in _SPLIT.split(question)
-                                      if _name(part, True)]) > 1:
-        return None
+    issuer_suffix = ("股份", "控股", "集团", "银行", "证券", "公司")
+    other_parts = (part.strip() for part in _SPLIT.split(question) if name not in part)
+    for part in other_parts:
+        entity = _name(part, True)
+        if entity and entity.endswith(issuer_suffix):
+            return None
     return {"status": "resolved", "intent": "market", "symbol": symbol, "name": name,
             "symbols": [symbol], "candidates": [{"symbol": symbol, "name": name}]}

@@ -311,7 +311,7 @@ class Cases(unittest.TestCase):
             calls.append((action, symbol))
             return {"synthetic": False, "source": "Eastmoney", "instrument_id": symbol, "market": "CN_A",
                     "kind": "dividend", "items": [{"report_date": "2025-12-31", "cash_per_10_shares_cny":"1.25"}]} if action == "a_dividend" else {}
-        self.assertEqual(self.req({"question":"宁德时代分红","hint":None,"report_tools":True},
+        self.assertEqual(self.req({"question":"宁德时代分红和经营现金流怎么变化","hint":None,"report_tools":True},
                                   path="/api/v1/ai-research/intent")["symbol"],"300750.SZ")
         request = {"symbol":"300750.SZ","symbols":["300750.SZ"],"mode":"report","report_tools":True,
                    "question":"比较宁德时代分红和现金流", "turn_id":uuid4().hex, "profile_id":profile}
