@@ -362,13 +362,15 @@ def _report(result, evidence, *, origin):
         sections[1] += "\n\n公司披露补充指标见证据附录。 " + " ".join(f"[{key}]" for key in extra_refs)
     forecast_lines = []
     for scenario in result["scenarios"]:
-        case = scenario.get("id", "")
+        case = scenario.get("label") or model.SCENARIOS.get(scenario.get("id"), "")
         years = scenario.get("years") or []
         if years:
             end = years[-1]
-            fields = "、".join(f"{name} {end[key]}" for key, name in
-                               (("revenue", "收入"), ("net_income", "净利润"), ("fcff", "FCFF"), ("eps", "EPS"))
-                               if end.get(key) is not None)
+            amounts = [(key, label) for key, label in (("revenue", "收入"), ("net_income", "净利润"),
+                                                       ("fcff", "FCFF")) if end.get(key) is not None]
+            currency = result["currency"]
+            fields = "、".join([f"{label} {_amount(end[key])} 亿 {currency}" for key, label in amounts]
+                              + ([f"EPS {D(end['eps']):,.2f} {currency}/股"] if end.get("eps") is not None else []))
             forecast_lines.append(f"- {case}：期末 {end.get('year','')}，{fields or '可用数值不足'}。" + cite("forecast"))
         else:
             forecast_lines.append(f"- {case}：资料或假设不足，暂不输出预测。")
@@ -376,10 +378,11 @@ def _report(result, evidence, *, origin):
                     "\n".join(forecast_lines) + cite("forecast"))
     value_lines = []
     for case, val in result["valuation"]["absolute"].items():
+        case_label = model.SCENARIOS.get(case, case)
         if val.get("per_share") is not None:
-            value_lines.append(f"- {case}：情景每股估值 {val['per_share']} {result['currency']}；不是目标价。" + cite("valuation"))
+            value_lines.append(f"- {case_label}：情景每股估值 {D(val['per_share']):,.2f} {result['currency']}。" + cite("valuation"))
         else:
-            value_lines.append(f"- {case}：暂不可计算每股估值；缺失字段见估值页。")
+            value_lines.append(f"- {case_label}：暂不可计算每股估值；缺失字段见估值页。")
     relative = result["valuation"]["relative"]
     if relative.get("status") not in ("ready", "partial"):
         value_lines.append("- 相对估值缺少合格可比数据，不输出推断倍数。")

@@ -338,3 +338,9 @@ tbody tr:last-child > * { border-block-end: 0; }
 #preview-content h1, #print-document h1 { font-size:clamp(1.2rem, 2vw, 1.55rem); }
 #preview-content h2, #print-document h2 { font-size:1.06rem; margin:16px 0 6px; }
 #preview-content h3, #print-document h3 { font-size:.94rem; }
+
+@media print {
+  #print-document thead { break-after:avoid; }
+  #print-document tbody tr:first-child { break-before:avoid; }
+  #print-document p.preserve-lines { break-inside:avoid; }
+}
