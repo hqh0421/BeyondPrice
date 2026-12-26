@@ -1,0 +1,10 @@
+# Build with an exact local BeyondPrice runtime image and a verified wheel-only context.
+ARG BP_RUNTIME_IMAGE
+FROM ${BP_RUNTIME_IMAGE}
+USER root
+RUN --mount=type=bind,source=.,target=/wheels,ro \
+    cd /wheels && sha256sum -c SHA256SUMS && \
+    python -m pip install --no-cache-dir --no-index --no-deps --require-hashes --find-links=/wheels -r /wheels/harness-requirements.lock && \
+    python -m pip install --no-cache-dir --no-index --no-deps /wheels/qianzhi_harness-0.2.0-py3-none-any.whl && \
+    python -m pip check && python -c "from qianzhi_harness import run_verify_refine; assert callable(run_verify_refine)"
+USER 10001

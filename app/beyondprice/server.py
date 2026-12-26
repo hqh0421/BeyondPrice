@@ -428,7 +428,7 @@ def make_handler(
                     studio.slots.release()
             stream_route = desktop_only and tail[:2] == ["ai-voice", "stream"]
             if desktop_only and not stream_route and tail not in (
-                ["workspace"], ["notifications"], ["market-alerts"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
+                ["workspace"], ["notifications"], ["market-alerts"], ["factors"], ["factors", "validate"], ["factors", "mine"], ["factors", "composite"], ["factors", "correlate"], ["factors", "delete"], ["ai-research"], ["ai-research", "turn"], ["ai-research", "conversation"], ["ai-research", "history"], ["ai-research", "review"], ["ai-research", "intent"], ["ai-research", "capabilities"], ["ai-attachments"], ["ai-voice", "status"], ["ai-voice", "transcribe"], ["index-quotes"], ["index-daily"], ["global-context"], ["ledger", "status"], ["ledger", "authorize"], ["ledger", "read"], ["models", "settings"], ["models", "usage"], ["health"], ["ready"], ["filing-version"], ["ticker-search"], ["ticker-labels"], ["live", "settings"], ["live", "accounts"], ["live", "detail"], ["live", "status"], ["live", "query"],
             ):
                 raise Problem(404, "NOT_FOUND", "没有此接口。")
             if stream_route:
@@ -559,26 +559,38 @@ def make_handler(
                     raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
                 finally:
                     self.connection.settimeout(timeout)
-                if (not {"question", "hint"} <= data.keys() <= {"question", "hint", "report_tools"}
+                if (not {"question", "hint"} <= data.keys() <= {"question", "hint", "report_tools", "agent_auto"}
                         or not isinstance(data["question"], str) or not 0 < len(data["question"]) <= 500
                         or (data["hint"] is not None and not isinstance(data["hint"], str))
-                        or type(data.get("report_tools", False)) is not bool):
+                        or type(data.get("report_tools", False)) is not bool or type(data.get("agent_auto", False)) is not bool):
                     raise Problem(422, "AI_RESEARCH_INVALID", "研究问题格式不正确。")
+                def intent_reply(value):
+                    if data.get("agent_auto"):
+                        from .agent_research import recommend_agent_mode
+                        value = {**value, "agent_recommendation": recommend_agent_mode(data["question"], value)}
+                    return 200, value
                 if data.get("report_tools"):
                     usa = report_scope(data["question"], data["hint"], allow_macro=False)
                     if usa is not None:
                         if usa["status"] == "us_report" and known_ashare_report(data["question"]):
-                            return 200, {"status": "ambiguous", "reason": "report_asset_limit"}
-                        return 200, usa
+                            return intent_reply({"status": "ambiguous", "reason": "report_asset_limit"})
+                        return intent_reply(usa)
                     known = known_ashare_report(data["question"])
                     if known is not None:
-                        return 200, known
+                        return intent_reply(known)
                 resolved = resolve_intent(data["question"], data["hint"], live.search_stocks)
                 if data.get("report_tools") and resolved.get("status") == "unresolved":
                     macro = report_scope(data["question"], data["hint"])
                     if macro is not None:
-                        return 200, macro
-                return 200, resolved
+                        return intent_reply(macro)
+                return intent_reply(resolved)
+            if tail == ["ai-research", "capabilities"] and desktop_only:
+                if method != "GET" or qs:
+                    raise Problem(422, "AI_RESEARCH_INVALID", "Invalid capabilities request")
+                from .agent_research import harness_available, MAX_ROUNDS, MAX_TOOLS, MAX_INPUT_BUDGET
+                return 200, {"fast": True, "standard": True, "deep": harness_available(),
+                             "max_planning_rounds": MAX_ROUNDS, "max_tools": MAX_TOOLS,
+                             "max_input_units": MAX_INPUT_BUDGET, "currency_budget": False}
             if tail == ["ai-research", "review"] and desktop_only:
                 if method != "POST" or qs:
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持更新本机复盘保存状态。")
@@ -1136,6 +1148,15 @@ def make_handler(
 
         def _run_research(self, request, *, stream=None):
             if "research_draft_id" not in request and "research_consent" not in request:
+                # Quick and standard explicit modes may resolve an international issuer or macro query
+                # without invoking the legacy deep-report path or a second provider request.
+                if (request.get("agent_mode") in ("fast", "standard") and request.get("mode", "brief") == "brief"
+                        and request.get("symbol") == "GENERAL"):
+                    resolved = report_scope(request.get("question"), None)
+                    if resolved and resolved["status"] in ("us_report", "macro_report") and not known_ashare_report(request.get("question")):
+                        context = studio.automatic_context(resolved["status"], resolved["symbol"], request["question"],
+                                                           fast=request.get("agent_mode") == "fast", brief=True)
+                        return ai_research.run(request, stream=stream, studio=context)
                 if request.get("report_tools") is not True or request.get("mode") != "report":
                     return ai_research.run(request, stream=stream)
                 symbol = request.get("symbol")

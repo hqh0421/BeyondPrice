@@ -12,7 +12,7 @@ COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worke
 COPY app/beyondprice/account_cache.py app/beyondprice/credential_vault.py app/beyondprice/notifications.py app/beyondprice/market_alerts.py app/beyondprice/watch_quotes.py app/beyondprice/market_overview.py ./app/beyondprice/
 COPY app/beyondprice/data/research_sources.py app/beyondprice/data/research_model.py ./app/beyondprice/data/
 COPY app/beyondprice/research_studio.py app/beyondprice/ai_research.py app/beyondprice/factor_pool.py ./app/beyondprice/
-COPY app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py app/beyondprice/ai_macro_tools.py ./app/beyondprice/
+COPY app/beyondprice/agent_research.py app/beyondprice/ai_intent.py app/beyondprice/ai_public_tools.py app/beyondprice/ai_macro_tools.py ./app/beyondprice/
 COPY app/beyondprice/ai_attachments.py ./app/beyondprice/
 COPY app/beyondprice/local_voice.py app/beyondprice/local_voice_stream.py ./app/beyondprice/
 COPY app/beyondprice/data/hithink_ledger_oauth.py ./app/beyondprice/data/

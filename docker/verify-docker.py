@@ -19,7 +19,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def exercise(port, recreate, read_operational):
+def exercise(port, recreate, read_operational, require_harness=False):
     def request(path, *, body=None, headers=None, status=200, redirect=None):
         con = HTTPConnection("127.0.0.1", port, timeout=5)
         try:
@@ -41,6 +41,13 @@ def exercise(port, recreate, read_operational):
         finally:
             con.close()
 
+    caps = request("/api/v1/ai-research/capabilities")
+    require(caps.get("fast") is True and caps.get("standard") is True and type(caps.get("deep")) is bool,
+            "invalid research mode capabilities")
+    require(caps.get("max_planning_rounds") == 3 and caps.get("max_tools") == 5,
+            "unexpected deep research budget")
+    if require_harness:
+        require(caps["deep"], "actual Qianzhi Harness missing from requested image")
     require(request("/api/v1/ready") == {"status": "ready", "synthetic": False}, "wrong desktop readiness")
     workbench = ROOT / "frontend" / "workbench"
     shell = (workbench / "index.html").read_bytes()
@@ -158,7 +165,9 @@ def exercise(port, recreate, read_operational):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", help="Reuse an exact locally built image ID (sha256:...), with a fresh test volume")
-    image = parser.parse_args().image
+    parser.add_argument("--require-harness", action="store_true", help="Require the SDK-enabled research mode")
+    cli = parser.parse_args()
+    image = cli.image
     if image:
         require(bool(re.fullmatch(r"sha256:[a-f0-9]{64}", image)), "provide an exact local image ID")
     # Do not let an inherited remote engine or builder receive the local build.
@@ -175,7 +184,7 @@ def main():
     project = "bpcheck-" + uuid4().hex[:12]
     print(f"Local Docker verification: {project} on 127.0.0.1:{port}", flush=True)
     env = dict(os.environ, BP_PORT=str(port), BP_OPERATIONAL_LOGS="1", COMPOSE_DISABLE_ENV_FILE="1",
-               BP_ENABLE_PUBLIC_ASHARE_STANDBY="0", BP_SEC_USER_AGENT="")
+               BP_ENABLE_PUBLIC_ASHARE_STANDBY="0", BP_SEC_USER_AGENT="", BP_RESEARCH_DEEP_PRICE="")
 
     docker = ["docker", "--context", context]
     extra_files = []
@@ -222,7 +231,7 @@ print(json.dumps([json.loads(line) for f in files for line in f.read_text().spli
             else:
                 compose("build", "--builder", "default")
             start("--no-build", "--pull", "never")
-            exercise(port, lambda: start("--no-build", "--pull", "never", "--force-recreate"), read_operational)
+            exercise(port, lambda: start("--no-build", "--pull", "never", "--force-recreate"), read_operational, require_harness=cli.require_harness)
         finally:
             # Only the randomly named project, disposable volumes and optional temporary image tag.
             try:

@@ -1,0 +1,119 @@
+"""Actual Qianzhi SDK integration, synthetic evidence and loopback-only model tests."""
+import json
+import os
+from decimal import Decimal
+from pathlib import Path
+import runpy
+import sys
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+from beyondprice.agent_research import ResearchBudget, AgentBudgetError, configured_price, harness_available, recommend_agent_mode, run_deep
+from beyondprice.ai_public_tools import collect_public_tools, plan_report_tools
+from beyondprice.data.research_sources import ResearchSources
+from beyondprice.model_settings import ModelSettingsError
+
+
+class Planner:
+    def __init__(self, answers=None):
+        self.answers = list(answers or [])
+        self.calls = []
+    def generate_research(self, profile, messages, call_id, **scope):
+        self.calls.append((call_id, messages))
+        response = self.answers.pop(0) if self.answers else {"tool_ids": ["a"]}
+        if isinstance(response, Exception): raise response
+        if isinstance(response, str): return {"answer": response}
+        return {"answer": json.dumps(response)}
+
+
+def fact(tool):
+    return {"kind":"filed_fact","field":tool,"unit":"USD","period_end":"2025-12-31","as_of":"2026-02-28","value":"1","symbol":"AAPL"}
+
+
+class BudgetCases(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.2.0")
+    def loop(self, required, responses=None, failed=(), defaults=(), price=None, menu_names="abcde"):
+        menu={n:"Read "+n for n in menu_names}
+        planner=Planner(responses);budget=ResearchBudget("a"*32,price=price);rows=[];tool_calls=[]
+        def execute(name):
+            self.assertNotIn(name,tool_calls);tool_calls.append(name)
+            data=[] if name in failed else [fact(name)];rows.extend(data)
+            return data,"ok" if data else "no_evidence"
+        trace=run_deep(menu=menu,required=required,defaults=defaults,question="Financial research",symbol="AAPL",models=planner,profile="b"*32,scope={},budget=budget,execute=execute,evidence=rows)
+        return budget,planner,tool_calls,rows,trace
+    def test_01_single_fact_no_extra_round(self):
+        b,p,t,r,_=self.loop(["a"],[{"tool_ids":["a"]}]);self.assertEqual((b.rounds,t,len(p.calls)),(1,["a"],1));self.assertFalse(b.missing)
+    def test_02_two_facts_first_round(self):
+        b,p,t,r,_=self.loop(["a","b"],[{"tool_ids":["a","b"]}]);self.assertEqual((b.rounds,t),(1,["a","b"]))
+    def test_03_three_requirements_replans(self):
+        b,p,t,r,_=self.loop(["a","b","c"],[{"tool_ids":["a","b"]},{"tool_ids":["c"]}]);self.assertEqual((b.rounds,t,len(p.calls)),(2,["a","b","c"],2));self.assertIn('"tool":"a"',p.calls[1][1][1]["content"])
+    def test_04_four_requirements(self):
+        b,p,t,r,_=self.loop(list("abcd"),[{"tool_ids":["a","b"]},{"tool_ids":["c","d"]}]);self.assertEqual((b.rounds,t),(2,list("abcd")))
+    def test_05_five_requirements_global_cap(self):
+        b,p,t,r,_=self.loop(list("abcde"),[{"tool_ids":["a","b"]},{"tool_ids":["c","d"]}]);self.assertEqual((b.rounds,t),(3,list("abcde")));self.assertLessEqual(len(p.calls),3)
+    def test_06_six_requirements_no_sixth_call(self):
+        b,p,t,r,_=self.loop(list("abcdef"),[{"tool_ids":["a","b"]},{"tool_ids":["c","d"]},{"tool_ids":["e","f"]}],menu_names="abcdef");self.assertEqual(len(t),5);self.assertEqual(b.missing,["f"])
+    def test_07_failed_tool_no_repeat(self):
+        b,p,t,r,_=self.loop(["a"],[{"tool_ids":["a"]},{"tool_ids":["b"]}],failed=["a"],defaults=["b"]);self.assertEqual(t,["a","b"]);self.assertEqual(b.missing,["a"]);self.assertEqual(b.tools["a"],"no_evidence")
+    def test_08_unknown_rejected_and_no_replan_charge(self):
+        b,p,t,r,_=self.loop(["a","b","c"],[{"tool_ids":["evil"]}]);self.assertEqual(t,list("abc"));self.assertEqual(len(p.calls),1);self.assertTrue(b.planner_disabled)
+    def test_09_duplicate_rejected(self):
+        b,p,t,r,_=self.loop(["a","b","c"],[{"tool_ids":["a","a"]}]);self.assertEqual(len(p.calls),1);self.assertEqual(t,list("abc"))
+    def test_10_invalid_json_rejected(self):
+        b,p,t,r,_=self.loop(["a","b","c"],["not json"]);self.assertEqual(len(p.calls),1);self.assertEqual(t,list("abc"))
+    def test_11_timeout_no_duplicate_paid_plan(self):
+        b,p,t,r,_=self.loop(["a","b","c"],[ModelSettingsError("timeout")]);self.assertEqual(len(p.calls),1);self.assertEqual(t,list("abc"))
+    def test_12_duplicate_planning_result_rejected(self):
+        b,p,t,r,_=self.loop(["a","b","c"],[{"tool_ids":["a","b"]},{"tool_ids":["a"]}]);self.assertEqual(t,list("abc"));self.assertTrue(b.planner_disabled)
+    def test_13_input_budget(self):
+        b=ResearchBudget("a"*32);self.assertIsNone(b.reserve_plan([{"role":"user","content":"x"*70000}]))
+        with self.assertRaises(AgentBudgetError):b.reserve_final([{"role":"user","content":"x"*70000}])
+    def test_14_final_exactly_once(self):
+        b=ResearchBudget("a"*32);msg=[{"role":"user","content":"evidence"}];b.reserve_final(msg)
+        with self.assertRaises(AgentBudgetError):b.reserve_final(msg)
+    def test_15_price_guard_no_paid_dispatch(self):
+        b,p,t,r,_=self.loop(["a","b","c"],price=(Decimal(100),Decimal(100),Decimal("0.01")));self.assertEqual(len(p.calls),0)
+        with self.assertRaises(AgentBudgetError):b.reserve_final([{"role":"user","content":"x"}])
+    def test_16_price_reserve_shared(self):
+        b,p,t,r,_=self.loop(["a","b","c"],[{"tool_ids":["a","b"]},{"tool_ids":["c"]}],price=(Decimal(1),Decimal(2),Decimal("1")));b.reserve_final([{"role":"user","content":"x"}]);self.assertGreater(b.cost_reserved,0);self.assertLessEqual(b.cost_reserved,Decimal(1));self.assertEqual(b.metadata()["currency_budget"]["basis"],"configured_upper_tariff")
+    def test_17_price_scope_mismatch(self):
+        obj={"profile_id":"b"*32,"model_revision":"c"*32,"input_cny_per_million":"1","output_cny_per_million":"2","max_cny":"0.10"}
+        with patch.dict(os.environ,{"BP_RESEARCH_DEEP_PRICE":json.dumps(obj)}):
+            self.assertIsNotNone(configured_price("b"*32,"c"*32))
+            with self.assertRaises(AgentBudgetError):configured_price("b"*32,"d"*32)
+    def test_18_conflicting_comparable_facts(self):
+        b=ResearchBudget("a"*32);rows=[];planner=Planner([{"tool_ids":["a","b"]},{"tool_ids":["c"]}])
+        def execute(name):
+            data=[dict(fact("revenue"),value="1" if name=="a" else "2")] if name in "ab" else [];rows.extend(data);return data,"ok" if data else "no_evidence"
+        run_deep(menu={x:x for x in "abc"},required=["a","b"],defaults=["c"],question="revenue",symbol="AAPL",models=planner,profile="b"*32,scope={},budget=b,execute=execute,evidence=rows)
+        self.assertEqual(b.conflicts,["revenue"]);self.assertGreaterEqual(b.rounds,2)
+    def test_19_fast_direct_one_tool(self):
+        class Live:
+            def __init__(self):self.calls=[]
+            def status(self):return {"public_ashare_standby":True,"hithink_market":False}
+            def query(self,a,s):self.calls.append((a,s));return {}
+        src=Live();planner=Planner()
+        with patch("beyondprice.ai_public_tools._project",return_value=[fact("price")]):
+            data,trace=collect_public_tools(src,["600519.SH"],"price",planner,"b"*32,lambda:"call",fast=True)
+        self.assertEqual(src.calls,[("a_quote","600519.SH")]);self.assertEqual(planner.calls,[]);self.assertIn("planner:direct",trace);self.assertTrue(data)
+    def test_20_standard_once(self):
+        menu={"a_quote":"quote","a_daily":"daily"};planner=Planner([{"tool_ids":["a_quote"]}]);order,method=plan_report_tools("price",["600519.SH"],menu,planner,"b"*32,lambda:"plan")
+        self.assertEqual(len(planner.calls),1);self.assertEqual(method,"planner:model");self.assertIn("a_quote",order)
+
+    def test_21_auto_single_fact(self):
+        self.assertEqual(recommend_agent_mode("AAPL revenue", {"status":"us_report","symbol":"AAPL"})["mode"],"fast")
+    def test_22_auto_complex_report(self):
+        self.assertEqual(recommend_agent_mode("AAPL deep research annual quarterly filings", {"status":"us_report","symbol":"AAPL"})["mode"],"deep")
+    def test_23_auto_does_not_silently_deep_without_sdk(self):
+        with patch("beyondprice.agent_research.harness_available",return_value=False):
+            self.assertEqual(recommend_agent_mode("AAPL deep research", {"status":"us_report","symbol":"AAPL"})["mode"],"standard")
+    def test_24_auto_ambiguity_and_analysis_standard(self):
+        self.assertEqual(recommend_agent_mode("Compare AAPL and MSFT", {"status":"ambiguous"})["mode"],"standard")
+        self.assertEqual(recommend_agent_mode("AAPL revenue trend analysis", {"status":"us_report","symbol":"AAPL"})["mode"],"standard")
+
+
+if __name__=="__main__":unittest.main(verbosity=2)

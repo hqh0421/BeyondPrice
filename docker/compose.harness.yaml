@@ -1,0 +1,6 @@
+# Optional SDK-enabled runtime; prepare the verified local image first.
+services:
+  workspace:
+    image: "${BP_HARNESS_IMAGE:?set an already built local SDK-enabled image}"
+    environment:
+      BP_RESEARCH_DEEP_PRICE: "${BP_RESEARCH_DEEP_PRICE:-}"

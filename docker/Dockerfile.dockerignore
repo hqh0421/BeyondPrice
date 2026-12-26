@@ -90,3 +90,5 @@
 !app/beyondprice/data/research_sources.py
 !app/beyondprice/data/research_model.py
 !frontend/workbench/research-document.js
+
+!app/beyondprice/agent_research.py

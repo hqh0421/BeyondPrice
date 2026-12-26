@@ -460,7 +460,7 @@ def _replan(question, remaining_tools, facts):
     return gap_ids, ("ledger:fallback_gap" if gap_ids else "ledger:sufficient")
 
 
-def collect_public_tools(live, symbols, question, models, profile, call_id_factory, **scope):
+def collect_public_tools(live, symbols, question, models, profile, call_id_factory, *, fast=False, **scope):
     """Execute a bounded two-round Plan-Execute-Ledger-Replan loop.
 
     Inspect observed facts and untried actions after the first round. Issue at most
@@ -475,11 +475,19 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
     available = {action: desc for action, desc in _TOOLS.items()
                  if (public_standby or action not in _STANDALONE_RESEARCH)
                  and any(action.startswith(market(s)) for s in symbols)}
-    actions, planner = _plan(question, symbols, available, models, profile, call_id_factory, **scope)
-    if "a_notices" in available and _wants_filings(question):
+    if fast:
+        source_status = getattr(live, "status", lambda: {})()
+        available = {name: desc for name, desc in available.items() if
+                     (name.startswith("btc_") and source_status.get("okx_public") is True) or
+                     (name.startswith("a_") and ((source_status.get("hithink_market") is True and name not in _STANDALONE_RESEARCH)
+                       or (public_standby and name in (set(_STANDALONE_RESEARCH) | set(_PUBLIC_COMPANY_FALLBACK) | {"a_quote", "a_daily"}))))}
+        actions, planner = _fallback(question, available)[:1], "planner:direct"
+    else:
+        actions, planner = _plan(question, symbols, available, models, profile, call_id_factory, **scope)
+    if not fast and "a_notices" in available and _wants_filings(question):
         actions = ["a_notices", *(action for action in actions if action != "a_notices")]
     per_symbol = [[action for action in actions if action.startswith(market(s))] for s in symbols]
-    trace, facts, budget, next_ths, blocked_ths = [planner], [], 5, 0.0, False
+    trace, facts, budget, next_ths, blocked_ths = [planner], [], (2 if fast else 5), 0.0, False
     detail_candidates = []
     detail_done = False
     attempted_keys = set()
@@ -532,7 +540,7 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
 
     def append_detail():
         nonlocal budget, blocked_ths, detail_done
-        if not detail_candidates or detail_done:
+        if fast or not detail_candidates or detail_done:
             return
         detail_done = True
         symbol, notice = detail_candidates[0]
@@ -579,7 +587,7 @@ def collect_public_tools(live, symbols, question, models, profile, call_id_facto
     append_detail()
 
     # Round 2 (bounded outer-loop progress ledger): inspect gaps & patch up to 2 tools.
-    if budget > 0 and symbols:
+    if not fast and budget > 0 and symbols:
         used_actions = {k.split(":", 1)[0] for k in attempted_keys}
         remaining = {
             act: desc for act, desc in available.items()

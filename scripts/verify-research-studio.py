@@ -66,7 +66,9 @@ class Cases(unittest.TestCase):
                 ev=msg.get("evidence",[])
                 citation=f" [{ev[0]['id']}]" if ev else ""
                 answer="\n\n".join("# "+heading+"\n\n"+"Synthetic mock report"+citation for heading in _SECTIONS)
-                if "tool_ids" in req["messages"][0]["content"] and hasattr(owner, "planned_tools"):
+                if "tool_ids" in req["messages"][0]["content"] and hasattr(owner, "plan_callback"):
+                    answer = json.dumps({"tool_ids": owner.plan_callback(msg)})
+                elif "tool_ids" in req["messages"][0]["content"] and hasattr(owner, "planned_tools"):
                     answer = json.dumps({"tool_ids": owner.planned_tools})
                 if req.get("stream"):
                     frames = [

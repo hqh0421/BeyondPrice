@@ -775,8 +775,9 @@ class ResearchStudio:
             available["public_macro"] = ("官方公开宏观观察，仅作背景", self.macro_observations)
         return available
 
-    def automatic_context(self, market, symbol, question):
-        from .ai_public_tools import plan_report_tools
+    def automatic_context(self, market, symbol, question, *, fast=False, brief=False):
+        from .ai_public_tools import plan_report_tools, report_requested_tools
+        from .agent_research import run_deep
         available = ({"public_macro": ("官方公开宏观与利率观察", self.macro_observations)}
                      if market == "macro_report" else self.american_tools(symbol))
         system = _SYSTEM
@@ -786,27 +787,45 @@ class ResearchStudio:
         elif "sec_quarterly" in available:
             system += ("\n美国 SEC 季报中的单季度、财年累计和季度末余额须按证据标签分开。"
                        "保留财季与起止日，不将累计现金流当作单季，也不从其他期间推算未披露的季度值。")
-        key = f"auto:{market}:{symbol}"
+        if brief:
+            system = ("Answer the question concisely in the user's language using only normalized evidence below. "
+                      "Cite E-numbers, preserve fiscal periods and units, distinguish filing index from full documents, "
+                      "state missing information, no investment instructions.")
+        key = f"auto:{market}:{symbol}" + (":fast" if fast else ":brief" if brief else "")
 
-        def collect(models, profile, call_id_factory, scope):
+        def collect(models, profile, call_id_factory, scope, deep=None):
             menu = {name: entry[0] for name, entry in available.items()}
-            chosen, method = plan_report_tools(question, [symbol], menu, models, profile, call_id_factory, **scope)
-            defaults = ["sec_financials", "sec_filings"]
+            defaults = ["sec_financials", "sec_filings"] if market == "us_report" else ["public_macro"]
             if "issuer_reference" in available:
                 defaults.append("issuer_reference")
-            order = list(dict.fromkeys([*chosen, *(name for name in defaults if name in available)]))
-            evidence, trace = [], ["mode:tool_report", method]
-            for name in order[:5]:
-                if (name == "issuer_reference" and name not in chosen
-                        and any(item.get("kind") in ("filed_fact", "sec_quarterly_fact") for item in evidence)):
-                    continue
+            evidence, trace = [], ["mode:tool_report"]
+            def execute(name):
                 try:
                     items = available[name][1]()
                 except (OSError, ValueError):
                     items = []
-                trace.append(f"{name}:{symbol}:{'ok' if items else 'no_evidence'}")
+                state = "ok" if items else "no_evidence"
+                trace.append(f"{name}:{symbol}:{state}")
                 for item in items:
                     evidence.append({**item, "id": f"E{len(evidence)+1}"})
+                return items, state
+            if deep:
+                required = list(dict.fromkeys([*report_requested_tools(question, menu), *(x for x in defaults[:2] if x in menu)]))
+                run_deep(menu=menu, required=required, defaults=defaults, question=question, symbol=symbol,
+                         execute=execute, evidence=evidence, trace_sink=trace, **deep)
+            else:
+                if fast:
+                    chosen = report_requested_tools(question, menu) or [x for x in defaults if x in menu] or list(menu)
+                    method = "planner:direct"
+                else:
+                    chosen, method = plan_report_tools(question, [symbol], menu, models, profile, call_id_factory, **scope)
+                trace.append(method)
+                order = list(dict.fromkeys([*chosen, *(name for name in defaults if name in available)]))
+                for name in order[:1 if fast else 5]:
+                    if (name == "issuer_reference" and name not in chosen
+                            and any(item.get("kind") in ("filed_fact", "sec_quarterly_fact") for item in evidence)):
+                        continue
+                    execute(name)
             if market == "us_report" and not any(e.get("kind") != "public_macro" for e in evidence):
                 evidence = []
             return {"evidence": evidence, "trace": trace, "system": system, "symbol": symbol,

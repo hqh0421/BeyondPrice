@@ -21,6 +21,7 @@ from beyondprice.server import create_server
 ISSUERS = {"AAPL": 320193, "MSFT": 789019}
 SYMBOLS = {value: key for key, value in ISSUERS.items()}
 OFFLINE = True
+AGENT_MODE = "legacy"
 VALID_TYPES = ("sec_tickers", "sec_submissions", "sec_facts")
 
 
@@ -80,6 +81,7 @@ def check():
         raise RuntimeError("SEC declaration is not configured.")
 
     upstream, model_calls = [], []
+    active_turn = None
     def download(url, agent, maximum, timeout, deadline):
         kinds = [kind for kind in VALID_TYPES if sec._allowed_request(kind, url)]
         assert len(kinds) == 1
@@ -99,11 +101,25 @@ def check():
             prompt = json.loads(payload["messages"][-1]["content"])
             is_plan = "tool_ids" in payload["messages"][0]["content"]
             model_calls.append(("planner" if is_plan else "answer", prompt.get("symbols", []) or [prompt.get("symbol")]))
+            if AGENT_MODE == "deep":
+                with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as local:
+                    local.request("GET", "/api/v1/ai-research/turn?turn_id=" + active_turn)
+                    resp=local.getresponse(); assert resp.status==200
+                    pending=json.load(resp); assert pending["state"]=="pending"
+                    checkpoint=pending["agent_progress"]
+                    assert checkpoint["rounds"]>=1 and checkpoint["model_plans"]>=1
+                    assert checkpoint["final_calls"]==(0 if is_plan else 1)
+
             if is_plan:
-                answer = '{"tool_ids":["sec_financials","sec_quarterly","sec_filings"]}'
+                if AGENT_MODE == "deep":
+                    attempted = {o["tool"] for o in prompt.get("observations", [])}
+                    picks = [name for name in ("sec_filings", "sec_quarterly", "sec_financials") if name not in attempted][:2]
+                    answer = json.dumps({"tool_ids":picks})
+                else:
+                    answer = '{"tool_ids":["sec_financials","sec_quarterly","sec_filings"]}'
             else:
                 evidence = prompt["evidence"]
-                hit = next(item for item in evidence if item["kind"] == "filed_fact")
+                hit = next(item for item in evidence if item["kind"] in ("filed_fact", "sec_quarterly_fact"))
                 answer = "# 结论与分歧\n\n验证使用模拟模型，证据 [" + hit["id"] + "]。"
             self.send_response(200)
             if payload.get("stream"):
@@ -117,7 +133,7 @@ def check():
                 self.send_header("Content-Type","application/json")
                 self.end_headers()
                 self.wfile.write(json.dumps({"model":"fixture","choices":[{"index":0,
-                    "message":{"content":answer},"finish_reason":"stop"}],
+                    "message":{"role":"assistant","content":answer},"finish_reason":"stop"}],
                     "usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}).encode())
 
     with running(ThreadingHTTPServer(("127.0.0.1",0),MockModel)) as model_port:
@@ -145,8 +161,17 @@ def check():
                         {"question":question,"hint":None,"report_tools":True})
                     assert (intent["status"],intent["symbol"]) == ("us_report",symbol)
                     path = "/api/v1/ai-research/stream"
+                    if AGENT_MODE == "fast":
+                        question = f"{symbol} 10-Q quarterly revenue"
                     args = dict(symbol="GENERAL",symbols=[], mode="report",report_tools=True,
                                 profile_id=profile, turn_id=uuid4().hex,question=question)
+                    if AGENT_MODE in ("fast", "standard"):
+                        args["mode"] = "brief"
+                        args.pop("report_tools")
+                        args["agent_mode"] = AGENT_MODE
+                    elif AGENT_MODE == "deep":
+                        args["agent_mode"] = "deep"
+                    active_turn = args["turn_id"]
                     terminal = request(port,path,args,stream=True)[-1]
                     assert terminal["type"] == "result", (symbol,terminal)
                     item = terminal["item"]
@@ -154,27 +179,36 @@ def check():
                     facts = [e for e in item["evidence"] if e["kind"] == "filed_fact"]
                     quarters = [e for e in item["evidence"] if e["kind"] == "sec_quarterly_fact"]
                     filings = [e for e in item["evidence"] if e["kind"] == "sec_filing_index"]
-                    assert facts and quarters and filings
+                    assert quarters if AGENT_MODE == "fast" else facts and quarters and filings
                     assert all(row["url"].startswith(target_url) for row in facts + quarters + filings)
                     assert any(e["field"] == "revenue" and e["period_basis"] == "standalone_quarter" for e in quarters)
                     assert any(e["field"] == "ocf" and e["period_basis"] == "fiscal_ytd" for e in quarters)
-                    assert {"revenue","ocf"} <= {e["field"] for e in facts}
-                    assert any(e["value"] in ("10-K","10-K/A") for e in filings)
-                    assert any(e["value"] in ("10-Q","10-Q/A") for e in filings)
-                    assert any(e["value"] in ("8-K","8-K/A") for e in filings)
+                    if AGENT_MODE != "fast":
+                        assert {"revenue","ocf"} <= {e["field"] for e in facts}
+                        assert any(e["value"] in ("10-K","10-K/A") for e in filings)
+                        assert any(e["value"] in ("10-Q","10-Q/A") for e in filings)
+                        assert any(e["value"] in ("8-K","8-K/A") for e in filings)
+                        assert {f"sec_financials:{symbol}:ok", f"sec_quarterly:{symbol}:ok", f"sec_filings:{symbol}:ok"} <= set(item["tool_trace"])
+                    else:
+                        assert not facts and not filings and f"sec_quarterly:{symbol}:ok" in item["tool_trace"]
                     assert item["quality_meta"]["studio_subject"] == symbol
-                    assert {f"sec_financials:{symbol}:ok", f"sec_quarterly:{symbol}:ok",
-                            f"sec_filings:{symbol}:ok"} <= set(item["tool_trace"])
+                    if AGENT_MODE == "standard":
+                        assert "planner:model" in item["tool_trace"], item["tool_trace"]
+                    if AGENT_MODE == "deep":
+                        b=item["quality_meta"]["agent_budget"]
+                        assert b["sdk_version"]=="0.2.0" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
+                        assert not b["missing_tools"]
                     repeats = len(model_calls), len(upstream)
                     assert request(port,path,args,stream=True)[-1]["item"]["id"] == item["id"]
                     assert repeats == (len(model_calls),len(upstream))
                     industry = "consumer" if symbol == "AAPL" else "software"
                     prepared = request(port,"/api/v1/research-studio",dict(action="company",symbol=symbol,industry=industry),desktop=True)
                     assert prepared["source_kind"] == "public_us"
-                    print(f"{symbol} fiscal_years={len(prepared['result']['history'])} financial_facts={len(facts)} quarterly_facts={len(quarters)} filing_links={len(filings)} tools=3/3 replay=ok")
-                assert Counter(x[0] for x in model_calls) == {"planner":2,"answer":2}
+                    print(f"{symbol} mode={AGENT_MODE} fiscal_years={len(prepared['result']['history'])} financial_facts={len(facts)} quarterly_facts={len(quarters)} filing_links={len(filings)} tools={1 if AGENT_MODE=='fast' else 3} replay=ok")
+                expected_calls = {"answer":2, **({"planner":4} if AGENT_MODE=="deep" else {"planner":2} if AGENT_MODE!="fast" else {})}
+                assert Counter(x[0] for x in model_calls) == expected_calls, model_calls
                 assert Counter(upstream) == {"sec_tickers":1,"sec_facts":2,"sec_submissions":2}, upstream
-    print(("fixture" if OFFLINE else "live SEC"), "two issuers and all three tools passed; external model calls=0")
+    print(("fixture" if OFFLINE else "live SEC"), AGENT_MODE, "two issuers passed; external model calls=0")
 
 
 if __name__=="__main__":
@@ -182,5 +216,6 @@ if __name__=="__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fixture", action="store_true", help="Offline synthetic SEC data (default)")
     mode.add_argument("--live", action="store_true", help="Explicitly use SEC with BP_SEC_USER_AGENT; model stays mocked")
-    OFFLINE = not parser.parse_args().live
+    parser.add_argument("--agent-mode", choices=("legacy","fast","standard","deep"), default="legacy")
+    args=parser.parse_args(); OFFLINE = not args.live; AGENT_MODE=args.agent_mode
     check()
