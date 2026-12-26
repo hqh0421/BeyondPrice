@@ -44,7 +44,7 @@ def exercise(port, recreate, read_operational):
         require(request(alias) == shell, f"stale or alternate desktop {alias}")
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
                  "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
-                 "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css",
+                 "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css", "model-settings.js", "model-settings.css", "hithink-ledger.js", "display-preferences.js",
                  "factor-pool.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     for path in ("/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
@@ -74,6 +74,11 @@ def exercise(port, recreate, read_operational):
     im = request("/api/v1/notifications", headers=local_headers)
     require(im["test_allowed"] is False and im["delivery_allowed"] is False, "default image enabled IM outbound")
     require(request("/api/v1/factors")["items"], "missing offline factor pool")
+    require(request("/api/v1/models/settings")["profiles"] == [], "default image configured a model")
+    detail_probe = {"id": "0" * 32, "version": "0" * 32,
+                    "section": "positions", "product": "SPOT", "after": ""}
+    request("/api/v1/live/detail-cache", body=detail_probe,
+            headers={"Content-Type": "application/json"}, status=403)
     headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
     request("/api/v1/live/settings", body={"action": "set_public_ashare", "enabled": True},
             headers=headers, status=422)

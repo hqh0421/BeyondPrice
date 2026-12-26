@@ -795,7 +795,14 @@ window.MakeAIResearch=function(){
   icon.setAttribute('viewBox','0 0 20 20');icon.setAttribute('aria-hidden','true');icon.setAttribute('focusable','false');
   const arrow=document.createElementNS(icon.namespaceURI,'path');arrow.setAttribute('d','M10 4v11m-4-4 4 4 4-4');icon.append(arrow);
   latestAction.append(icon);latestSlot.append(latestAction);
-  latestAction.addEventListener('click',()=>{area.scrollTop=area.scrollHeight;area.focus({preventScroll:true});latestState(s);});
+  latestAction.addEventListener('click',()=>{
+   area.scrollTop=area.scrollHeight;
+   area.focus({preventScroll:true});
+   const last=s.railEntries?.at(-1);
+   s.railJump=last?{key:last.key,top:area.scrollTop}:null;
+   syncTurnRail(s);
+   latestState(s);
+  });
   area.addEventListener('scroll',()=>latestState(s),{passive:true});
 
   const reading=el('div',null,'bp-chat-reading');
@@ -809,6 +816,7 @@ window.MakeAIResearch=function(){
     box.scrollTop+=target.getBoundingClientRect().top-box.getBoundingClientRect().top-12;
     s.railJump={key,top:box.scrollTop};
     s.turnRail.setActive(key);
+    latestState(s);
     target.focus({preventScroll:true});
    },
   });

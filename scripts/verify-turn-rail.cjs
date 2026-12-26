@@ -15,7 +15,7 @@ const server=createServer((req,res)=>{
  if(req.method!=='GET'){res.writeHead(405).end();return;}
  if(path==='/'){
   res.setHeader('content-type','text/html; charset=utf-8');
-  return res.end('<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'+
+  return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'+
     files.filter(f=>f.endsWith('.css')).map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')+
     '<style>body{margin:0}#body{height:calc(100vh - 40px);overflow:auto;padding:8px;box-sizing:border-box}@media(min-width:841px){body{padding-left:216px}}body:has(meta[name=compact-fixture]){max-width:390px;margin-inline:auto}</style>'+
     '<body>'+(url.searchParams.has('compact')?'<meta name="compact-fixture">':'')+'<button id="hist">历史对话</button><main id="body"><div class="bp-chat-workspace"></div></main>'+
@@ -27,7 +27,7 @@ const server=createServer((req,res)=>{
  }
  if(path==='/run.js'){
   res.setHeader('content-type','text/javascript; charset=utf-8');
-  return res.end(`window.BPDisplay={tr:(a,b)=>a,time:x=>x};
+  return res.end(`window.addEventListener('error',e=>{document.documentElement.dataset.result='FAIL: '+e.message+' at '+e.lineno;});window.BPDisplay={tr:(a,b)=>a,time:x=>x};
 const host=document.querySelector('.bp-chat-workspace'),app=MakeAIResearch(),h=document.querySelector('#hist');
 app.mount(host);
 const q=s=>document.querySelector(s);
