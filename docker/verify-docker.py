@@ -1,4 +1,5 @@
 """Exercise the published port and a disposable SQLite volume on the local Docker engine."""
+import argparse
 from http.client import HTTPConnection
 import json
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
 
@@ -18,13 +20,15 @@ def require(condition, message):
 
 
 def exercise(port, recreate, read_operational):
-    def request(path, *, body=None, headers=None, status=200):
+    def request(path, *, body=None, headers=None, status=200, redirect=None):
         con = HTTPConnection("127.0.0.1", port, timeout=5)
         try:
             payload = json.dumps(body).encode() if body is not None else None
             con.request("POST" if payload is not None else "GET", path, payload, headers or {})
             response = con.getresponse()
             raw = response.read()
+            if redirect is not None:
+                require(response.getheader("Location") == redirect, "incorrect legacy studio redirect")
             require(response.status == status, f"{path}: expected {status}, got {response.status}")
             trace_id = response.getheader("X-Request-ID", "")
             require(bool(re.fullmatch(r"[a-f0-9]{32}", trace_id)), "missing local request correlation")
@@ -45,9 +49,16 @@ def exercise(port, recreate, read_operational):
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
                  "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
                  "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css", "model-settings.js", "model-settings.css", "hithink-ledger.js", "display-preferences.js",
-                 "factor-pool.js", "research-studio.html", "research-studio.js", "research-studio.css", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
+                 "factor-pool.js", "research-document.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
-    for path in ("/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
+    request("/workbench/research-studio.html", status=302, redirect="/workbench/")
+    draft = "a" * 32
+    request("/workbench/research-studio.html?draft=" + draft, status=302, redirect="/workbench/?research_draft=" + draft)
+    request("/workbench/research-studio.html?draft=invalid", status=302, redirect="/workbench/")
+    request("/workbench/research-studio.html?draft=" + draft + "&draft=" + draft, status=302, redirect="/workbench/")
+    request("/workbench/research-studio.html?draft=" + draft + "&draft=", status=302, redirect="/workbench/")
+    request("/workbench/research-studio.html?" + "&".join("q%d=x" % i for i in range(9)), status=302, redirect="/workbench/")
+    for path in ("/workbench/research-studio.js", "/workbench/research-studio.css", "/app.js", "/workbench/preview.js", "/workbench/pro-tools.js", "/workbench/research-local.js",
                  "/workbench/session.js", "/.git/config"):
         request(path, status=404)
     for path in ("/api/v1/instruments", "/api/v1/snapshots/demo", "/api/v1/research-runs",
@@ -145,6 +156,11 @@ def exercise(port, recreate, read_operational):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", help="Reuse an exact locally built image ID (sha256:...), with a fresh test volume")
+    image = parser.parse_args().image
+    if image:
+        require(bool(re.fullmatch(r"sha256:[a-f0-9]{64}", image)), "provide an exact local image ID")
     # Do not let an inherited remote engine or builder receive the local build.
     for override in ("DOCKER_HOST", "BUILDX_BUILDER", "BUILDKIT_HOST"):
         require(not os.getenv(override), f"unset {override} and select a local Docker context first")
@@ -158,11 +174,15 @@ def main():
         port = sock.getsockname()[1]
     project = "bpcheck-" + uuid4().hex[:12]
     print(f"Local Docker verification: {project} on 127.0.0.1:{port}", flush=True)
-    env = dict(os.environ, BP_PORT=str(port), BP_OPERATIONAL_LOGS="1", COMPOSE_DISABLE_ENV_FILE="1")
+    env = dict(os.environ, BP_PORT=str(port), BP_OPERATIONAL_LOGS="1", COMPOSE_DISABLE_ENV_FILE="1",
+               BP_ENABLE_PUBLIC_ASHARE_STANDBY="0", BP_SEC_USER_AGENT="")
+
+    docker = ["docker", "--context", context]
+    extra_files = []
 
     def compose(*args, capture=False):
         return subprocess.run(
-            ["docker", "--context", context, "compose", "-f", "docker/compose.yaml", "-p", project, *args],
+            [*docker, "compose", "-f", "docker/compose.yaml", *extra_files, "-p", project, *args],
             cwd=ROOT, env=env, check=True, text=True, stdout=subprocess.PIPE if capture else None
         ).stdout
 
@@ -187,13 +207,29 @@ print(json.dumps([json.loads(line) for f in files for line in f.read_text().spli
 """
         return json.loads(compose("exec", "-T", "workspace", "python", "-B", "-c", query, capture=True))
 
-    try:
-        compose("build", "--builder", "default")
-        start("--no-build")
-        exercise(port, lambda: start("--no-build", "--force-recreate"), read_operational)
-    finally:
-        # Only this invocation's randomly named Compose project and test volume.
-        compose("down", "--volumes", "--rmi", "local")
+    with TemporaryDirectory(prefix=project) as temp:
+        tag = project + ":verify"
+        tagged = False
+        try:
+            if image:
+                actual = subprocess.check_output([*docker, "image", "inspect", image, "--format", "{{.Id}}"], text=True).strip()
+                require(actual == image, "exact local image unavailable")
+                subprocess.run([*docker, "image", "tag", image, tag], check=True)
+                tagged = True
+                override = Path(temp) / "image.yaml"
+                override.write_text("services:\n  workspace:\n    image: " + tag + "\n", encoding="utf-8")
+                extra_files.extend(["-f", str(override)])
+            else:
+                compose("build", "--builder", "default")
+            start("--no-build", "--pull", "never")
+            exercise(port, lambda: start("--no-build", "--pull", "never", "--force-recreate"), read_operational)
+        finally:
+            # Only the randomly named project, disposable volumes and optional temporary image tag.
+            try:
+                compose("down", "--volumes", *([] if image else ["--rmi", "local"]))
+            finally:
+                if tagged:
+                    subprocess.run([*docker, "image", "rm", tag], check=True)
     print("PASS: real-only desktop routes, explicit disconnected sources, session-only settings, loopback and sanitized operational logs after recreation")
 
 

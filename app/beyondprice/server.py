@@ -1082,14 +1082,12 @@ def make_handler(
 
         def _static(self, path, head):
             if desktop_only and path == "/workbench/research-studio.html":
-                draft = parse_qs(urlsplit(self.path).query, max_num_fields=8).get("draft", [])
+                try:
+                    draft = parse_qs(urlsplit(self.path).query, max_num_fields=8, keep_blank_values=True).get("draft", [])
+                except ValueError:
+                    draft = []
                 query = "?research_draft=" + draft[0] if len(draft) == 1 and re.fullmatch(r"[0-9a-f]{32}", draft[0]) else ""
-                self._op_status = 302
-                self.send_response(302)
-                self.send_header("Location", "/workbench/" + query)
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                self._reply(302, "text/plain; charset=utf-8", b"", head=head, location="/workbench/" + query)
                 return
             if desktop_only:
                 if path in {"/", "/index.html", "/research", "/workbench", "/workbench/", "/workbench/index.html"}:
@@ -1246,10 +1244,12 @@ def make_handler(
             data = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
             self._reply(status, "application/json; charset=utf-8", data, head=self.command == "HEAD")
 
-        def _reply(self, status, content_type, data, head=False):
+        def _reply(self, status, content_type, data, head=False, *, location=None):
             self._op_status = status
             self.send_response(status)
             self.send_header("X-Request-ID", self.request_id)
+            if location is not None:
+                self.send_header("Location", location)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")

@@ -116,6 +116,24 @@ class Cases(unittest.TestCase):
                        "model":"fixture-model","credential":"none","api_key":""},path="/api/v1/models/settings")
         return data["last_saved_id"]
 
+    def test_legacy_page_redirect_preserves_request_correlation(self):
+        draft = "a" * 32
+        queries = [("", "/workbench/"), ("?draft=" + draft, "/workbench/?research_draft=" + draft),
+                   ("?draft=invalid", "/workbench/"), ("?draft=" + draft + "&draft=" + draft, "/workbench/"),
+                   ("?draft=" + draft + "&draft=", "/workbench/"),
+                   ("?" + "&".join("q%d=x" % i for i in range(9)), "/workbench/")]
+        for query, location in queries:
+            for method in ("GET", "HEAD"):
+                with Connection(self.port) as conn:
+                    conn.request(method, "/workbench/research-studio.html" + query)
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 302)
+                    self.assertEqual(response.getheader("Location"), location)
+                    self.assertRegex(response.getheader("X-Request-ID"), r"^[a-f0-9]{32}$")
+                    self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                    self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+                    self.assertEqual(response.read(), b"")
+
     def test_boundary_and_example(self):
         self.req({"action":"example","industry":"consumer"},403,desktop=False)
         self.req({"action":"example","industry":"consumer"},403,origin=False)
