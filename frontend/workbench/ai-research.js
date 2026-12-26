@@ -78,7 +78,7 @@ window.MakeAIResearch=function(){
   return profilePending;
  }
  function evidenceLinks(e){
-  if(['issuer_observation','public_macro'].includes(e.kind)&&typeof e.url==='string'){
+  if(['issuer_observation','public_macro','filed_fact','sec_filing_index'].includes(e.kind)&&typeof e.url==='string'){
    try{
     const url=new URL(e.url);
     if(url.protocol==='https:'&&!url.username&&!url.password&&!url.port){
@@ -142,6 +142,8 @@ window.MakeAIResearch=function(){
   if(e?.name==='TimeoutError'||e?.name==='TypeError')return t('连接中断，暂不能确认模型是否收到请求。先查看历史和用量，避免重复发送。','The connection was interrupted. Check history and usage before resending; the model may already have received the request.');
   if(code&&/MODEL.*(?:NOT_CONFIGURED|INVALID|MISSING|UNAVAILABLE)|PROFILE/.test(code))return t('没有收到可用的模型回复。问题已保留，未自动重试。','No usable model reply was received. Your question was kept and was not retried.');
   if(code==='AI_RESEARCH_INVALID_RESULT')return t('模型返回了内容，但未通过本机报告校验。结果未保存，建议先核对用量。','The model returned content, but the report failed local validation. It was not saved; check usage before resending.');
+  if(code==='AI_RESEARCH_DRAFT_SCOPE')return t('提问标的与选中的资料不一致。请切换或取消引用资料。','The question and selected sources are for different companies. Change or clear the selection.');
+  if(code==='AI_RESEARCH_SEC_REQUIRED')return t('该美股目前缺 SEC 在线身份或可用原始披露资料。可先从「研报资料」选择已准备的公司资料。','This US issuer needs SEC access configuration or a saved filing snapshot.');
   if(code&&/EVIDENCE|NO_DATA/.test(code))return t('没有取得所需的公开依据，未生成报告。','No verifiable public evidence was available. No report was generated.');
   if(code==='AI_RESEARCH_STORAGE_FULL')return t('本机投研容量已满或被未确认任务占用，本次未调用模型。','Research storage is full or reserved by an unconfirmed request. No model was called for this request.');
   if(code&&/LIMIT|BUSY/.test(code))return t('研究暂时繁忙，请稍后再试。','Research is busy. Please try again later.');
@@ -150,12 +152,17 @@ window.MakeAIResearch=function(){
  function traceLabel(item){
   if(item==='mode:institutional_report')return t('模式 · 机构级深度研报','Mode · Institutional report');
   if(item==='planner:model')return t('规划 · 模型选择证据工具','Planner · Model selected tools');
+  if(item==='mode:tool_report')return t('模式 · 按问题取证','Mode · Question-driven research');
+  if(item==='planner:single_source')return t('规划 · 直接使用可用来源','Planner · Selected available source directly');
+  if(item==='planner:unavailable')return t('规划 · 当前无可用来源','Planner · No available data source');
   if(item==='planner:fallback')return t('规划 · 规则选择证据工具','Planner · Rule fallback');
   if(item==='ledger:replan')return t('复核 · 进度账本触发第二轮补查','Ledger · Round-2 follow-up triggered');
   if(item==='ledger:fallback_gap')return t('复核 · 规则补查关键缺口','Ledger · Gap follow-up triggered');
   if(item==='ledger:sufficient')return t('复核 · 无进一步补查','No further lookups');
   const [tool,symbol,state]=item.split(':');
   const actions={
+   issuer_reference:['发行方披露快照','Issuer filing snapshot'],public_macro:['官方宏观观察','Official macro observations'],
+   sec_financials:['SEC 合并财务','SEC financial statements'],sec_filings:['SEC 公告索引','SEC filing index'],
    a_quote:['A 股报价','A-share quote'],a_daily:['A 股日线','A-share daily bars'],
    a_valuation:['估值快照','Valuation snapshot'],a_minute:['1分钟分时','1-min intraday'],
    a_money_flow:['主力资金流','Money flow'],a_dividend:['分红送转','Dividend history'],
@@ -169,8 +176,9 @@ window.MakeAIResearch=function(){
   };
   const statuses={ok:['已取得证据','Evidence found'],mismatch:['存在偏差','Mismatch detected'],unavailable:['来源暂不可用','Source unavailable'],no_evidence:['没有可用证据','No usable evidence'],budget:['已达查询上限','Query budget reached'],provider_unavailable:['来源暂不可用','Source unavailable']};
   if(!actions[tool]||!statuses[state])return '';
-  if(symbol==='GLOBAL'&&tool==='macro_context'||symbol==='CN_A_INDEX'&&tool==='index_snapshot'||symbol==='CN_A'&&tool==='sector_strength')return [t(...actions[tool]),t(...statuses[state])].join(' · ');
-  return ticker.test(symbol??'')?[symbol,t(...actions[tool]),t(...statuses[state])].join(' · '):'';
+  if(symbol==='GLOBAL'&&['macro_context','public_macro'].includes(tool)||symbol==='CN_A_INDEX'&&tool==='index_snapshot'||symbol==='CN_A'&&tool==='sector_strength')return [t(...actions[tool]),t(...statuses[state])].join(' · ');
+  const structuredTool=['issuer_reference','sec_financials','sec_filings','public_macro'].includes(tool);
+  return ticker.test(symbol??'')||structuredTool&&/^[A-Z][A-Z0-9.-]{0,12}$/.test(symbol??'')?[symbol,t(...actions[tool]),t(...statuses[state])].join(' · '):'';
  }
  const savedTime=row=>typeof row.review_saved_at==='string'&&Number.isFinite(Date.parse(row.review_saved_at))?row.review_saved_at:null;
  function updateReviewButton(button,s,row){
@@ -670,11 +678,11 @@ window.MakeAIResearch=function(){
   if(qm?.studio_review?.status&&qm.studio_review.status!=='reviewable'){
    reportBody.append(el('p',t('研报审核发现缺项，请核对章节与引用后使用。','Review found gaps. Check the report sections and citations.'),'bp-report-notes'));
   }
-  const packNode=qm?.studio_id?renderSavedModel(row.evidence):renderAnalystPack(row.analyst_pack);
+  const packNode=qm?.studio_subject?renderSavedModel(row.evidence):renderAnalystPack(row.analyst_pack);
   if(packNode)reportBody.append(packNode);
   const answer=el('div',null,'bp-research-answer');
   const factsById=new Map();
-  for(const fact of row.evidence.slice(0,qm?.studio_id?100:20)){
+  for(const fact of row.evidence.slice(0,isDeep?100:20)){
    if(fact&&/^E[0-9]{1,3}$/.test(fact.id)&&typeof fact.label==='string'&&!factsById.has(fact.id))factsById.set(fact.id,fact);
   }
   const cited=new Set(),targets=new Map();
@@ -983,7 +991,7 @@ window.MakeAIResearch=function(){
    for(const n of [1024,2048,4096,8192,16384,32768,65536,131072,262144,1048576])if(limit===null||n<limit)s.contextPicker.append(new Option((limit?t('上下文 ','Context '):t('输入预算 ','Context budget '))+tokenText(n),String(n)));
   }
   const output=Math.min(s.modePicker.value==='report'?8192:4096,Number.isSafeInteger(p?.max_output_tokens)&&p.max_output_tokens>0?p.max_output_tokens:262144);
-  s.contextNote.textContent=p?t('正文输出上限：','Final answer output cap: ')+tokenText(output)+t(' 词元，按输入剩余范围缩减；模型配置的上下文上限：',' tokens, reduced for input; configured model context maximum: ')+tokenText(limit)+t('。工具规划可能另有用量；实际词元由服务商报告。','. Tool planning may use additional tokens; actual counts come from the provider.'):'';
+  s.contextNote.textContent=p?t('正文输出上限：','Final answer output cap: ')+tokenText(output)+t(' 词元，按输入剩余范围缩减；模型配置的上下文上限：',' tokens, reduced for input; configured model context maximum: ')+tokenText(limit)+t('. 取证规划最多一次模型调用，可产生额外用量。实际词元由服务商报告。','. Tool planning may use additional tokens; actual counts come from the provider.'):'';
  }
  function controls(s){
   const available=!!s.picker.value, loading=s.profileState==='loading', failed=s.profileState==='failed';
@@ -1190,7 +1198,10 @@ window.MakeAIResearch=function(){
    s.busy=true;question.readOnly=true;
    status.textContent=t('正在查找可用公开资料…','Checking for available public evidence…');controls(s);
    try{
-    const result=attached?null:await request(endpoint+'/intent',{question:value,hint:ticker.test(s.freeReport?.symbol??'')?s.freeReport.symbol:ticker.test(s.symbol)?s.symbol:null}).catch(()=>null);
+    const hint=reportMode==='report'&&s.freeReport?.quality_meta?.studio_subject||
+     (ticker.test(s.freeReport?.symbol??'')?s.freeReport.symbol:ticker.test(s.symbol)?s.symbol:null);
+    const result=attached?null:await request(endpoint+'/intent',{question:value,hint,
+     ...(reportMode==='report'?{report_tools:true}:{})}).catch(()=>null);
     if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||contextPicker.value!==selection||!profileCache?.profiles.some(p=>p.id===profile.id&&p.model_revision===revision&&ready(p))){
      status.textContent=t('未发送；研究范围或模型已变更。','Not sent. The research scope or model changed.');return;
     }
@@ -1198,19 +1209,21 @@ window.MakeAIResearch=function(){
     if(result?.status==='resolved'){
      try{symbols=subjects(result,result.symbol);symbol=result.symbol;}catch{/* optional evidence match is not a send requirement */}
     }
-    if(reportMode==='report'&&!attached&&(symbols.length!==1||symbol==='BTC-USDT')){
-     status.textContent=t('请明确单只 A 股，或从「研报资料」选择已准备的公司资料。本次未发送。','Specify one A-share or select a prepared company snapshot. Nothing sent.');return;
+    const automaticGlobal=reportMode==='report'&&!attached&&['us_report','macro_report'].includes(result?.status);
+    if(reportMode==='report'&&!attached&&!automaticGlobal&&(symbols.length!==1||symbol==='BTC-USDT')){
+     status.textContent=t('请明确单只 A 股、美股代码或宏观主题，也可选择已准备的研报资料。本次未发送。','Specify one A-share, US ticker or macro topic, or select prepared sources. Nothing sent.');return;
     }
     turnId=globalThis.crypto?.randomUUID?.().replaceAll('-','');
     if(!persistedId.test(turnId??'')||readPending()||!rememberTurn(turnId)){
      status.textContent=t('无法安全记录本次请求，尚未发送。','Could not safely track this request. Nothing was sent.');return;
     }
     s.pendingQuestion=value;s.previewText='';s.previewStage='evidence';s.jumpLatest=true;
-    status.textContent=attached?t('正在撰写 '+attached.draft.symbol+' 深度研报…','Writing '+attached.draft.symbol+' report…'):symbol==='GENERAL'?t('开放研究 · 交给模型分析','Open research · analyzing with model'):
+    status.textContent=attached?t('正在撰写 '+attached.draft.symbol+' 深度研报…','Writing '+attached.draft.symbol+' report…'):
+     automaticGlobal?t('正在按问题查询公开依据…','Selecting public research tools…'):symbol==='GENERAL'?t('开放研究 · 交给模型分析','Open research · analyzing with model'):
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):
      (reportMode==='report'?t('深度研报 · 最多五项取证与测算：','Full report · up to five lookups: '):t('研究范围：','Scope: '))+symbols.join(' / ');
     history(s);
-    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(attached?{research_draft_id:attached.draft_id,research_consent:true}:{}),...(persistedId.test(revision??'')?{context_limit:selection?Number(selection):null,model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
+    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(attached?{research_draft_id:attached.draft_id,research_consent:true}:reportMode==='report'?{report_tools:true}:{}),...(persistedId.test(revision??'')?{context_limit:selection?Number(selection):null,model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
      if(packet.type==='status'&&['evidence','generating'].includes(packet.stage))s.previewStage=packet.stage;
      if(packet.type==='delta'&&typeof packet.text==='string'){
       s.previewStage='generating';
@@ -1227,7 +1240,7 @@ window.MakeAIResearch=function(){
     showTurn(s,row);clearTurn(turnId);
     status.textContent=row.incomplete===true?t('已保存收到的部分，没有自动继续生成。','Saved the partial reply without automatically continuing.'):t('本次研究已保存，不构成投资建议。','This research was saved. It is not investment advice.');
    }catch(err){
-    if(turnId&&pendingId===turnId&&['AI_RESEARCH_INVALID','AI_RESEARCH_DRAFT_UNAVAILABLE','AI_RESEARCH_BUSY','AI_RESEARCH_STORAGE_FULL','AI_RESEARCH_NOT_FOUND','CROSS_ORIGIN','INVALID_BODY'].includes(err?.code)){
+    if(turnId&&pendingId===turnId&&['AI_RESEARCH_INVALID','AI_RESEARCH_DRAFT_UNAVAILABLE','AI_RESEARCH_DRAFT_SCOPE','AI_RESEARCH_BUSY','AI_RESEARCH_STORAGE_FULL','AI_RESEARCH_NOT_FOUND','CROSS_ORIGIN','INVALID_BODY'].includes(err?.code)){
      // Explicit admission rejection is not an unknown-billing transport failure.
      clearTurn(turnId);s.failedTurn={question:value,message:message(err)};
      status.textContent=t('未发起模型调用，草稿已保留。','No model call was made. Draft kept.');

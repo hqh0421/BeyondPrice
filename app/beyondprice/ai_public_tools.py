@@ -155,6 +155,44 @@ def _fallback(question, available):
     return list(dict.fromkeys(compatible))
 
 
+_REPORT_TOPICS = (
+    (("公告", "披露", "催化", "filing"), ("a_notices", "a_events", "sec_filings", "issuer_reference")),
+    (("分部", "分业务", "业务结构", "出货", "销量", "segment"),
+     ("issuer_reference", "a_notices", "sec_filings")),
+    (("季报", "季度", "中报", "半年报", "quarter"),
+     ("a_income_quarterly", "a_cash_quarterly", "a_balance_quarterly")),
+    (("分红", "股息", "派息", "dividend"), ("a_dividend", "a_cash")),
+    (("预告", "解禁", "unlock", "catalyst"), ("a_events", "a_notices")),
+    (("估值", "市盈率", "市净率", "市值", "贵不贵", "valuation"), ("a_valuation", "a_income", "a_balance")),
+    (("现金", "回款", "盈利质量", "cash flow", "cash conversion"), ("a_cash", "a_income", "a_balance", "sec_financials", "issuer_reference")),
+    (("盈利", "营收", "利润", "收入", "revenue", "earnings"), ("a_income", "a_cash", "sec_financials", "issuer_reference")),
+    (("走势", "波动", "趋势", "回撤", "trend", "volatility"), ("a_daily", "a_quote")),
+    (("行业板块", "板块涨跌", "领涨", "sector performance"), ("a_sectors",)),
+    (("利率", "汇率", "通胀", "宏观", "失业率", "inflation", "interest rate", "exchange rate"), ("public_macro",)),
+)
+
+
+def report_requested_tools(question, available):
+    """Preserve direct questions when a model overlooks the relevant evidence."""
+    folded = question.casefold()
+    lanes = [[action for action in tools if action in available]
+             for phrases, tools in _REPORT_TOPICS if any(phrase in folded for phrase in phrases)]
+    return list(dict.fromkeys(actions[0] for actions in lanes if actions))
+
+
+def plan_report_tools(question, symbols, available, models, profile, call_id_factory, **scope):
+    if not available:
+        return [], "planner:unavailable"
+    if len(available) <= 1:
+        return list(available), "planner:single_source"
+    suggested, method = _plan(question, symbols, available, models, profile, call_id_factory, **scope)
+    explicit = report_requested_tools(question, available)
+    # A model can rank supporting tools. Explicit user needs take priority
+    # and no result may add an ID outside the provider-scoped catalogue.
+    supporting = _fallback(question, available)
+    return list(dict.fromkeys([*explicit, *suggested, *supporting])), method
+
+
 def _financial_tools(asks):
     if asks("估值", "性价比", "财报", "年报", "三表", "财务", "基本面", "valuation", "financial", "fundamental"):
         return ["a_income", "a_cash", "a_balance"]

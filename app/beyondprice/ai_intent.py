@@ -122,3 +122,55 @@ def resolve_intent(question, hint, lookup):
     primary = next(iter(found.values()))
     return {"status": "resolved", "intent": "market", **primary,
             "symbols": list(found), "candidates": list(found.values())}
+
+
+_EXPLICIT_US = re.compile(
+    r"(?<![A-Z0-9])(?:\$|(?:NASDAQ|NYSE|AMEX|US)\s*[:：]\s*|美股\s+)"
+    r"([A-Z][A-Z0-9]{0,7}(?:[.-][A-Z0-9]{1,4})?)(?![A-Z0-9.-])"
+)
+_US_ALIASES = {
+    "英伟达": "NVDA", "NVIDIA": "NVDA", "苹果公司": "AAPL", "微软": "MSFT",
+    "特斯拉": "TSLA", "亚马逊": "AMZN", "博通": "AVGO",
+}
+_US_CODES = frozenset(_US_ALIASES.values()) | {"AMD", "GOOG", "GOOGL", "META", "AVGO", "BRK.B"}
+_US_CODE = re.compile(r"(?<![A-Z0-9.-])(" + "|".join(map(re.escape, sorted(_US_CODES))) + r")(?![A-Z0-9.-])")
+_MACRO_REPORT = re.compile(r"宏观|通胀|货币政策|美国就业|美债|汇率|通胀率|利率|INFLATION|YIELDS|MONETARY POLICY")
+
+
+def report_scope(question, hint=None, *, allow_macro=True):
+    """Resolve explicitly named US instruments and unscoped macro research."""
+    if not isinstance(question, str) or not question.strip() or len(question) > 500:
+        return None
+    text = _norm(question)
+    known = set(_EXPLICIT_US.findall(text)) | set(_US_CODE.findall(text))
+    for alias, symbol in _US_ALIASES.items():
+        if re.search(r"(?<![A-Z0-9])"+re.escape(alias)+r"(?![A-Z0-9])", text):
+            known.add(symbol)
+    if known:
+        if len(known) != 1 or _terms(text) or any(name in text for name in _A_REPORT_ALIASES):
+            return {"status": "ambiguous", "reason": "report_asset_limit"}
+        return {"status": "us_report", "symbol": known.pop()}
+    if isinstance(hint, str) and hint != "GLOBAL" and re.fullmatch(r"[A-Z][A-Z0-9]{0,7}(?:[.-][A-Z0-9]{1,4})?", hint):
+        if not _terms(text) and _CONTEXT.match(_clean(text)):
+            return {"status": "us_report", "symbol": hint}
+    if allow_macro and not _terms(text) and _MACRO_REPORT.search(text):
+        return {"status": "macro_report", "symbol": "GLOBAL"}
+    return None
+
+
+_A_REPORT_ALIASES = {"宁德时代": "300750.SZ", "贵州茅台": "600519.SH", "招商银行": "600036.SH"}
+
+
+def known_ashare_report(question):
+    if not isinstance(question, str):
+        return None
+    aliases = {symbol: name for name, symbol in _A_REPORT_ALIASES.items() if name in question}
+    found = {value for kind, value in _terms(_norm(question)) if kind in ("code", "btc")}
+    if len(aliases) != 1 or found:
+        return None
+    symbol, name = next(iter(aliases.items()))
+    if _SPLIT.search(question) and len([part for part in _SPLIT.split(question)
+                                      if _name(part, True)]) > 1:
+        return None
+    return {"status": "resolved", "intent": "market", "symbol": symbol, "name": name,
+            "symbols": [symbol], "candidates": [{"symbol": symbol, "name": name}]}

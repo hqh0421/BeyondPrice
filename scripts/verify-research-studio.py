@@ -66,6 +66,8 @@ class Cases(unittest.TestCase):
                 ev=msg.get("evidence",[])
                 citation=f" [{ev[0]['id']}]" if ev else ""
                 answer="\n\n".join("# "+heading+"\n\n"+"Synthetic mock report"+citation for heading in _SECTIONS)
+                if "tool_ids" in req["messages"][0]["content"] and hasattr(owner, "planned_tools"):
+                    answer = json.dumps({"tool_ids": owner.planned_tools})
                 if req.get("stream"):
                     frames = [
                         {"choices":[{"index":0,"delta":{"content":answer},"finish_reason":"stop"}]},
@@ -300,6 +302,58 @@ class Cases(unittest.TestCase):
         self.assertTrue(self.calls[0]["stream"])
         self.assertEqual(send({**request,"research_consent":True})[-1]["item"]["id"],turn)
         self.assertEqual(len(self.calls),1)
+
+    def test_report_agent_calls_question_tools_and_replays_without_dispatch(self):
+        self.planned_tools = ["a_events"]
+        profile = self.profile()
+        calls = []
+        def query(action, symbol):
+            calls.append((action, symbol))
+            return {"synthetic": False, "source": "Eastmoney", "instrument_id": symbol, "market": "CN_A",
+                    "kind": "dividend", "items": [{"report_date": "2025-12-31", "cash_per_10_shares_cny":"1.25"}]} if action == "a_dividend" else {}
+        self.assertEqual(self.req({"question":"宁德时代分红","hint":None,"report_tools":True},
+                                  path="/api/v1/ai-research/intent")["symbol"],"300750.SZ")
+        request = {"symbol":"300750.SZ","symbols":["300750.SZ"],"mode":"report","report_tools":True,
+                   "question":"比较宁德时代分红和现金流", "turn_id":uuid4().hex, "profile_id":profile}
+        with patch("beyondprice.live.LiveSources.status",return_value={"hithink_market":False,"public_ashare_standby":True}), \
+                patch("beyondprice.live.LiveSources.query",side_effect=query):
+            result=self.req(request,path="/api/v1/ai-research")
+            again=self.req(request,path="/api/v1/ai-research")
+        self.assertEqual(calls[0],("a_dividend","300750.SZ"))
+        self.assertIn(("a_cash","300750.SZ"),calls)
+        self.assertIn(("a_events","300750.SZ"),calls)
+        self.assertLessEqual(len(calls),5)
+        self.assertEqual(len(calls),len(set(calls)))
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(result["item"]["id"],again["item"]["id"])
+        self.assertIn("planner:model",result["item"]["tool_trace"])
+        prompt = json.loads(self.calls[-1]["messages"][-1]["content"])
+        self.assertTrue(any(e["kind"] == "dividend_history" for e in prompt["evidence"]))
+        self.assertIn("a_dividend:300750.SZ:ok",prompt["tool_trace"])
+
+    def test_us_reference_and_macro_tool_agent(self):
+        self.planned_tools = ["issuer_reference", "public_macro"]
+        profile = self.profile()
+        draft = {**manual(),"symbol":"NVDA","currency":"USD","industry":"semiconductor"}
+        p=self.req({"action":"evaluate","draft":draft})
+        fact={"label":"公开数据模拟","value":"42","unit":"USD","period":"FY2024","published_on":"2025-04-01",
+              "url":"https://www.sec.gov/Archives/test/"}
+        p=self.req({"action":"company_observations","symbol":"NVDA","draft_id":p["draft_id"],"observations":[fact]})
+        question="英伟达现金流和美国利率有何关系"
+        self.assertEqual(self.req({"question":question,"hint":None,"report_tools":True},path="/api/v1/ai-research/intent")["symbol"],"NVDA")
+        self.assertEqual(self.req({"question":"英伟达和宁德时代比较","hint":None,"report_tools":True},path="/api/v1/ai-research/intent")["status"],"ambiguous")
+        request={"symbol":"GENERAL","symbols":[],"mode":"report","report_tools":True,
+                 "question":question, "turn_id":uuid4().hex,"profile_id":profile}
+        macro=dict(kind="observation",label="利率模拟",value="3.5",unit="p",source="fixture",
+                   as_of="2026-11-01",url="https://www.bls.gov/")
+        with patch.dict(os.environ,{"BP_RESEARCH_PUBLIC_REFERENCE_IDS":p["draft_id"]}), \
+             patch("beyondprice.data.research_sources.ResearchSources.macro",return_value={"evidence":[macro],"warnings":[]}):
+            reply=self.req(request,path="/api/v1/ai-research")["item"]
+        self.assertEqual(reply["quality_meta"]["studio_subject"],"NVDA")
+        self.assertEqual({e["kind"] for e in reply["evidence"]},{"issuer_observation","public_macro"})
+        self.assertIn("public_macro:NVDA:ok",reply["tool_trace"])
+        self.assertEqual(len(self.calls),2)
+        self.assertNotIn("PRIVATE-LOCAL-SOURCE-NOTE",json.dumps(self.calls[-1]))
 
     def test_collision_with_nonstudio_turn_never_visible(self):
         p=self.req({"action":"evaluate","draft":manual()})

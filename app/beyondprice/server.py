@@ -41,7 +41,7 @@ from .credential_vault import VaultError
 from .ai_research import AiResearch, ResearchProblem
 from .factor_pool import FactorPool, FactorError
 from .research_studio import ResearchStudio, StudioError
-from .ai_intent import resolve_intent
+from .ai_intent import known_ashare_report, report_scope, resolve_intent
 from .ai_attachments import AiAttachments, MAX_BODY as ATTACHMENT_BODY
 from .local_voice import LocalVoice, VoiceError, MAX_WAV_BYTES
 from .local_voice_stream import OnlineVoice, STREAM_MAX_CHUNK_BYTES
@@ -559,11 +559,26 @@ def make_handler(
                     raise Problem(408, "INVALID_BODY", "读取请求超时。") from None
                 finally:
                     self.connection.settimeout(timeout)
-                if (data.keys() != {"question", "hint"} or not isinstance(data["question"], str)
-                        or not 0 < len(data["question"]) <= 500
-                        or (data["hint"] is not None and not isinstance(data["hint"], str))):
+                if (not {"question", "hint"} <= data.keys() <= {"question", "hint", "report_tools"}
+                        or not isinstance(data["question"], str) or not 0 < len(data["question"]) <= 500
+                        or (data["hint"] is not None and not isinstance(data["hint"], str))
+                        or type(data.get("report_tools", False)) is not bool):
                     raise Problem(422, "AI_RESEARCH_INVALID", "研究问题格式不正确。")
-                return 200, resolve_intent(data["question"], data["hint"], live.search_stocks)
+                if data.get("report_tools"):
+                    usa = report_scope(data["question"], data["hint"], allow_macro=False)
+                    if usa is not None:
+                        if usa["status"] == "us_report" and known_ashare_report(data["question"]):
+                            return 200, {"status": "ambiguous", "reason": "report_asset_limit"}
+                        return 200, usa
+                    known = known_ashare_report(data["question"])
+                    if known is not None:
+                        return 200, known
+                resolved = resolve_intent(data["question"], data["hint"], live.search_stocks)
+                if data.get("report_tools") and resolved.get("status") == "unresolved":
+                    macro = report_scope(data["question"], data["hint"])
+                    if macro is not None:
+                        return 200, macro
+                return 200, resolved
             if tail == ["ai-research", "review"] and desktop_only:
                 if method != "POST" or qs:
                     raise Problem(422, "AI_RESEARCH_INVALID", "只支持更新本机复盘保存状态。")
@@ -1123,7 +1138,28 @@ def make_handler(
 
         def _run_research(self, request, *, stream=None):
             if "research_draft_id" not in request and "research_consent" not in request:
-                return ai_research.run(request, stream=stream)
+                if request.get("report_tools") is not True or request.get("mode") != "report":
+                    return ai_research.run(request, stream=stream)
+                symbol = request.get("symbol")
+                if symbol == "GENERAL":
+                    hint = None
+                    parent = request.get("parent_id")
+                    if isinstance(parent, str) and re.fullmatch(r"[0-9a-f]{32}", parent):
+                        item = ai_research.turn_status(parent).get("item") or {}
+                        hint = item.get("quality_meta", {}).get("studio_subject")
+                    resolved = report_scope(request.get("question"), hint)
+                    if (not resolved or resolved["status"] not in ("us_report", "macro_report")
+                            or known_ashare_report(request.get("question"))):
+                        raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+                    params = {key: value for key, value in request.items() if key != "report_tools"}
+                    context = studio.automatic_context(resolved["status"], resolved["symbol"], params["question"])
+                    return ai_research.run(params, stream=stream, studio=context)
+                extras = {"public_macro": ("官方宏观观察，仅作研究背景", studio.macro_observations)}
+                if isinstance(symbol, str) and re.fullmatch(r"[0-9]{6}\.(?:SH|SZ)", symbol):
+                    reference = studio.public_reference(symbol)
+                    if reference:
+                        extras["issuer_reference"] = ("同标的公开披露校录数据，带原文和披露时间", lambda: reference)
+                return ai_research.run(request, stream=stream, report_extras=extras)
             params = dict(request)
             now = params.pop("research_draft_id", None)
             consent = params.pop("research_consent", None)
@@ -1135,6 +1171,13 @@ def make_handler(
                 _, context = studio.research_context(now, consent)
             except StudioError as exc:
                 raise ResearchProblem(exc.status, "AI_RESEARCH_DRAFT_UNAVAILABLE") from None
+            question = params.get("question")
+            if isinstance(question, str):
+                target = report_scope(question, allow_macro=False) or known_ashare_report(question)
+                named = set(re.findall(r"(?<![A-Z0-9])\d{6}\.(?:SH|SZ)(?![A-Z0-9])", question.upper()))
+                if (target and (target.get("status") == "ambiguous" or target.get("symbol") != context["symbol"])
+                        or named - {context["symbol"]}):
+                    raise ResearchProblem(422, "AI_RESEARCH_DRAFT_SCOPE")
             return ai_research.run(params, stream=stream, studio=context)
 
         def _stream_research(self, request):

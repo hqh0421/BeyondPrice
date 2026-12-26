@@ -38,3 +38,8 @@ python docker/verify-docker.py
 需要替换容器时，**保留同一个 Compose 项目名、已有叠加层、端口和原数据卷**。基础项目名仍为 `beyondprice`，原 `beyondprice_research` 和 `beyondprice_operational_logs` 可复用；加密主密钥仍使用原专用卷。先保存旧镜像标签，核对卷挂载并运行 `config --quiet`，在只会话凭据无需保留时再重建。语音版按语音文档先构建语音镜像，再用 `up --no-build`，避免基础镜像覆盖语音版。失败时切回旧镜像并用同一组叠加配置与原卷重新启动。不要执行 `down -v`，也不要为迁移重新生成主密钥。
 
 磁盘预算和运行开销见[部署资源与实测](deployment-resources.md)。
+
+
+### 深度研报取证来源
+
+`BP_SEC_USER_AGENT` 用于 SEC 自动查询，值为获授权的组织或个人标识与有效联系邮箱。未设时不自动查询 SEC。可用 `BP_RESEARCH_PUBLIC_REFERENCE_IDS` 为指定本机实例登记已核对并可用于报告的公开披露快照，只从同标的读取已保存的公开观察。默认不登记。A 股公开备源仍由原部署开关和应用设置决定。入口、计划次数及缺项见[AI 投研](ai-research.md)。

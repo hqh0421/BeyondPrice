@@ -743,6 +743,10 @@ class ResearchSources:
         self._cache_size = 0
         self._pending = {}
 
+    @property
+    def sec_enabled(self):
+        return bool(self._sec_agent)
+
     def _cache_response(self, url, response, ttl):
         previous = self._cache.pop(url, None)
         if previous:

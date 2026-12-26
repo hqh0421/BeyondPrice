@@ -698,6 +698,98 @@ class ResearchStudio:
                 raise StudioError("请先在行情来源启用 A 股公开备源。", 409) from None
             raise StudioError("公开资料设置发生变化或读取失败，请重新发起。", 409) from None
 
+    def public_reference(self, symbol):
+        """Only reference snapshots configured by the operator may be used without selection."""
+        ids = [item.strip() for item in os.getenv("BP_RESEARCH_PUBLIC_REFERENCE_IDS", "").split(",")][:12]
+        evidence = []
+        for ident in ids:
+            if not _ID.fullmatch(ident):
+                continue
+            try:
+                pack, _ = self._load(ident)
+            except (StudioError, sqlite3.Error):
+                continue
+            if pack["draft"]["symbol"] != symbol or pack["draft"].get("synthetic") is True:
+                continue
+            evidence.extend({**item, "symbol": symbol} for item in _model_evidence(pack)
+                            if item.get("kind") == "issuer_observation")
+            break
+        return evidence[:18]
+
+    def macro_observations(self):
+        result = self.sources.macro()
+        return [_ev(item["source"], item["label"], item["value"], as_of=item["as_of"],
+                    url=item["url"], unit=item["unit"], period=item.get("period"), kind="public_macro",
+                    symbol="GLOBAL")
+                for item in result["evidence"] if item.get("kind") == "observation"][:10]
+
+    def american_tools(self, symbol):
+        """Offer one SEC batch with separate factual and filing projections."""
+        available = {}
+        reference = self.public_reference(symbol)
+        if reference:
+            available["issuer_reference"] = ("指定公开公司披露的人工校录数字，含原文定位与历史披露日", lambda: reference)
+        if self.sources.sec_enabled:
+            result = None
+
+            def read_sec():
+                nonlocal result
+                if result is None:
+                    result = self.sources.us_company(symbol)
+                return result
+
+            def financials():
+                values = read_sec()["evidence"]
+                recent = {}
+                # Keep the latest consensually filed annual rows first.
+                for fact in values:
+                    recent.setdefault(fact.get("period_end"), []).append(fact)
+                return [{**fact, "symbol": symbol} for key in sorted(filter(None, recent), reverse=True)[:3]
+                        for fact in recent[key]][:25]
+
+            def filings():
+                return [_ev(item["source"], item["title"], item["form"], as_of=item["as_of"],
+                            url=item["url"], kind="sec_filing_index", symbol=symbol)
+                        for item in read_sec()["filings"][:8]]
+
+            available.update(sec_financials=("SEC 年度合并财务，保留币种、报告期及版本；无实时价格", financials),
+                             sec_filings=("SEC 监管披露索引，不含原文正文", filings))
+        if available:
+            available["public_macro"] = ("官方公开宏观观察，仅作背景", self.macro_observations)
+        return available
+
+    def automatic_context(self, market, symbol, question):
+        from .ai_public_tools import plan_report_tools
+        available = ({"public_macro": ("官方公开宏观与利率观察", self.macro_observations)}
+                     if market == "macro_report" else self.american_tools(symbol))
+        system = _SYSTEM
+        if market == "macro_report":
+            system = (_SYSTEM + "\n本次为宏观研报。用官方观察解释问题；公司财务、公司估值和标的情景填明不适用，"
+                      "区分观察期和发布日期，不用当前修订值重建历史。")
+        key = f"auto:{market}:{symbol}"
+
+        def collect(models, profile, call_id_factory, scope):
+            menu = {name: entry[0] for name, entry in available.items()}
+            chosen, method = plan_report_tools(question, [symbol], menu, models, profile, call_id_factory, **scope)
+            defaults = ["sec_financials", "sec_filings", "issuer_reference"]
+            order = list(dict.fromkeys([*chosen, *(name for name in defaults if name in available)]))
+            evidence, trace = [], ["mode:tool_report", method]
+            for name in order[:5]:
+                try:
+                    items = available[name][1]()
+                except (OSError, ValueError):
+                    items = []
+                trace.append(f"{name}:{symbol}:{'ok' if items else 'no_evidence'}")
+                for item in items:
+                    evidence.append({**item, "id": f"E{len(evidence)+1}"})
+            if market == "us_report" and not any(e.get("kind") != "public_macro" for e in evidence):
+                evidence = []
+            return {"evidence": evidence, "trace": trace, "system": system, "symbol": symbol,
+                    "review": _review, "origin": "本轮公开工具取证", "draft_id": None, "fingerprint": key,
+                    "missing_code": ("AI_RESEARCH_SEC_REQUIRED" if market == "us_report" and not available
+                                     else "AI_RESEARCH_NO_EVIDENCE")}
+        return {"symbol": symbol, "fingerprint": key, "system": system, "collect": collect}
+
     def research_context(self, ident, consent):
         if consent is not True:
             raise StudioError("需明确确认将本地数值及情景结果发送给所选模型。", 403)
