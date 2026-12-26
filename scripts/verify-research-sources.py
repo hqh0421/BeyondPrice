@@ -50,6 +50,40 @@ class Tests(unittest.TestCase):
             sub["filings"]["recent"][key].append(value)
         out=s.parse_sec_companyfacts("EXAMPLE",fixture(),as_of=TODAY,expected_cik=CIK,submissions=sub)
         self.assertFalse(out["history"])
+    def test_quarterly_reports_keep_single_quarter_versus_year_to_date(self):
+        report = "2025-06-30"
+        filed = "2025-07-29"
+        cutoff = date(2025, 8, 1)
+        accession = "0000012345-25-000003"
+        metadata = [
+            {"accession": accession, "form": "10-Q", "report_date": report,
+             "as_of": filed, "url": "https://www.sec.gov/Archives/edgar/data/12345/annualq.htm"},
+        ]
+        row = dict(FACT, start="2025-04-01", end=report, filed=filed, accn=accession, fp="Q2", fy=2025, form="10-Q")
+        quarter = dict(row, val=33)
+        cum = dict(row, start="2025-01-01", val=59)
+        bogus = [
+            dict(quarter, val=88, end="2025-03-31"),
+            dict(quarter, val=99, dimensions={"name": "business"}),
+            dict(quarter, val=100, filed="2025-07-28"),
+            dict(quarter, val=101, accn="0000012345-25-000010"),
+        ]
+        cash_snapshot = {k: v for k, v in dict(row, val=98).items() if k != "start"}
+        facts = {
+            "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [cum, quarter, *bogus]}},
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [dict(cum, val=8)]}},
+            "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [cash_snapshot]}},
+        }
+        out = s._quarterly_evidence(facts, metadata)
+        self.assertEqual({(e["field"], e["period_basis"], e["value"]) for e in out}, {
+            ("revenue", "standalone_quarter", "33"), ("revenue", "fiscal_ytd", "59"),
+            ("ocf", "fiscal_ytd", "8"), ("cash", "period_end_snapshot", "98"),
+        })
+        self.assertTrue(all(e["filing_date"] == filed and e["accession"] == accession for e in out))
+        metadata = [{**metadata[0], "accession": "0000012345-25-000009", "form": "10-Q/A",
+                     "as_of": cutoff.isoformat()}, *metadata]
+        self.assertEqual(s._quarterly_evidence(facts, metadata), [])
+
     def test_current_online_mock_and_cache(self):
         urls=[]
         def download(url,*args):

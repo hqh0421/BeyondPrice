@@ -33,7 +33,7 @@
 
 | 来源 | 官方依据 | 当前边界 |
 | --- | --- | --- |
-| SEC EDGAR | [API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [公平访问](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) | 年度 USD US GAAP 财务及披露链接，非全部行业标签与附注正文 |
+| SEC EDGAR | [API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [公平访问](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) | 年度和 10-Q 的 USD US GAAP 财务及披露链接，区分单季、财年累计和季度末余额。行业自定义标签与附注正文仍有限 |
 | 美国 BLS | [API FAQ](https://www.bls.gov/developers/api_faqs.htm) · [版权说明](https://www.bls.gov/opub/copyright-information.htm) | 最新官方经济序列，未注册限额，无购买 |
 | 美国财政部 | [收益率 XML](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) | 最新所选期限收益率，非自动估值结论 |
 | 世界银行 | [指标 API](https://datahelpdesk.worldbank.org/knowledgebase/articles/898581) · [数据条款](https://data.worldbank.org/summary-terms-of-use) | 最新指标，第三方数据另核许可 |

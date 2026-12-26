@@ -390,10 +390,94 @@ def _financial_evidence(history, field_facts, cutoff, cik, filings):
     return evidence, incomplete_amendment, dollar_tags
 
 
+_QUARTER_FORMS = {"10-Q", "10-Q/A"}
+_QUARTER_FIELDS = (
+    "revenue", "op_profit", "net_income", "ocf", "capex", "cash", "debt", "equity", "shares",
+)
+_PERIOD_NAMES = {
+    "standalone_quarter": "单季度",
+    "fiscal_ytd": "财年累计",
+    "period_end_snapshot": "季度末",
+}
+
+
+def _quarterly_evidence(taxonomy, filings):
+    """Read matching 10-Q facts in their reported basis. Never infer discrete cash flows."""
+    selected = {}
+    for filing in filings:  # Latest filed version first, same order as the SEC index.
+        end = filing["report_date"]
+        if filing["form"] in _QUARTER_FORMS and end:
+            selected.setdefault(end, filing)
+    selected = {item["accession"]: item for _, item in sorted(selected.items(), reverse=True)[:3]}
+    if not selected:
+        return []
+
+    candidates = defaultdict(dict)
+    for field in _QUARTER_FIELDS:
+        _, unit, duration, tags = _FIELDS[field]
+        for tag in tags:
+            concept = _mapping(taxonomy.get(tag))
+            for row in _array(_mapping(concept.get("units")).get(unit)):
+                if not isinstance(row, dict) or type(row.get("accn")) is not str:
+                    continue
+                accession = row["accn"]
+                filing = selected.get(accession)
+                if (not filing or row.get("form") != filing["form"] or row.get("end") != filing["report_date"]
+                        or row.get("filed") != filing["as_of"] or any(key in row for key in ("dimensions", "segment"))):
+                    continue
+                period, year = row.get("fp"), row.get("fy")
+                end, start = _date(row.get("end")), _date(row.get("start"))
+                if period not in ("Q1", "Q2", "Q3") or type(year) is not int or not end or abs(year-end.year) > 1:
+                    continue
+                if duration:
+                    if not start or start > end:
+                        continue
+                    days = (end-start).days + 1
+                    if 75 <= days <= 105:
+                        basis = "standalone_quarter"
+                    elif (period == "Q2" and 165 <= days <= 200) or (period == "Q3" and 250 <= days <= 300):
+                        basis = "fiscal_ytd"
+                    else:
+                        continue
+                else:
+                    if row.get("start") is not None:
+                        continue
+                    basis = "period_end_snapshot"
+                value = _decimal(row.get("val"))
+                if value is None or (field in ("capex", "debt", "cash", "shares") and value < 0):
+                    continue
+                if field == "shares" and value != value.to_integral_value():
+                    continue
+                key = accession, field, basis
+                candidates[key].setdefault(tag, set()).add((start, value, year, period))
+
+    evidence = []
+    for accession, filing in selected.items():
+        for field in _QUARTER_FIELDS:
+            label, unit, _, tags = _FIELDS[field]
+            for basis, basis_label in _PERIOD_NAMES.items():
+                possible = candidates.get((accession, field, basis), {})
+                for tag in tags:
+                    if tag not in possible:
+                        continue
+                    if len(possible[tag]) == 1:
+                        start, value, year, period = next(iter(possible[tag]))
+                        evidence.append({
+                            "label": f"FY{year} {period} {basis_label}{label}", "source": _SEC,
+                            "as_of": filing["as_of"], "value": _number_text(value), "url": filing["url"],
+                            "kind": "sec_quarterly_fact", "field": field, "unit": unit, "period_basis": basis,
+                            "fiscal_year": year, "fiscal_period": period,
+                            "period_start": start.isoformat() if start else None, "period_end": filing["report_date"],
+                            "filing_date": filing["as_of"], "accession": accession, "concept": f"us-gaap:{tag}",
+                        })
+                    break  # An ambiguous preferred tag cannot fall back to a different definition.
+    return evidence
+
+
 def _company_result(symbol):
     return {
         "symbol": symbol, "currency": "USD", "cik": None, "name": None, "history": [],
-        "evidence": [], "filings": [], "warnings": [],
+        "evidence": [], "quarterly_evidence": [], "filings": [], "warnings": [],
     }
 
 
@@ -434,6 +518,9 @@ def parse_sec_companyfacts(symbol, payload, *, as_of=None, submissions=None, exp
     for row in evidence:
         row["origin"] = "sec_live" if expected_cik is not None else "user_import_unverified"
     result["evidence"] = evidence
+    result["quarterly_evidence"] = _quarterly_evidence(taxonomy, filings)
+    for row in result["quarterly_evidence"]:
+        row["origin"] = "sec_live" if expected_cik is not None else "user_import_unverified"
     if not dollar_tags:
         result["warnings"].append("SEC Companyfacts 暂无可核对的 USD US GAAP 完整年度期间。")
     if amendment_gap:
@@ -860,7 +947,7 @@ class ResearchSources:
             summary = str(exc) if isinstance(exc, _Unavailable) else "返回格式或发行人无法核对。"
             result["warnings"].append(f"SEC Companyfacts 未取得：{summary}")
         else:
-            for row in normalized["evidence"]:
+            for row in normalized["evidence"] + normalized["quarterly_evidence"]:
                 row["retrieved_at"] = response.retrieved_at
             normalized["warnings"] = result["warnings"] + normalized["warnings"]
             normalized["name"] = normalized["name"] or result["name"]

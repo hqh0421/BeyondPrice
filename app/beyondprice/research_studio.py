@@ -741,19 +741,36 @@ class ResearchStudio:
             def financials():
                 values = read_sec()["evidence"]
                 recent = {}
-                # Keep the latest consensually filed annual rows first.
+                # Keep the latest fiscal-year evidence first.
                 for fact in values:
                     recent.setdefault(fact.get("period_end"), []).append(fact)
                 return [{**fact, "symbol": symbol} for key in sorted(filter(None, recent), reverse=True)[:3]
                         for fact in recent[key]][:25]
 
+            def quarterly():
+                by_period = {}
+                for item in read_sec()["quarterly_evidence"]:
+                    by_period.setdefault(item["accession"], []).append(item)
+                evidence = []
+                for group in list(by_period.values())[:3]:
+                    core = [item for item in group if
+                            (item["field"] in ("revenue", "op_profit", "net_income")
+                             and item["period_basis"] == "standalone_quarter")
+                            or item["field"] in ("ocf", "capex", "cash", "debt", "equity", "shares")]
+                    evidence.extend({**item, "symbol": symbol} for item in core[:9])
+                return evidence
+
             def filings():
                 return [_ev(item["source"], item["title"], item["form"], as_of=item["as_of"],
-                            url=item["url"], kind="sec_filing_index", symbol=symbol)
-                        for item in read_sec()["filings"][:8]]
+                            url=item["url"], kind="sec_filing_index", symbol=symbol,
+                            report_date=item["report_date"], accession=item["accession"])
+                        for item in read_sec()["filings"]]
 
-            available.update(sec_financials=("SEC 年度合并财务，保留币种、报告期及版本；无实时价格", financials),
-                             sec_filings=("SEC 监管披露索引，不含原文正文", filings))
+            available.update(
+                sec_financials=("SEC 年度合并财务，保留币种、报告期及版本；无实时价格", financials),
+                sec_quarterly=("SEC 10-Q 财务，区分单季度、财年累计和季度末余额", quarterly),
+                sec_filings=("SEC 监管披露索引，不含原文正文", filings),
+            )
         if available:
             available["public_macro"] = ("官方公开宏观观察，仅作背景", self.macro_observations)
         return available
@@ -766,6 +783,9 @@ class ResearchStudio:
         if market == "macro_report":
             system = (_SYSTEM + "\n本次为宏观研报。用官方观察解释问题；公司财务、公司估值和标的情景填明不适用，"
                       "区分观察期和发布日期，不用当前修订值重建历史。")
+        elif "sec_quarterly" in available:
+            system += ("\n美国 SEC 季报中的单季度、财年累计和季度末余额须按证据标签分开。"
+                       "保留财季与起止日，不将累计现金流当作单季，也不从其他期间推算未披露的季度值。")
         key = f"auto:{market}:{symbol}"
 
         def collect(models, profile, call_id_factory, scope):

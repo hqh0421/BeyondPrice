@@ -146,6 +146,8 @@ def report_scope(question, hint=None, *, allow_macro=True):
     for alias, symbol in _US_ALIASES.items():
         if re.search(r"(?<![A-Z0-9])"+re.escape(alias)+r"(?![A-Z0-9])", text):
             known.add(symbol)
+    if "苹果" in text and any(marker in text for marker in ("财报", "年报", "季报", "10-K", "10-Q", "股价", "经营现金流")):
+        known.add("AAPL")
     if known:
         if len(known) != 1 or _terms(text) or any(name in text for name in _A_REPORT_ALIASES):
             return {"status": "ambiguous", "reason": "report_asset_limit"}

@@ -78,7 +78,7 @@ window.MakeAIResearch=function(){
   return profilePending;
  }
  function evidenceLinks(e){
-  if(['issuer_observation','public_macro','filed_fact','sec_filing_index'].includes(e.kind)&&typeof e.url==='string'){
+  if(['issuer_observation','public_macro','filed_fact','sec_quarterly_fact','sec_filing_index'].includes(e.kind)&&typeof e.url==='string'){
    try{
     const url=new URL(e.url);
     if(url.protocol==='https:'&&!url.username&&!url.password&&!url.port){
@@ -162,7 +162,7 @@ window.MakeAIResearch=function(){
   const [tool,symbol,state]=item.split(':');
   const actions={
    issuer_reference:['发行方披露快照','Issuer filing snapshot'],public_macro:['官方宏观观察','Official macro observations'],
-   sec_financials:['SEC 合并财务','SEC financial statements'],sec_filings:['SEC 公告索引','SEC filing index'],
+   sec_financials:['SEC 年度合并财务','SEC annual financial statements'],sec_quarterly:['SEC 季度财务','SEC quarterly financials'],sec_filings:['SEC 公告索引','SEC filing index'],
    a_quote:['A 股报价','A-share quote'],a_daily:['A 股日线','A-share daily bars'],
    a_valuation:['估值快照','Valuation snapshot'],a_minute:['1分钟分时','1-min intraday'],
    a_money_flow:['主力资金流','Money flow'],a_dividend:['分红送转','Dividend history'],
@@ -177,7 +177,7 @@ window.MakeAIResearch=function(){
   const statuses={ok:['已取得证据','Evidence found'],mismatch:['存在偏差','Mismatch detected'],unavailable:['来源暂不可用','Source unavailable'],no_evidence:['没有可用证据','No usable evidence'],budget:['已达查询上限','Query budget reached'],provider_unavailable:['来源暂不可用','Source unavailable']};
   if(!actions[tool]||!statuses[state])return '';
   if(symbol==='GLOBAL'&&['macro_context','public_macro'].includes(tool)||symbol==='CN_A_INDEX'&&tool==='index_snapshot'||symbol==='CN_A'&&tool==='sector_strength')return [t(...actions[tool]),t(...statuses[state])].join(' · ');
-  const structuredTool=['issuer_reference','sec_financials','sec_filings','public_macro'].includes(tool);
+  const structuredTool=['issuer_reference','sec_financials','sec_quarterly','sec_filings','public_macro'].includes(tool);
   return ticker.test(symbol??'')||structuredTool&&/^[A-Z][A-Z0-9.-]{0,12}$/.test(symbol??'')?[symbol,t(...actions[tool]),t(...statuses[state])].join(' · '):'';
  }
  const savedTime=row=>typeof row.review_saved_at==='string'&&Number.isFinite(Date.parse(row.review_saved_at))?row.review_saved_at:null;
