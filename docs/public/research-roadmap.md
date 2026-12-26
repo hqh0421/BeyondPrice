@@ -27,3 +27,8 @@ A 股公告问题可从同花顺公开数据接口查询首屏公告索引，并
 | P0 · 证据 | [Perplexity 的并排核证](https://www.perplexity.ai/changelog/role-based-access-controls-api-credentials-and-brain-for-max) | 点引用在右边看快照、原文对应段落或页码，聊天保持原位置。优先发行方披露，并标清数据观察日、发布日期、口径以及更正版本；无原文就明示。 |
 | P1 · 长任务 | [QuantDinger 的研究任务卡](https://quantdinger.com/doc/architecture/COPILOT_RESEARCH.html) | 把多步研究和普通问答区分：可离开、重开恢复、看已完成步骤及用量、取消受控。取消不等于上游停止或免费；不自动补发计费请求。 |
 | P1 · 复盘交付 | 本产品特色 | 支持复制、导出含引文的研究简报，并关联原问题、保存的证据和结论版本。优先做查证和回看，不靠增加导航项来堆功能。 |
+
+
+## 研究 Agent 编排选型
+
+2026-12-26 已完成业界复核：[固定研究骨架与有界 ReAct](research-agent-architecture.md)。当前标准投研单次规划最多 5 个工具；深研有界多轮为候选方案，需同模型、冻结证据 A/B 验收后再决定默认启用。

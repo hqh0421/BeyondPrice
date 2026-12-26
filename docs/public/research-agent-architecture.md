@@ -1,0 +1,34 @@
+# 金融研究 Agent：固定研究骨架与有界 ReAct
+
+更新：2026-12-26。本页是架构调研与候选实施方案，不代表已上线能力。当前公开投研代码基线 `9396091` / `64982ad` 只有单次模型规划、规则补齐、工具执行与一次综合生成，不能声称已实现多轮 ReAct。
+
+## 参考项目与证据
+
+此前对标已覆盖数据与量化基础设施，本轮只补齐投研 Agent 编排的差异；不把产品营销等同于源码实现，不以 Star 数证明准确性。
+
+| 对标 | 可核验模式 | 适合复用的原则 |
+| --- | --- | --- |
+| [QuantDinger Copilot](https://quantdinger.com/doc/architecture/COPILOT_RESEARCH.html) / [Research Pipeline](https://www.quantdinger.com/doc/architecture/AI_RESEARCH_PIPELINE.html) | 研究任务的 ConversationGraph 按工具结果选择下一步，统一轮次与额度、检查点；研究管线有固定资产数据与就绪门槛 | 混合有界循环、固定证据要求、任务恢复；不把所有查询变成长任务 |
+| [TradingAgents](https://github.com/TauricResearch/TradingAgents) / [使用说明](https://github.com/TauricResearch/TradingAgents/blob/main/docs/usage.md) | 主 Agent 编排权益、宏观、量化、风险专业研究，预设研究技能；旧[论文](https://arxiv.org/abs/2412.20138)的多角色辩论不能代替最新实现说明 | 先分工后汇总，专业技能按需调用，不默认启动多 Agent 全家桶 |
+| [FinRobot](https://ai4finance-foundation.github.io/FinRobot/) | Lead、Data、Analysis、Modeling、Synthesis、Report 专业管线与多角色研究；财务计算由代码执行 | 固定数学与会计规则，模型负责分析表述 |
+| [OpenBB Workspace](https://docs.openbb.co/workspace/developers/ai-features/mcp-tools) / [AI SDK](https://docs.openbb.co/workspace/developers/openbb-ai-sdk) | 官方支持 MCP 工具、选择与执行、结果回传 | 标准化适配、工具级授权与证据契约；不推断其商业内核完全使用 ReAct |
+| [AlphaSense Generative Search](https://help.alpha-sense.com/hc/en-us/articles/41666587181203-Interacting-with-Generative-Search) / [Workflow Agents](https://help.alpha-sense.com/hc/en-us/articles/43235900768915-AlphaSense-Workflow-Agents) | 快速问答、复杂研究拆分并汇总、可复用工作流；内部实现未完整公开 | 按任务复杂度分级，生成与企业工作流分开 |
+| [FactSet AI for Banking](https://www.factset.com/product-blog/overviews/when-a-market-signal-lands-heres-what-factset-ai-for-banking-does) | 市场信号触发预设研究模板、数据回链、人工审核 | 高风险对外报告保留审阅与证据 |
+| [Microsoft RD-Agent](https://github.com/microsoft/RD-Agent/blob/main/docs/scens/data_copilot_fin.rst) / [Qlib PIT](https://qlib.readthedocs.io/en/latest/advanced/PIT.html) | 假设→因子实现→回测→反馈迭代；PIT 防止未来信息泄漏 | 因子研发是独立实验闭环，不能直接混入普通研报；时点规则为确定性底座 |
+
+已在 [研究数据](research-data.md)、[数据源](live-sources.md) 和 [研究路线](research-roadmap.md) 沉淀的 MarketDB、OpenBB 标准化、LEAN、Freqtrade、Qlib 等属于数据/回测基础设施；继续借鉴，不当作 Agent 编排同类。通用架构亦参考 [Anthropic Building effective agents](https://www.anthropic.com/research/building-effective-agents)：先以简单可测机制建立基线，必要时引入复杂度。
+
+## 设计建议（待开发、待验收）
+
+- 快问：已确定标的及单个事实意图直接读授权来源缓存，零额外规划。
+- 标准投研：沿用单次模型规划、有界工具选择、固定结果完整性检查与综合生成。每次最多 5 个有权限的工具。
+- 深度研报：先识别标的、时间范围、具体目标以及应有证据；获取数据后运行确定性检查，遇到关键缺口或矛盾才排入下一轮有界 ReAct。首版不突破现有总 5 工具上限，最多 3 次规划（含首轮），不是每轮 5 个。以后扩大至 8/10 须另设显式评估和预算。
+- 每轮共享累计模型调用、Token/金额、工具、时间预算，保留步骤、证据来源、失败及未取得项；重启/取消/重放语义明确。不能用模型生成的自然语言替代会计公式或金额计算。
+- SEC 年报、季报、公告三个工具共享发行人数据批次；按来源/标的/披露版本/统计期间缓存去重。单季、财年累计、时点余额区分；不对未披露现金流猜数或跨币种拼接，不把披露索引当公告正文。引用必须落回证据快照。
+- 模型配置可选轻量规划与更强综合模型，通用循环、状态恢复及预算长期优先复用千智 Harness；金融域规则与证据契约留价格之外。遵循明鉴的独立效果与安全验收边界。
+
+## 验收设计
+
+先用相同模型、冻结公开数据快照比较现有单次规划基线及混合流程，至少 20 条合成/准真实问题：AAPL/MSFT 年度、单季/累计现金流、不同财年、重述 10-K、公告与突发事件、同业、A 股披露、BTC 现货/永续边界。覆盖缺失源、矛盾证据、超时、错误工具 ID、重复重放、取消与服务重启。
+
+硬门槛：用到的数字与确定性计算一致、引用可回链、权限和时间点正确、无未授权请求/未来信息泄漏、无额外付费重试、预算不可超限。比较证据覆盖及正确率、人工复核时间、工具与模型实际次数、Token/金额中位及 P95、耗时中位及 P95；没有可证明净增益不默认开启。没有付费模型验收授权时仅 Mock，禁止实际交易。
