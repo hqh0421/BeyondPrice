@@ -854,7 +854,184 @@
     } else $('ai-model-status').textContent='';
     const pending=state.draftId&&pendingWrites[state.draftId];
     if(pending&&has&&(ai.id===pending||ai.turn_id===pending))rememberWrite(state.draftId,null);
-    syncControls();
+    renderVerdict(pack);refreshDocument();syncControls();
+  }
+
+  function firstSection(text) {
+    const lines=literal(text).split(/\r?\n/);
+    const heading=lines.findIndex(line=>/^#{1,3}\s+结论与分歧\s*$/.test(line.trim()));
+    if(heading<0)return '';
+    const start=heading+1;
+    const end=lines.findIndex((line,index)=>index>=start&&/^#{1,6}\s+/.test(line.trim()));
+    return lines.slice(start,end<0?undefined:end).join('\n').trim();
+  }
+
+  function renderVerdict(pack) {
+    const checked=pack.ai_review?.status==='reviewable' && !pack.ai?.incomplete;
+    const conclusion=checked ? firstSection(pack.ai?.answer) : '';
+    const history=rows(pack.result.history).at(-1);
+    const draft=firstSection(pack.report);
+    const defaultLine=history&&present(history.revenue)
+      ? String(history.year)+' 财年收入 '+number(history.revenue)+' '+pack.result.currency+'。'+
+        (present(history.net_income)?' 归母净利润 '+number(history.net_income)+' '+pack.result.currency+'。':'')+
+        ' '+rows(history.evidence_ids).map(id=>'['+id+']').join(' ')
+      : '当前资料尚不足以形成公司业绩结论。';
+    renderProse($('verdict'),conclusion||defaultLine+(draft?'\n\n'+draft:''));
+    $('verdict-source').textContent=ui(conclusion?'AI 统一结论 · 待人工复核':pack.ai?'当前显示本地复算结论 · AI 草稿待审核':'本地复算结论');
+  }
+
+  function reportBlocks(pack) {
+    const blocks=[
+      {type:'Title',text:$('report-title').textContent+' 深度研究报告'},
+      {type:'Normal',text:'价格之外 / '+literal(pack.origin)+' / '+studioTime(pack.created_at)+' / '+pack.draft_id},
+      {type:'Heading1',text:'统一结论'},
+      {type:'Normal',text:$('verdict-source').textContent+'\n'+$('verdict').innerText.trim()},
+    ];
+    function prose(text){
+      for(const line of literal(text).split(/\n+/)){
+        const headline=line.match(/^#{1,6}\s+(.+)$/);
+        if(headline)blocks.push({type:'Heading2',text:headline[1]});
+        else if(line.trim())blocks.push({type:'Normal',text:line});
+      }
+    }
+    blocks.push({type:'Heading1',text:'研究正文'});
+    if(pack.ai?.answer){
+      blocks.push({type:'Normal',text:'AI 草稿 / '+literal(pack.ai.model)+(pack.ai.incomplete?' / 尚未完成':' / 待人工复核')});
+      prose(pack.ai.answer);
+      blocks.push({type:'Heading1',text:'本地复算结果'});
+    }
+    prose(pack.report);
+    blocks.push({type:'Heading1',text:'财务、预测与估值'});
+    for(const item of $('valuation-content').querySelectorAll('h4,h5,p,table')){
+      if(item.tagName==='TABLE'){
+        const values=Array.from(item.rows,row=>Array.from(row.cells,cell=>cell.textContent.trim()));
+        if(values.length)blocks.push({type:'table',rows:values});
+      }else if(item.textContent.trim()){
+        blocks.push({type:item.tagName==='P'?'Normal':'Heading2',text:item.textContent.trim()});
+      }
+    }
+    blocks.push({type:'Heading1',text:'审核与资料边界'});
+    for(const warning of rows(pack.warnings))blocks.push({type:'Normal',text:warning});
+    for(const review of [pack.review,pack.ai_review]){
+      for(const check of rows(review?.checks))blocks.push({type:'Normal',text:statusLabel(check.status)+' / '+literal(check.message??check.detail)});
+    }
+    blocks.push({type:'Heading1',text:'证据目录'});
+    for(const e of rows(pack.evidence)){
+      const link=safeUrl(e.url??e.source_url);
+      let value=['public_macro','issuer_observation'].includes(e.kind)?evidenceValue(e.value):'';
+      if(e.kind==='normalized_history'||e.kind==='reference_price'){
+        try{
+          const data=entry(JSON.parse(e.value));
+          const wanted=e.kind==='reference_price'?['price','date','currency']:['revenue','op_profit','net_income','ocf','capex'];
+          value=wanted.filter(key=>present(data[key])).map(key=>
+            (known(fieldLabels,key)||key)+' '+literal(data[key])).join(' / ');
+        }catch{}
+      }
+      blocks.push({type:'Normal',text:[ '['+e.id+'] '+e.label,e.source,studioTime(e.as_of),literal(e.period),
+        [value,literal(e.unit)].filter(Boolean).join(' '),link].filter(Boolean).join('\n')});
+    }
+    for(const f of rows(pack.filings)){
+      const link=safeUrl(f.url??f.source_url);
+      if(link)blocks.push({type:'Normal',text:[f.title??f.form,studioTime(f.as_of),link].filter(Boolean).join('\n')});
+    }
+    return blocks;
+  }
+
+  function fillDocument(host,blocks){
+    host.replaceChildren();
+    for(const block of blocks){
+      if(block.type==='table'){
+        table(host,'报告数据',block.rows[0],block.rows.slice(1),{compact:true});
+      }else{
+        const tags={Title:'h1',Heading1:'h2',Heading2:'h3',Normal:'p'};
+        const node=element(tags[block.type],block.text);
+        if(block.text.includes('\n'))node.classList.add('preserve-lines');
+        host.append(node);
+      }
+    }
+  }
+
+  function refreshDocument() {
+    if(state.pack&&!$('report-preview').hidden)fillDocument($('preview-content'),reportBlocks(state.pack));
+  }
+
+  function showPreview(open,focus=true) {
+    if(open&&!state.pack)return;
+    $('report-preview').hidden=!open;
+    document.querySelector('.preview-divider').hidden=!open;
+    $('open-preview').setAttribute('aria-expanded',String(open));
+    if(open)refreshDocument();
+    if(focus)(open?$('preview-content'):$('open-preview')).focus({preventScroll:true});
+  }
+
+  function downloadWord(){
+    if(!state.pack||state.request||state.dirty||state.stale||!window.BPResearchDocument)return;
+    const link=element('a'), blob=window.BPResearchDocument.make(reportBlocks(state.pack));
+    const url=URL.createObjectURL(blob);
+    link.href=url;
+    link.download='BeyondPrice-'+literal(state.pack.result.symbol).replace(/[^A-Za-z0-9._-]/g,'_')+'-'+state.pack.draft_id+'.docx';
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),3000);
+  }
+
+  function printDocument(){
+    if(!state.pack||state.request||state.dirty||state.stale)return;
+    fillDocument($('print-document'),reportBlocks(state.pack));
+    document.body.classList.add('bp-print-report');
+    try{window.print();}finally{document.body.classList.remove('bp-print-report');}
+  }
+
+  function adjustableLayout(){
+    const keys=['controls-width','controls-height','results-height','preview-width','preview-height'];
+    const key='beyondprice.research-layout.v1';
+    const grid=document.querySelector('.workspace-grid');
+    let stored={};
+    try{stored=entry(JSON.parse(localStorage.getItem(key)));}catch{}
+    function apply(save){
+      const sizes={};
+      for(const name of keys){
+        sizes[name]=$(name).valueAsNumber;
+        const prop=name.replace(/^controls/,'control').replace(/^results/,'result');
+        grid.style.setProperty('--'+prop,sizes[name]+'px');
+      }
+      for(const divider of grid.querySelectorAll('[data-resize]')){
+        const range=$(divider.dataset.resize);
+        for(const [a,v] of [['valuemin',range.min],['valuemax',range.max],['valuenow',range.value]])divider.setAttribute('aria-'+a,v);
+      }
+      if(save)try{localStorage.setItem(key,JSON.stringify(sizes));}catch{}
+    }
+    for(const name of keys){
+      if(Number.isSafeInteger(stored[name]))$(name).value=stored[name];
+      $(name).addEventListener('input',()=>apply(true));
+    }
+    for(const handle of grid.querySelectorAll('[data-resize]')){
+      const range=$(handle.dataset.resize), direction=handle.dataset.resize==='preview-width'?-1:1;
+      let origin;
+      handle.addEventListener('pointerdown',event=>{
+        if(event.button!==0||origin)return;
+        origin={x:event.clientX,width:range.valueAsNumber,pointer:event.pointerId};
+        handle.setPointerCapture(event.pointerId);
+        handle.focus({preventScroll:true});event.preventDefault();
+      });
+      handle.addEventListener('pointermove',event=>{
+        if(!origin||event.pointerId!==origin.pointer)return;
+        range.value=origin.width+direction*(event.clientX-origin.x);
+        apply(true);
+      });
+      handle.addEventListener('lostpointercapture',()=>{origin=null;});
+      handle.addEventListener('keydown',event=>{
+        if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+        event.preventDefault();
+        range.value=event.key==='Home'?range.min:event.key==='End'?range.max:
+          range.valueAsNumber+(event.key==='ArrowLeft'?-1:1)*direction*12;
+        apply(true);
+      });
+    }
+    $('reset-layout').addEventListener('click',()=>{
+      for(const name of keys)$(name).value=$(name).defaultValue;
+      apply(true);
+    });
+    apply(false);
   }
 
   function renderMeta(pack) {
@@ -901,7 +1078,7 @@
     renderMacro();renderAI(pack);
     renderProse($('report-body'),pack.report);
     renderValuation(pack.result);renderReview(pack);
-    setTab(options.tab||'brief');syncControls();
+    setTab(options.tab||'brief');refreshDocument();syncControls();
   }
 
   function setTab(name, focus=false) {
@@ -926,7 +1103,9 @@
     $('evaluate').disabled=busy||!state.draft;
     $('editor').querySelectorAll('input,select,button').forEach(node=>{if(node.id!=='evaluate')node.disabled=busy||node.dataset.locked==='true';});
     $('cancel').hidden=!busy;document.querySelector('.results').setAttribute('aria-busy',String(busy));
-    $('export-report').disabled=!ready||busy;$('print-report').disabled=!ready||busy;
+    for(const id of ['export-report','print-report','export-word','open-preview'])$(id).disabled=!ready||busy;
+    $('load-context').disabled=!ready||busy||state.draft?.synthetic===true||!$('company-context-json').files?.length;
+    $('company-context-json').disabled=!ready||busy||state.draft?.synthetic===true;
     $('load-macro').disabled=!ready||busy;$('run-review').disabled=!ready||busy||!$('review-text').value.trim();
     const synthetic=state.result?.synthetic===true||state.draft?.synthetic===true;
     $('write-ai').disabled=!ready||busy||synthetic||!!pending;
@@ -1081,7 +1260,7 @@
   }
 
   function setup() {
-    localizeStatic();
+    localizeStatic();adjustableLayout();
     for(const [id,label] of Object.entries(industryLabels))$('industry').append(option(id,ui(label)));
     $('company-form').addEventListener('submit',event=>{
       event.preventDefault();const symbol=currentSymbol();if(!symbol||!requireReplace())return;
@@ -1111,14 +1290,36 @@
     $('history-refresh').addEventListener('click',refreshHistory);
     $('history-picker').addEventListener('change',syncControls);
     $('history-open').addEventListener('click',()=>openDraft($('history-picker').value));
-    $('load-macro').addEventListener('click',()=>{if(!state.draftId||state.dirty||state.stale)return;void runAction({action:'macro'},'正在读取独立宏观观察...',response=>{state.macro=entry(response);renderMacro();},{done:'宏观观察单独列示，未写入模型。'});});
+    $('load-macro').addEventListener('click',()=>{
+      if(!state.draftId||state.dirty||state.stale)return;
+      const canAttach=state.draft?.synthetic!==true;
+      const payload=canAttach?{action:'macro',draft_id:state.draftId}:{action:'macro'};
+      void runAction(payload,'正在读取公开宏观观察...',response=>{
+        if(response.attached)acceptPack(response.pack,{tab:'evidence'});
+        state.macro=entry(response);renderMacro();
+      },{history:true,done:'宏观观察读取完成。已附资料可在报告证据中查看。'});
+    });
+    $('company-context-json').addEventListener('change',syncControls);
+    $('load-context').addEventListener('click',async()=>{
+      const id=state.draftId;if(!id||state.request||state.dirty)return;
+      try{
+        const data=await readFile($('company-context-json'),48*1024);
+        if(id!==state.draftId||state.dirty||state.request)return;
+        void runAction({action:'company_observations',draft_id:id,symbol:data.symbol,observations:data.observations},
+          '正在检查披露日期、标的和原文链接...',p=>acceptPack(p,{tab:'evidence'}),{history:true,done:'公司披露数字已附入研报。'});
+      }catch(error){showError(error.message);}
+    });
     $('write-ai').addEventListener('click',openWriteDialog);
     $('close-write').addEventListener('click',()=>$('write-dialog').close());
     $('confirm-write').addEventListener('click',confirmAI);
     $('check-write').addEventListener('click',()=>{if(state.draftId)openDraft(state.draftId,true);});
     $('clear-pending').addEventListener('click',()=>{if(state.draftId&&pendingWrites[state.draftId]&&window.confirm(ui('仅清除本地待确认标记，不会撤销服务端请求。确认已经检查历史记录，并理解之后重新发送可能产生重复费用？'))){rememberWrite(state.draftId,null);syncControls();}});
     $('export-report').addEventListener('click',exportMarkdown);
-    $('print-report').addEventListener('click',()=>{if(state.pack&&!state.dirty&&!state.stale&&!state.request)window.print();});
+    $('print-report').addEventListener('click',printDocument);
+    $('export-word').addEventListener('click',downloadWord);
+    $('open-preview').addEventListener('click',()=>showPreview($('report-preview').hidden));
+    $('close-preview').addEventListener('click',()=>showPreview(false));
+    $('report-preview').addEventListener('keydown',event=>{if(event.key==='Escape')showPreview(false);});
     $('review-text').addEventListener('input',syncControls);
     $('run-review').addEventListener('click',reviewText);
     const tabs=['brief','value','evidence','review'];
@@ -1128,6 +1329,11 @@
     });
     window.addEventListener('pagehide',()=>{state.request?.controller.abort();state.historyRequest?.controller.abort();});
     syncControls();void refreshHistory();
+    const query=new URLSearchParams(location.search);
+    const symbol=query.get('symbol');
+    if(symbol&&/^(?:[0-9]{6}\.(?:SZ|SH)|[A-Z][A-Z0-9.-]{0,12})$/.test(symbol))$('symbol').value=symbol;
+    const draft=query.get('draft');
+    if(endpointId.test(draft??''))openDraft(draft,true);
   }
   setup();
 })();

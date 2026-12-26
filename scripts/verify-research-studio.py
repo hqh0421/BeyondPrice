@@ -191,6 +191,46 @@ class Cases(unittest.TestCase):
             self.assertEqual(out["warnings"],["fixture"]);macro.assert_called_once()
         self.assertEqual(self.calls,[])
 
+    def test_public_context_persists_and_requires_model_consent(self):
+        from beyondprice.research_studio import _today
+        draft = {**manual(), "as_of": _today()}
+        p = self.req({"action": "evaluate", "draft": draft})
+        item = dict(label="分部收入", value="42", unit="合成单位", period="FY2024",
+                    published_on="2025-04-01", url="https://www.sec.gov/Archives/test/")
+        request = dict(action="company_observations", draft_id=p["draft_id"], symbol="600519.SH",
+                       observations=[item])
+        self.req({**request, "symbol": "NVDA"}, 422)
+        self.req({**request, "observations": [{**item, "published_on": "2099-01-01"}]}, 422)
+        self.req({**request, "observations": [{**item, "url": "http://127.0.0.1/"}]}, 422)
+        linked = self.req(request)
+        self.assertNotEqual(linked["draft_id"], p["draft_id"])
+        macro = dict(kind="observation", label="宏观甲", value="123", unit="合成单位", source="fixture",
+                     as_of="2024-12", url="https://www.bls.gov/")
+        with patch("beyondprice.data.research_sources.ResearchSources.macro",
+                   return_value=dict(evidence=[macro, {**macro, "kind": "release_index", "label": "Excluded"}], warnings=[])):
+            updated = self.req({"action": "macro", "draft_id": linked["draft_id"]})
+        self.assertTrue(updated["attached"])
+        pack = updated["pack"]
+        self.assertEqual(pack["context_attached"], 2)
+        self.assertEqual(pack["evidence"], self.req({"action": "get", "draft_id": pack["draft_id"]})["evidence"])
+        recalc = self.req({"action": "evaluate", "draft_id": pack["draft_id"], "draft": deepcopy(pack["draft"])})
+        self.assertEqual(recalc["context_attached"], 2)
+        stale = deepcopy(pack["draft"])
+        stale["as_of"] = "2025-04-02"
+        stale_pack = self.req({"action": "evaluate", "draft_id": pack["draft_id"], "draft": stale})
+        self.assertNotIn("context_attached", stale_pack)
+        self.req({"action": "macro", "draft_id": stale_pack["draft_id"]}, 422)
+        profile = self.profile()
+        write = dict(action="write", draft_id=pack["draft_id"], turn_id=uuid4().hex, profile_id=profile)
+        self.req({**write, "consent": False}, 403)
+        self.assertEqual(self.calls, [])
+        self.req({**write, "consent": True})
+        prompt = json.loads(self.calls[-1]["messages"][-1]["content"])
+        sent = {entry["kind"]: entry for entry in prompt["evidence"]}
+        self.assertEqual(sent["issuer_observation"]["value"], "42")
+        self.assertEqual(sent["public_macro"]["value"], "123")
+        self.assertNotIn("Excluded", json.dumps(prompt))
+
     def test_manual_review_persistence_and_model_replay(self):
         p=self.req({"action":"evaluate","draft":manual()})
         self.assertEqual(p["source_kind"],"manual")

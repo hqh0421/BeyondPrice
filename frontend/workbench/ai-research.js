@@ -835,6 +835,10 @@ window.MakeAIResearch=function(){
   contextPicker.id='bp-research-context';contextPicker.className='bp-research-context-select';contextLabel.htmlFor=contextPicker.id;
   s.contextPicker=contextPicker;s.contextNote=el('p',null,'bp-chat-context-note');
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,modeLabel,modePicker,contextLabel,contextPicker,setup,reload);
+  const studioLink=el('a',t('深度研报工作台','Research studio'),'bp-chat-utility');
+  studioLink.href='/workbench/research-studio.html'+(ticker.test(symbol??'')?'?symbol='+encodeURIComponent(symbol):'');
+  modelSlot.append(studioLink);
+
   const tools=window.MakeResearchTools?.({question});s.tools=tools;
   if(tools?.node){const quick=el('div',null,'bp-chat-quick-tools');quick.append(tools.node);bar.append(quick);bar.classList.add('bp-chat-bar-with-tools');}
   const sendActions=el('div',null,'bp-chat-send-actions');
