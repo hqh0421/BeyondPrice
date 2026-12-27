@@ -16,6 +16,15 @@ try:
     env = dict(os.environ, BP_STUDIO_QA_PORT=str(case.port), BP_STUDIO_QA_PROFILE=profile,
                BP_STUDIO_QA_DRAFT=draft["draft_id"], BP_STUDIO_QA_DIR=output)
     subprocess.run(["node", str(root / "scripts" / "verify-research-studio-ui.cjs")], cwd=root, env=env, check=True, timeout=180)
+    from xml.etree import ElementTree
+    from zipfile import ZipFile
+    for width, risk in [(1440, "不构成投资建议"), (390, "Not investment advice")]:
+        with ZipFile(Path(output) / f"{width}.docx") as doc:
+            text = " ".join(ElementTree.fromstring(doc.read("word/document.xml")).itertext())
+        assert risk in text and "100000000" in text and "[E5]" in text
+        for internal in ("HISTORY_NOT_INDEPENDENTLY_VERIFIED", "history.channel_volume", "fcff_dcf",
+                         "PRIVATE-LOCAL", "Expand report and evidence", "在对话中展开报告", "Model & usage", "模型与用量"):
+            assert internal not in text, internal
     assert len(case.calls) == 2, len(case.calls)
     assert all(c["stream"] for c in case.calls)
     print("Actual product fixture: two explicit mocked calls; no external provider. Screenshots:", output)

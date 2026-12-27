@@ -243,7 +243,12 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
       const response=await fetch(base+'/status',{mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         signal:AbortSignal.any([session.abort.signal,AbortSignal.timeout(5000)])});
       const info=await response.json();
-      if(!response.ok || (info?.available!==true&&info?.stream_available!==true)){finish(session,t('语音输入暂未设置，麦克风未开启。','Voice input is not set up. The microphone was not opened.'));return;}
+      if(!response.ok||!info||typeof info.available!=='boolean'||typeof info.stream_available!=='boolean'){
+        finish(session,t('暂时无法检查语音输入，请稍后重试。麦克风未开启。','Could not check voice input. Try again later. The microphone was not opened.'));return;
+      }
+      if(!info.available&&!info.stream_available){
+        finish(session,t('本机语音输入不可用，请检查语音配置。麦克风未开启。','Voice input is unavailable. Check the local setup. The microphone was not opened.'));return;
+      }
       if(!valid(session)){finish(session);return;}
       session.streaming=info.stream_available===true;
       session.batch=info.available===true;

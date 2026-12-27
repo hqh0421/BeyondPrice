@@ -354,7 +354,7 @@
     if(action==='open'&&binding)freshness.textContent=t('更新失败，正在显示上次保存的账本。','Refresh failed. Showing the last saved ledger.');
    }finally{pending=false;controls();}
   }
-  disconnect.onclick=()=>{if(confirm(t('删除本机授权和快照并停止更新？如需撤销上游授权，请前往同花顺。','Remove local tokens and snapshot and stop updates? Revoke provider access separately at HiThink.')))void update('disconnect');};
+  disconnect.onclick=()=>{if(confirm(t('删除本机授权和快照并停止更新？如需撤销同花顺授权，请在同花顺中操作。','Remove local tokens and snapshot and stop updates? Revoke provider access separately at HiThink.')))void update('disconnect');};
   forget.onclick=()=>void update('forget');
   resume.onclick=()=>void update('resume');
   selector.onchange=()=>void update('switch',selector.value);

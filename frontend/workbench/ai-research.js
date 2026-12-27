@@ -89,7 +89,7 @@ window.MakeAIResearch=function(){
   const r=await fetch(url,init);
   let payload;
   try{payload=await r.json();}catch{throw fail('INVALID_RESPONSE');}
-  if(!r.ok)throw Object.assign(fail(payload?.error?.code??payload?.code??'UNAVAILABLE'),{detail:typeof payload?.message==='string'?payload.message:''});
+  if(!r.ok)throw fail(payload?.error?.code??payload?.code??'UNAVAILABLE');
   return payload;
  }
  async function streamResearch(payload,onPacket){
@@ -173,7 +173,7 @@ window.MakeAIResearch=function(){
  }
  function message(e){
   const code=e?.code;
-  if(code==='AI_RESEARCH_GATEWAY_ALREADY_RECORDED')return t('本次请求已有记录，请先查询结果，避免重复计费。','This request is already recorded. Check its result before sending again.');
+  if(code==='AI_RESEARCH_GATEWAY_ALREADY_RECORDED')return t('智枢已有本次请求记录，请先核对用量和结果，避免重复计费。','Zhishu has recorded this request. Check usage and results before resending to avoid duplicate charges.');
   if(code==='AI_RESEARCH_HARNESS_REQUIRED')return t('深度研报暂不可用，请选择标准研报。','Deep reports are unavailable. Choose a standard report.');
   if(code==='AI_RESEARCH_AGENT_BUDGET')return t('深研累计预算不足，已停止，不会自动追加调用。','Deep research budget exhausted. No extra calls were sent.');
   const modelState=typeof code==='string'?code.replace(/^AI_RESEARCH_MODEL_/,''):'';
@@ -210,14 +210,13 @@ window.MakeAIResearch=function(){
   return t('未获得可核对的报告。之前的研究仍可查看。','No verifiable report was returned. Earlier reports remain available.');
  }
  function traceLabel(item){
-  if(item==='planner:direct')return t('快问 · 直接读取一个工具','Quick · Direct lookup');
+  if(item==='planner:direct')return t('快问 · 直接查询','Quick lookup');
   if(item==='agent:deep')return t('深度研究','Deep research');
   if(item.startsWith('sdk:'))return '';
-  const round=item.match(/^agent:round:([123]):(model|fallback|direct|budget)$/);
-  if(round){const labels={model:t('模型规划','Model plan'),fallback:t('规则兜底','Rule fallback'),direct:t('直接取证','Direct evidence'),budget:t('预算截止','Budget cap')};return t('第 ','Round ')+round[1]+t(' 轮 · ',' · ')+labels[round[2]];}
+  if(/^agent:round:/.test(item))return '';
   const stop=item.match(/^agent:stop:(coverage_ready|budget_or_tools_exhausted|round_budget_exhausted|unresolved_required_evidence)$/);
-  if(stop){const labels={coverage_ready:t('证据覆盖达到要求','Coverage ready'),budget_or_tools_exhausted:t('预算或可用工具耗尽','Budget or tools exhausted'),round_budget_exhausted:t('达到最大轮次','Round cap reached'),unresolved_required_evidence:t('仍有未能补齐的证据','Unresolved evidence')};return t('结束 · ','Stop · ')+labels[stop[1]];}
-  if(item==='mode:institutional_report')return t('模式 · 机构级深度研报','Mode · Institutional report');
+  if(stop){const labels={coverage_ready:t('证据覆盖达到要求','Coverage ready'),budget_or_tools_exhausted:t('已达查询上限或没有更多可用来源','Lookup limit reached or no further sources available'),round_budget_exhausted:t('达到最大轮次','Round cap reached'),unresolved_required_evidence:t('仍有未能补齐的证据','Unresolved evidence')};return t('结束 · ','Stop · ')+labels[stop[1]];}
+  if(item==='mode:institutional_report')return t('深度研报','Deep report');
   if(item==='planner:model')return t('选择研究资料','Selecting research sources');
   if(item==='mode:tool_report')return t('模式 · 按问题取证','Mode · Question-driven research');
   if(item==='planner:single_source')return t('直接查找资料','Direct source lookup');
@@ -285,13 +284,14 @@ window.MakeAIResearch=function(){
    else if(part)parent.append(document.createTextNode(part));
   }
  }
+ const reviewWarning=()=>t('研报审核发现缺项，请核对章节与引用后使用。','Review found gaps. Check the report sections and citations.');
  function reportNotes(review){
   if(!review)return [];
   const notes=[t('研究草稿 · 未核验分部经营数据、同业估值、公司指引或市场一致预期。','Research draft · Segment data, peers, guidance and consensus are unverified.')];
-  if(!review.aligned)notes.push(t('缺同源同期三表。','No aligned statements from one source.'));
-  if(!review.bridge)notes.push(t('缺可拆解的连续年度利润表。','No comparable annual profit bridge.'));
-  if(review.missing_sections?.length)notes.push(t('未匹配章节标题 ','Unmatched headings ')+review.missing_sections.join('、')+'。');
-  if(review.uncited_count)notes.push(t('含数字但未见同行引用的正文行数 ','Numeric lines without inline citations ')+review.uncited_count+t('，请核对行号 ',' · Check lines ')+review.uncited_numeric_lines.join(', ')+t('（最多列十二行）。',' (first twelve).'));
+  if(!review.aligned)notes.push(t('缺少同一来源、同一报告期的完整三张财务报表。','The three financial statements are not all available for the same period from one source.'));
+  if(!review.bridge)notes.push(t('缺少可比较的连续年度利润表。','Comparable annual income statements are missing.'));
+  if(review.missing_sections?.length)notes.push(t('请核对缺失章节 ','Check missing sections ')+review.missing_sections.join(t('、',', '))+t('。','.'));
+  if(review.uncited_count)notes.push(t('含数字但未标明出处的行数 ','Lines with figures but no inline citation ')+review.uncited_count+t('，请核对行号 ',' · Check lines ')+review.uncited_numeric_lines.join(', ')+t('（最多列十二行）。',' (first twelve).'));
   return notes;
  }
  function bridgeTable(rows){
@@ -404,14 +404,95 @@ window.MakeAIResearch=function(){
   }
   return wrap.childNodes.length?wrap:null;
  }
+ // Keep the saved evidence intact. Only human-readable fields go into reports.
+ function evidenceView(e){
+  const labels={
+   assumptions:t('情景假设（手动输入或示例）','Scenario assumptions (manual or example inputs)'),
+   forecast:t('情景测算（不代表公司指引）','Scenario estimates, not company guidance'),
+   valuation:t('估值与敏感性（不代表目标价）','Valuation and sensitivity, not a price target'),
+   audit:t('财务核对与风险提示（未独立核验）','Financial checks and risks (not independently verified)'),
+   reference_price:t('参考报价（非实时）','Reference quote (not live)'),
+   peer_inputs:t('可比公司与排除原因','Peer companies and exclusions'),
+   quant_annual_bridge:t('年度合并报表与营业利润变动（元，非历史时点快照）','Annual consolidated results and operating profit changes (CNY, not point-in-time data)')
+  };
+  const sources={
+   '本地确定性财务模型':t('本机财务测算','Local financial calculations'),
+   '用户录入 · 未独立验证':t('手动录入 · 未独立核验','Manual input · Unverified'),
+   '用户提供 · 未独立验证':t('用户提供 · 未独立核验','User-provided · Unverified'),
+   '本地显式情景假设':t('本机情景假设','Local scenario assumptions'),
+   'BeyondPrice Quant Engine':t('价格之外 · 量化分析','BeyondPrice · Quantitative analysis'),
+   '纯合成教学样例':t('虚构教学示例','Fictional example')
+  };
+  const view={label:Object.hasOwn(labels,e.kind)?labels[e.kind]:e.label,source:Object.hasOwn(sources,e.source)?sources[e.source]:e.source,lines:[],raw:null};
+  const raw=String(e.value??'');
+  if(!/^\s*[\[{]/.test(raw)){view.lines.push(raw);return view;}
+  let data;
+  try{data=JSON.parse(raw);}catch{view.lines.push(raw);return view;}
+  if(!data||typeof data!=='object'){view.lines.push(raw);return view;}
+  const lines=view.lines;
+  const cases={bear:t('保守','Bear'),base:t('基准','Base'),bull:t('乐观','Bull')};
+  const fields={
+   revenue:t('营业收入','Revenue'),net_income:t('净利润','Net income'),op_profit:t('营业利润','Operating profit'),
+   ocf:t('经营现金流','Operating cash flow'),capex:t('资本支出','Capital expenditure'),shares:t('股数','Shares'),
+   assets:t('资产','Assets'),liabilities:t('负债','Liabilities'),total_equity:t('总权益','Total equity'),
+   last_price:t('最新价','Last price'),pe_dynamic:t('动态市盈率','Dynamic P/E'),pb:t('市净率','P/B'),
+   price:t('价格','Price'),currency:t('币种','Currency'),date:t('日期','Date'),
+   annualized_volatility_pct:t('年化波动率 (%)','Annualized volatility (%)'),max_drawdown_pct:t('最大回撤 (%)','Max drawdown (%)'),
+   debt_to_assets_pct:t('资产负债率 (%)','Debt to assets (%)'),operating_margin_pct:t('营业利润率 (%)','Operating margin (%)')
+  };
+  if(e.kind==='announcement_provider_interpretation'){
+   if(typeof data.title==='string')lines.push(data.title);
+   if(typeof data.report_period==='string'&&data.report_period)lines.push(t('报告期 ','Period ')+data.report_period);
+   if(Array.isArray(data.interpretation))for(const p of data.interpretation.slice(0,3)){
+    if(typeof p?.title==='string'&&typeof p.content==='string')lines.push(p.title+' · '+p.content);
+   }
+  }else if(e.kind==='audit'){
+   const checks=Array.isArray(data.checks)?data.checks:[];
+   if(checks.length)lines.push(t('通过核对 ','Checks passed ')+checks.filter(c=>c?.status==='pass').length+'/'+checks.length+
+    t(' · 需复查 ',' · Review ')+checks.filter(c=>c?.status==='review').length+t(' · 资料不足 ',' · Missing inputs ')+checks.filter(c=>c?.status==='blocked').length);
+   const flags=[...(Array.isArray(data.flags)?data.flags:[])];
+   if(Array.isArray(data.history))for(const y of data.history)if(Array.isArray(y?.flags))flags.push(...y.flags);
+   for(const f of flags){
+    if(f?.code==='HISTORY_NOT_INDEPENDENTLY_VERIFIED')lines.push(t('历史和可比数据未经独立核验，请核对原始披露。','Check the original filings. Historical and peer data are unverified.'));
+    else if(f?.code==='SYNTHETIC_HISTORY')lines.push(t('历史和可比数据均为虚构示例。','Historical and peer figures are fictional examples.'));
+    else if(typeof f?.message==='string')lines.push([f.year,cases[f.scenario],f.message].filter(Boolean).join(' · '));
+   }
+  }else if(e.kind==='forecast'||e.kind==='valuation'||e.kind==='assumptions'){
+   for(const [key,name] of Object.entries(cases)){
+    if(e.kind==='assumptions'){
+     const count=Object.values(data[key]||{}).filter(v=>v!=null).length;
+     lines.push(name+' · '+(count?t('已填假设 ','Inputs provided ')+count:t('未填写假设','No assumptions entered')));
+    }else if(e.kind==='forecast'){
+     const sample=Array.isArray(data)&&data.find(x=>x?.id===key);
+     const year=Array.isArray(sample?.years)&&sample.years.at(-1);
+     lines.push(name+' · '+(year?year.year+' '+t('净利润 ','Net income ')+(year.net_income??'—'):t('未生成预测，请核对输入','Forecast unavailable. Check inputs.')));
+    }else{
+     const result=data.absolute?.[key];
+     lines.push(name+' · '+(result?.status==='ready'&&result.per_share!=null?t('每股估值 ','Value per share ')+result.per_share:t('未得出估值，请核对输入','No valuation. Check inputs.')));
+    }
+   }
+  }else{
+   if(e.kind==='normalized_history'&&Number.isInteger(data.year)){
+    const refs=String(e.label).match(/\bE\d+\b/g)||[];
+    view.label=data.year+t(' 年财务数据',' financial data')+(refs.length?' · '+refs.join(', '):'');
+   }
+   for(const [key,name] of Object.entries(fields)){
+    if(['string','number'].includes(typeof data[key]))lines.push(name+' '+data[key]);
+   }
+  }
+  view.raw=raw;
+  if(!lines.length)lines.push(t('请在原报告的证据明细中核对完整数据。','See the original report’s evidence details for the full data.'));
+  return view;
+ }
  function buildMarkdown(row){
-  const lines=['# '+t('BeyondPrice 投研报告','BeyondPrice research report')+' · '+row.symbol,'','> '+t('报告编号：','Report ID: ')+row.id,'','> '+t('生成时间：','Created: ')+(row.created_at||''),'','> '+t('模型：','Model: ')+(row.model||''),'','> '+t('问题：','Question: ')+row.question,''];
+  const lines=['# '+t('BeyondPrice 投研报告','BeyondPrice research report')+' · '+reportSubject(row),'','> '+t('报告编号：','Report ID: ')+row.id,'','> '+t('生成时间：','Created: ')+(row.created_at||''),'','> '+t('模型：','Model: ')+(row.model||''),'','> '+t('问题：','Question: ')+row.question,''];
   const qm=row.quality_meta;
   if(row.symbol==='GENERAL'&&!row.evidence.length)lines.push('> '+t('本回答基于模型知识，未核验行情或外部资料。','This answer uses model knowledge, without verified market data or external sources.'),'');
   if(qm){
    if(typeof qm.cited_evidence==='number'&&typeof qm.total_evidence==='number')lines.push(t('**证据引用**：','**Evidence cited**: ')+qm.cited_evidence+'/'+qm.total_evidence+(qm.cross_verified?t(' · 双源核验一致',' · Cross-verified'):''),'');
   }
   for(const note of reportNotes(qm?.report_review))lines.push('> '+note,'');
+  if(qm?.studio_review?.status&&qm.studio_review.status!=='reviewable')lines.push('> '+reviewWarning(),'');
   const bridge=bridgeTable(row.analyst_pack?.annual_bridge);
   if(bridge){
    lines.push('## '+bridge.title,'','| '+bridge.head.join(' | ')+' |','| '+bridge.head.map(()=>'---').join(' | ')+' |');
@@ -436,8 +517,12 @@ window.MakeAIResearch=function(){
    lines.push('');
   }
   if(row.evidence?.length){
-   lines.push('## '+t('证据附录','Evidence appendix'),'',t('| ID | 指标 | 来源 | 时间 | 值 |','| ID | Indicator | Source | Date | Value |'),'| --- | --- | --- | --- | --- |');
-   for(const e of row.evidence)lines.push('| '+e.id+' | '+String(e.label||'').replace(/\|/g,'/')+' | '+String(e.source||'').replace(/\|/g,'/')+' | '+String(e.as_of||'')+' | '+String(e.value||'').replace(/[\r\n|]/g,' ')+' |');
+   lines.push('## '+t('证据附录','Evidence appendix'),'',t('下表为保存时的资料摘要。完整数据可在原对话的证据明细中查看。','This table summarizes the saved evidence. For full data, open the evidence in the original conversation.'),'',t('| ID | 指标 | 来源 | 时间 | 值 |','| ID | Indicator | Source | Date | Value |'),'| --- | --- | --- | --- | --- |');
+   lines.push(...row.evidence.map(e=>{
+    const v=evidenceView(e);
+    const cells=[e.id,v.label,v.source,e.as_of,v.lines.join(' · ')];
+    return '| '+cells.map(x=>String(x??'').replace(/[\r\n|]/g,' ')).join(' | ')+' |';
+   }));
    lines.push('');
   }
   lines.push('---','','*'+t('本记录仅供研究参考，不构成投资建议。请结合正文中的证据和数据范围核对信息。','For research only. Not investment advice. Check the evidence and data scope.')+'*');
@@ -448,12 +533,12 @@ window.MakeAIResearch=function(){
   const blob=new Blob([buildMarkdown(row)],{type:'text/markdown;charset=utf-8'});
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url;a.download='BeyondPrice-'+row.symbol+'-'+day+'.md';
+  a.href=url;a.download='BeyondPrice-'+reportSubject(row).replace(/[^A-Za-z0-9.\u4e00-\u9fff-]+/g,'-')+'-'+day+'.md';
   document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),4000);
  }
  function reportSubject(row){
-  return typeof row.quality_meta?.studio_subject==='string'?row.quality_meta.studio_subject:row.symbol;
+  return row.quality_meta?.studio_subject||(row.symbol==='GENERAL'?t('综合研究','General research'):row.symbol==='EDUCATION'?t('投资知识','Investor education'):row.symbol);
  }
  function conclusionLines(row){
   const lines=row.answer.split(/\r?\n/), heading=/^#{1,6}\s+/;
@@ -465,7 +550,7 @@ window.MakeAIResearch=function(){
  function renderConclusion(row){
   const box=el('section',null,'bp-report-conclusion');
   const hasHeading=row.answer.split(/\r?\n/).some(line=>/^#{1,6}\s+.*(?:结论|核心观点|conclusion|executive summary|core takeaway)/i.test(line));
-  box.append(el('h2',hasHeading&&!row.incomplete?t('统一结论','Research conclusion'):t('正文摘要','Report excerpt')));
+  box.append(el('h2',hasHeading&&!row.incomplete?t('研究结论','Research conclusion'):t('正文摘要','Report excerpt')));
   for(const line of conclusionLines(row)){
    const p=el('p');appendInline(p,line);box.append(p);
   }
@@ -473,7 +558,8 @@ window.MakeAIResearch=function(){
  }
  function cleanReportCopy(node){
   const copy=node.cloneNode(true);
-  copy.querySelectorAll('.bp-chat-review-action,.bp-report-attachment,.bp-research-diagnostics').forEach(n=>n.remove());
+  copy.querySelectorAll('.bp-chat-review-action,.bp-report-attachment,.bp-research-diagnostics,.bp-evidence-raw').forEach(n=>n.remove());
+  copy.querySelector('.bp-report-inline-body > summary')?.remove();
   for(const detail of copy.querySelectorAll('details')){
    const title=detail.querySelector(':scope > summary');
    if(title)title.replaceWith(el('h3',title.textContent));
@@ -484,8 +570,8 @@ window.MakeAIResearch=function(){
  }
  function renderDocument(row,reportNode){
   const main=el('div',null,'bp-report-document');
-  main.append(el('h1',t('深度研究报告','Equity research report')+' · '+reportSubject(row)));
-  main.append(el('p',[row.model,row.created_at].filter(Boolean).join(' · '),'sub'));
+  main.append(el('h1',t('深度研究报告','In-depth research report')+' · '+reportSubject(row)));
+  main.append(el('p',[row.model,row.created_at&&window.BPDisplay.time(row.created_at)].filter(Boolean).join(' · '),'sub'));
   main.append(cleanReportCopy(reportNode));
   return main;
  }
@@ -499,7 +585,7 @@ window.MakeAIResearch=function(){
    if(tag==='TABLE'){
     blocks.push({type:'table',rows:Array.from(node.rows,row=>Array.from(row.cells,cell=>cell.textContent.trim()))});return;
    }
-   if(['H1','H2','H3','H4','H5','P','LI','SMALL','B'].includes(tag)&&!node.querySelector('li,table')){
+   if(['H1','H2','H3','H4','H5','P','LI','SMALL','B'].includes(tag)&&!node.querySelector('li,table')&&!(tag==='LI'&&node.querySelector('p,b,small'))){
     const type=tag==='H1'?'Title':tag==='H2'?'Heading1':tag.startsWith('H')?'Heading2':'Normal';
     blocks.push({type,text:tag==='P'&&node.querySelector('a')?[value,...Array.from(node.querySelectorAll('a'),a=>a.href)].join('\n'):value});
     return;
@@ -594,7 +680,7 @@ window.MakeAIResearch=function(){
    summary.textContent=t('正在读取本机资料…','Reading local sources…');
    return request(studyEndpoint,action).then(pack=>{
     if(modal.open)done(pack);
-   }).catch(error=>{
+   }).catch(()=>{
     summary.textContent=t('无法读取研报资料，请检查数据源或选择已保存的资料。','Report sources are unavailable. Check the source or choose saved sources.');
    }).finally(()=>{
     for(const node of [apply,fetchCompany,select])node.disabled=false;
@@ -692,12 +778,12 @@ window.MakeAIResearch=function(){
   if(!win)return;
   win.opener=null;
   const doc=win.document;
-  doc.title='BeyondPrice '+row.symbol;
+  doc.title='BeyondPrice '+reportSubject(row);
   doc.documentElement.lang=document.documentElement.lang;
   const css=doc.createElement('link');
   css.rel='stylesheet';css.href=new URL('/workbench/ai-tools.css',location.origin).href;
   const body=doc.body;
-  body.append(el('h1',t('BeyondPrice 投研报告','BeyondPrice research report')+' · '+row.symbol));
+  body.append(el('h1',t('BeyondPrice 投研报告','BeyondPrice research report')+' · '+reportSubject(row)));
   body.append(el('p',t('报告编号：','Report ID: ')+row.id+' · '+t('生成时间：','Created: ')+(row.created_at||'')+' · '+t('模型：','Model: ')+(row.model||''),'meta'));
   body.append(cleanReportCopy(reportNode));
   win.focus();
@@ -726,8 +812,8 @@ window.MakeAIResearch=function(){
   if(isDeep){
    d.append(renderConclusion(row));
    const card=el('div',null,'bp-report-attachment');
-   const name=el('strong',t('深度研究报告','Equity research report'));
-   const preview=button(t('右栏预览','Preview'),'bp-chat-review-button');preview.setAttribute('aria-expanded','false');
+   const name=el('strong',t('深度研究报告','In-depth research report'));
+   const preview=button(t('预览报告','Preview'),'bp-chat-review-button');preview.setAttribute('aria-expanded','false');
    preview.addEventListener('click',()=>s.openReportPreview(row,d,preview));
    const docx=button(t('下载 Word','Download Word'),'bp-chat-review-button');docx.hidden=!window.BPResearchDocument;
    docx.addEventListener('click',()=>downloadWord(row,d));
@@ -735,16 +821,17 @@ window.MakeAIResearch=function(){
    card.append(name,preview,docx,pdf);d.append(card);
    reportBody=el('details',null,'bp-report-inline-body');
    reportBody.append(el('summary',t('在对话中展开报告正文与证据','Expand report and evidence in the conversation')));
-   d.append(reportBody);
   }
-  if(row.incomplete===true)reportBody.append(el('p',t('回复未完成：服务商因长度限制停止，以下保留已收到的正文。','Incomplete reply: the provider stopped at a length limit. Received text is preserved.'),'bp-research-incomplete'));
+  // Keep completion and evidence warnings visible even when the report is collapsed.
+  if(row.incomplete===true)d.append(el('p',t('回复未完成：服务商因长度限制停止，以下保留已收到的正文。','Incomplete reply: the provider stopped at a length limit. Received text is preserved.'),'bp-research-incomplete'));
 
-  if(row.notification_state==="queue_unavailable")reportBody.append(el("p",t("投研结果已保存，但本次消息提醒未能排队。","Research saved, but the notification could not be queued."),"bp-research-incomplete"));
+  if(row.notification_state==="queue_unavailable")d.append(el("p",t("研究已保存，但未能安排发送提醒。","Research saved. The notification could not be scheduled."),"bp-research-incomplete"));
   const notes=reportNotes(qm?.report_review);
-  if(notes.length)reportBody.append(el('p',notes.join(' '),'bp-report-notes'));
+  if(notes.length)d.append(el('p',notes.join(' '),'bp-report-notes'));
   if(qm?.studio_review?.status&&qm.studio_review.status!=='reviewable'){
-   reportBody.append(el('p',t('研报审核发现缺项，请核对章节与引用后使用。','Review found gaps. Check the report sections and citations.'),'bp-report-notes'));
+   d.append(el('p',reviewWarning(),'bp-report-notes'));
   }
+  if(isDeep)d.append(reportBody);
   const packNode=qm?.studio_subject?renderSavedModel(row.evidence):renderAnalystPack(row.analyst_pack);
   if(packNode)reportBody.append(packNode);
   const answer=el('div',null,'bp-research-answer');
@@ -790,18 +877,15 @@ window.MakeAIResearch=function(){
     const item=el('li');
     item.tabIndex=-1;
     targets.set(id,item);
-    item.append(el('b','['+id+'] '+e.label));
-    if(e.kind==='announcement_provider_interpretation'&&typeof e.value==='string'){
-     try{
-      const content=JSON.parse(e.value);
-      if(typeof content?.title==='string')item.append(el('p',content.title));
-      if(typeof content?.report_period==='string'&&content.report_period)item.append(el('small',t('报告期：','Reporting period: ')+content.report_period,'sub'));
-      if(Array.isArray(content?.interpretation))for(const point of content.interpretation.slice(0,3)){
-       if(typeof point?.title==='string'&&typeof point?.content==='string')item.append(el('p',point.title+'：'+point.content));
-      }
-     }catch{item.append(el('p',e.value));}
-    }else if(typeof e.value==='string'||typeof e.value==='number')item.append(el('p',e.value));
-    const facts=[ticker.test(e.symbol??'')?e.symbol:'',e.source,e.as_of].filter(v=>typeof v==='string'&&v);
+    const view=evidenceView(e);
+    item.append(el('b','['+id+'] '+view.label));
+    for(const line of view.lines)item.append(el('p',line));
+    if(view.raw){
+     const full=el('details',null,'bp-evidence-raw');
+     full.append(el('summary',t('核对原始数据','Inspect original data')),el('p',view.raw));
+     item.append(full);
+    }
+    const facts=[ticker.test(e.symbol??'')?e.symbol:'',view.source,e.as_of].filter(v=>typeof v==='string'&&v);
     if(facts.length)item.append(el('small',facts.join(' · '),'sub'));
     const links=evidenceLinks(e);
     if(links.length){
@@ -834,7 +918,7 @@ window.MakeAIResearch=function(){
    if(b?.engine==='qianzhi-harness'){
 
     if(b.currency_budget)steps.append(el('p',t('按配置费率预留金额（非账单）：','Reserved under configured tariff (not bill): ')+'¥'+b.currency_budget.reserved_cny+' / ¥'+b.currency_budget.max_cny));
-    if(Array.isArray(b.missing_tools)&&b.missing_tools.length)steps.append(el('p',t('未取得的证据工具：','Missing evidence tools: ')+b.missing_tools.map(name=>traceLabel(name+':'+reportSubject(row)+':no_evidence')||t('未识别工具','Unknown tool')).join(' / ')));
+    if(Array.isArray(b.missing_tools)&&b.missing_tools.length)steps.append(el('p',t('未取得的资料：','Unavailable sources: ')+b.missing_tools.map(name=>traceLabel(name+':'+reportSubject(row)+':no_evidence')||t('其他来源','Other sources')).join(' / ')));
     if(Array.isArray(b.conflicting_fields)&&b.conflicting_fields.length)steps.append(el('p',t('部分资料存在不一致，请结合原始来源核对。','Some source values conflict. Check the original materials.')));
    }
    reportBody.append(steps);
@@ -905,6 +989,7 @@ window.MakeAIResearch=function(){
   const box=transcriptScroller(s),follow=nearLatest(box);
   s.pendingPreview.textContent=s.previewText??'';
   s.pendingPreview.hidden=!s.previewText;
+  if(s.busy&&s.previewStage==='generating')s.status.textContent='';
   s.pendingStage.textContent=s.previewStage==='disconnected'?t('回复暂未确认 · 已显示收到的内容','Reply not confirmed · showing received text'):
    s.previewStage==='generating'?t('正在生成回复…','Writing the reply…'):
     t('正在查找公开资料…','Checking public sources…');
@@ -1108,7 +1193,7 @@ window.MakeAIResearch=function(){
    if(result?.state==='failed'){
     const why=message(fail(result.code||'INVALID_RESPONSE'));
     s.failedTurn={question:s.pendingQuestion||t('上一次发送','Previous request'),message:why};
-    s.status.textContent=t('已查到失败结果，没有重新调用模型。','Failure recovered; the model was not called again.');
+    s.status.textContent=t('上次研究未完成，未重复发送。','The last request failed. It was not sent again.');
     if(result.code!=='AI_RESEARCH_TURN_UNCERTAIN'){clearTurn(id);s.pendingQuestion='';s.previewText='';history(s);}
     history(s);return true;
    }
@@ -1131,7 +1216,7 @@ window.MakeAIResearch=function(){
    if(choices.length){
     s.picker.value=available.some(p=>p.id===prior)?prior:available.some(p=>p.id===m.defaultId)?m.defaultId:available[0].id;
     s.modelNotice.textContent='';
-   }else s.modelNotice.textContent='';
+   }else s.modelNotice.textContent=m.profiles.length?t('已保存的模型缺少可用密钥，请检查模型配置。','No key is available for your saved models. Check model settings.'):'';
   }catch{
    s.profileState='failed';s.picker.replaceChildren();
    s.modelNotice.textContent=t('暂时无法加载模型，请重试。','Models are temporarily unavailable. Try again.');
@@ -1142,7 +1227,10 @@ window.MakeAIResearch=function(){
   const open=button('ⓘ','bp-chat-privacy-trigger');open.setAttribute('aria-label',label);open.title=label;open.setAttribute('aria-haspopup','dialog');
   const modal=el('dialog',null,'bp-chat-privacy-dialog');modal.setAttribute('aria-label',label);
   const close=button(t('关闭','Close'),'bp-chat-review-button');
-  modal.append(el('h2',label),el('p',t('发送研究问题时，所选模型会收到问题、公开资料及最近三轮对话的摘要片段。','When you send a question, the selected model receives your question, public sources and excerpts from up to three recent turns.')),el('p',t('草稿附件和账户信息不会发送给模型。选择已保存的研报资料时，会在发送前另行确认。','Draft attachments and account information are not sent to the model. Saved report sources require separate confirmation before sending.')),close);
+  modal.append(el('h2',label),
+   el('p',t('所选模型会收到你的问题及可用的公开资料。追问时，还可能发送本对话最近三轮的问题原文和回答片段，即使你更换了模型。','The selected model receives your question and available public sources. Follow-ups may include the original questions and answer excerpts from up to three recent turns in this chat, even if you switch models.')),
+   el('p',t('草稿附件、标签和关联账户资料不会自动发送给模型。请勿在问题中填写敏感信息。','Draft attachments, labels and linked account data are not automatically sent to the model. Keep sensitive information out of your question.')),
+   el('p',t('引用研报资料时，发送所选数据、手动录入的数字和情景假设前会另行确认。模型服务商可能收费。','You will be asked to confirm before sharing selected report data, manually entered figures and scenario assumptions. Your model provider may charge.')),close);
   open.addEventListener('click',()=>modal.showModal());close.addEventListener('click',()=>modal.close());modal.addEventListener('close',()=>{if(open.isConnected)open.focus({preventScroll:true});});
   return {open,modal};
  }
@@ -1153,7 +1241,7 @@ window.MakeAIResearch=function(){
   form.id='bp-chat-question-form';
   const qLabel=el('label',t('研究问题','Research question'),'bp-chat-sr'),question=el('textarea');
   qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=2;
-  question.placeholder=t('问公司、行业、大盘或宏观，例如：美元走强通常会影响什么？','Ask about companies, industries, markets or the economy. What does a stronger dollar usually affect?');
+  question.placeholder=t('输入研究问题，例如美元走强对出口企业有何影响？','How could a stronger dollar affect exporters?');
   const picker=el('select');picker.id='bp-research-model';
   const modelMenu=researchChoice(picker,t('使用模型','Model profile'),'model');
   const modelChoice=modelMenu.node;
@@ -1175,7 +1263,7 @@ window.MakeAIResearch=function(){
   const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelMenu,modelNotice,send,status,turnActions,profileState:'loading',items:[],openReports:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
   const modePicker=el('select');s.modePicker=modePicker;modePicker.id='bp-research-mode';
   for(const [value,title,detail] of [
-   ['auto',t('自动','Auto'),t('按问题选择合适的研究方式','Choose the appropriate mode for the question')],
+   ['auto',t('自动','Auto'),t('按问题选择模式，深度研报需确认','Chooses a mode. Deep reports require confirmation.')],
    ['quick',t('快问','Quick'),t('直接回答，轻量分析','Direct answers, lightweight analysis')],
    ['brief',t('标准研报','Standard report'),t('结合证据，系统分析','Evidence-led, structured analysis')],
    ['report',t('深度研报','Deep report'),t('多轮研究与综合判断','Multi-step research and synthesis')],
@@ -1302,7 +1390,7 @@ window.MakeAIResearch=function(){
      try{symbols=subjects(result,result.symbol);symbol=result.symbol;}catch{/* optional evidence match is not a send requirement */}
     }
     const automaticGlobal=!attached&&['us_report','macro_report'].includes(result?.status);
-   if(agentMode==='fast'&&symbols.length>1){status.textContent=t('快问只支持单一标的，请切换标准投研。','Quick supports one instrument; switch to standard research.');return;}
+   if(agentMode==='fast'&&symbols.length>1){status.textContent=t('快问只支持单一标的，请切换标准研报。','Quick supports one instrument; switch to Standard report.');return;}
     if(reportMode==='report'&&!attached&&!automaticGlobal&&(symbols.length!==1||symbol==='BTC-USDT')){
      status.textContent=t('请明确单只 A 股、美股代码或宏观主题，也可选择已准备的研报资料。本次未发送。','Specify one A-share, US ticker or macro topic, or select prepared sources. Nothing sent.');return;
     }
@@ -1387,7 +1475,7 @@ window.MakeAIResearch=function(){
   host.closest('#body')?.scrollTo({top:0});
   blank.question.focus({preventScroll:true});
  }
- return {action(which,trigger){
+ return {stopVoice(){current?.voice?.stop();},action(which,trigger){
   if(!current?.section.isConnected)return;
   if(which==='history')openHistory(current,trigger);
   if(which==='new')startNew();

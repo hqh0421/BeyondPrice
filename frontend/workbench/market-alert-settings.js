@@ -3,7 +3,7 @@
   const main=document.getElementById('body');if(!main)return;
   const d=window.BPDisplay,tr=d.tr;
   const names={dingtalk:tr('钉钉','DingTalk'),feishu:tr('飞书','Feishu'),wecom:tr('企业微信','WeCom')};
-  const labels={off:tr('已停止','Off'),waiting:tr('等待新的报价','Waiting for new quote'),not_fresh:tr('行情未通过时效/来源门禁','Quote failed freshness/source check'),
+  const labels={off:tr('已停止','Off'),waiting:tr('等待新的报价','Waiting for new quote'),not_fresh:tr('报价过期或来源未核实','Quote is stale or its source is unverified'),
     quiet:tr('安静时段，未发送','Quiet hours; not sent'),below_condition:tr('未达到阈值','Condition not met'),
     cooldown:tr('冷却中，未发送','Cooling down; not sent'),queued:tr('已进入发送队列，请查阅发送记录','Queued; see delivery history'),
     queue_full:tr('队列已满，未发送','Queue full; not sent'),channel_changed:tr('渠道已变更，需重新授权','Channel changed; reauthorize'),
@@ -20,7 +20,7 @@
   function mount(root) {
     root.dataset.marketAlertMounted='true';root.classList.add('bp-live-pref');
     root.innerHTML='<section class="bp-pref-panel"><div class="bp-pref-heading"><div><h2>'+tr('自选行情提醒','Watchlist alerts')+
-      '</h2><p>'+tr('只检查本机已经授权且实际查看的最新快照，无额外网络轮询。从已测试机器人中逐条授权。','Evaluate only current authorized snapshots already viewed in this workspace. No extra polling; authorize each rule.')+
+      '</h2><p>'+tr('仅检查本机已查看且获授权的最新报价，不额外请求行情。每条规则需单独授权。','Alerts use only the latest authorized quotes viewed here. They do not fetch new quotes. Approve each rule separately.')+
       '</p></div><button type="button" data-market-refresh>'+tr('刷新','Refresh')+'</button></div>'+
       '<div class="bp-market-alert-guide"><div><p data-market-policy></p><p>'+tr('请先在消息提醒中配置并测试群机器人；发送回执也在该标签查看。','Configure and test group bots in Notifications, where delivery receipts are also listed.')+
       '</p></div><button type="button" data-settings-tab="notifications">'+tr('打开消息提醒','Open Notifications')+'</button></div>'+

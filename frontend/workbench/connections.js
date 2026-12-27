@@ -4,23 +4,23 @@ window.MakeResearchConnections=function({body}){
  const t=window.BPDisplay.tr;
  const okxErrors={
  "OKX_ACCOUNT_ENVIRONMENT": [
-  "站点或环境不匹配",
+  "请核对密钥所属的 OKX 站点，实盘账户需使用对应的实盘密钥。",
   "OKX rejected the site or environment. Use the region where the key was issued and a live key for a live connection."
  ],
  "OKX_ACCOUNT_IP": [
-  "IP 未获此密钥 授权。检查 OKX 的绑定设置和本机实际出网 IP。",
-  "The outgoing IP is not allowed by this key."
+  "当前 IP 不在密钥授权范围内，请核对 OKX 绑定的 IP 地址。",
+  "Check the IP addresses authorized for this OKX key."
  ],
  "OKX_ACCOUNT_PASSPHRASE": [
-  "OKX 拒绝了 密钥口令。请检查创建接口密钥时设置的口令。",
-  "OKX rejected the API passphrase."
+  "密钥口令不正确，请核对创建 OKX 密钥时设置的口令。",
+  "Check the passphrase set when you created this OKX key."
  ],
  "OKX_ACCOUNT_KEY": [
   "OKX 不识别此接口密钥，或密钥已失效。请核对站点和密钥状态。",
   "OKX did not recognize this key. Check site and key status."
  ],
  "OKX_ACCOUNT_SIGNATURE": [
-  "OKX 拒绝了签名。请核对接口密钥与签名密钥 是否配对。",
+  "OKX 拒绝了签名。请核对接口密钥与签名密钥是否配对。",
   "OKX rejected the signature. Check that the key and secret match."
  ],
  "OKX_ACCOUNT_CLOCK": [
@@ -28,11 +28,11 @@ window.MakeResearchConnections=function({body}){
   "OKX rejected the request timestamp. Synchronize the host clock."
  ],
  "OKX_ACCOUNT_DENIED": [
-  "OKX 拒绝了本次认证，但没有返回可确认的细分原因。请核对站点、出网 IP 和密钥。",
-  "OKX denied authentication without a recognized subtype. Check the site, IP binding and credentials."
+  "OKX 身份验证失败。请核对站点、授权 IP 和密钥。",
+  "OKX authentication failed. Check your region, authorized IP addresses and key."
  ],
  "OKX_ACCOUNT_READ_PERMISSION_REQUIRED": [
-  "OKX 没有为此密钥 返回只读权限，未读取余额。",
+  "未能确认密钥的读取权限，未读取余额。请检查 OKX 授权。",
   "OKX did not report Read permission, so no balance was retrieved."
  ],
  "OKX_ACCOUNT_RATE_LIMIT": [
@@ -147,7 +147,7 @@ window.MakeResearchConnections=function({body}){
   if(section!=='positions')html+='<label>'+t('产品类型','Product')+' <select data-product>'+Object.entries(products).map(([k,v])=>'<option value="'+k+'" '+(product===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
   if(['orders','fills'].includes(short))html+='<button type="button" data-record="'+(section===short?short+'Archive':short)+'">'+(section===short?t('较早记录 · 近 3 个月','Archive · 3 months'):t('返回近期记录','Recent records'))+'</button>';
   html+='</div><p class="conn-subtext">'+notes[section]+(short==='fills'?t('费用负为扣费、正为返佣；平仓盈亏为单笔原值，不是账户累计净收益，未提供结算币种不推断。',' Negative fees are charges, positive fees are rebates. Closing P&L is per fill, not total account return; the settlement currency is not inferred.'):'')+(section==='positions'?'':t('每页至多 50 条。',' Up to 50 rows per page.'))+t('衍生品按张，现货成交按基础币。',' Derivatives use contracts, spot fills use base currency.')+'</p>';
-  if(state.loading)html+='<p role="status">'+t('等待后台快照…','Waiting for background snapshot…')+'</p>';
+  if(state.loading)html+='<p role="status">'+t('正在读取账户记录…','Loading account records…')+'</p>';
   if(state.denied)html+='<p role="status">'+t('读取授权失效，旧快照已隐藏。','Read authorization failed; previous snapshot hidden.')+'</p>';
   if(state.failed||data?.stale)html+='<p role="status">'+t('本项更新失败，记录可能过期。请检查读取权限。','Update failed. Records may be stale. Check read permissions.')+'</p>';
   if(state.stale&&!state.failed)html+='<p role="status">'+t('当前显示上次快照，等待后台更新。','Showing the previous snapshot while updating.')+'</p>';
@@ -277,7 +277,7 @@ window.MakeResearchConnections=function({body}){
   if(editing==='add'||editing==='replace'||editing==='rename'){
    const current=editing==='add'?null:account;
    html+='<form class="conn-stage conn-editor" data-conn-editor autocomplete="off"><h3>'+({add:t('添加账户','Add account'),replace:t('替换接口密钥','Replace API key'),rename:window.BPDisplay.copy('重命名账户')}[editing])+window.BPDisplay.copy('</h3><label>账户名称<input name="label" maxlength="40" required value="')+esc(current?.label||'')+'"></label>';
-   if(editing!=='rename')html+=window.BPDisplay.copy('<label>注册站点<select name="region">')+Object.entries(regions).map(([key,value])=>'<option value="'+key+'"'+(key===current?.region?' selected':'')+'>'+value+'</option>').join('')+'</select></label>'+[['api_key',t('接口密钥','API key')],['api_secret',t('签名密钥','Secret key')],['passphrase',t('密钥口令','Passphrase')]].map(([key,label])=>'<label>'+label+'<input type="password" autocomplete="new-password" name="'+key+'" maxlength="256" required spellcheck="false"></label>').join('')+'<p>'+t('查询余额需要只读权限。交易所返回的权限据实显示；此页面不会执行交易、划转或提现。','Balance reads require Read. Permissions come from OKX; this page never trades, transfers, or withdraws.')+'</p>';
+   if(editing!=='rename')html+=window.BPDisplay.copy('<label>注册站点<select name="region">')+Object.entries(regions).map(([key,value])=>'<option value="'+key+'"'+(key===current?.region?' selected':'')+'>'+value+'</option>').join('')+'</select></label>'+[['api_key',t('接口密钥','API key')],['api_secret',t('签名密钥','Secret key')],['passphrase',t('密钥口令','Passphrase')]].map(([key,label])=>'<label>'+label+'<input type="password" autocomplete="new-password" name="'+key+'" maxlength="256" required spellcheck="false"></label>').join('')+'<p>'+t('查询余额需要只读权限。交易所返回的权限据实显示；此页面不会执行交易、划转或提现。','To view balances, use a key with Read permission. This page displays permissions reported by OKX and cannot trade, transfer or withdraw funds.')+'</p>';
    if(editing!=='rename'&&vaultState!=='ready')html+='<label><input required type="checkbox">'+t('无法加密保存，我选择仅本次服务使用，重启需重录','Storage unavailable. Use only until restart.')+'</label><input type="hidden" name="storage" value="session">';
    if(editing!=='rename'&&vaultState==='ready')html+='<label>'+t('密钥保管方式','Credential storage')+'<select name="storage"><option value="session">'+t('仅本次服务（重启需重录）','Until restart')+'</option><option value="vault"'+(editing==='add'||current?.storage==='vault'?' selected':'')+'>'+t('加密保存到本机','Save encrypted on this device')+'</option></select></label>';
    html+='<div class="conn-actions"><button type="submit" class="primary"'+(busy?' disabled':'')+window.BPDisplay.copy('>保存</button>')+button('cancel',window.BPDisplay.copy('取消'))+'</div></form>';

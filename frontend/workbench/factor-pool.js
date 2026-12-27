@@ -20,11 +20,20 @@ window.MakeFactorPool = (function () {
     }
     const r = await fetch('/api/v1/' + path, init);
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error('factor_request'),{status:r.status});
+    if (!r.ok) throw Object.assign(new Error('factor_request'),{status:r.status,code:data?.error?.code??data?.code});
     return data;
   }
 
   function safeError(e){
+    const reasons={
+      FACTOR_HISTORY_DISABLED:t('验证需要授权并启用 A 股公开历史行情，请检查行情来源。','Validation requires authorized public A-share history. Check Data sources.'),
+      FACTOR_SYMBOL_INVALID:t('请输入有效的 A 股代码，如 600000.SH。','Enter an A-share ticker such as 600000.SH.'),
+      FACTOR_INSUFFICIENT_HISTORY:t('可用日线不足 60 个交易日，请更换标的。','Fewer than 60 trading days are available. Choose another instrument.'),
+      FACTOR_HISTORY_INVALID:t('无法核实历史行情，请检查数据来源。','Could not verify historical prices. Check Data sources.'),
+      FACTOR_DUPLICATE:t('因子编码已存在，请更换编码。','This factor code is already in use. Choose another code.'),
+      FACTOR_IN_USE:t('请先移除使用该因子的组合。','Remove composites that use this factor first.')
+    };
+    if(Object.hasOwn(reasons,e?.code))return reasons[e.code];
     return ({400:t('请检查输入内容。','Check the input.'),403:t('当前操作未获授权。','This action is not authorized.'),404:t('未找到对应因子或资料。','Factor or data was not found.'),409:t('记录已有变更，请刷新后再试。','The record changed. Refresh and try again.'),422:t('输入无效或缺少必要资料。','Invalid input or required data is missing.'),429:t('请求过于频繁，请稍后再试。','Too many requests. Try again later.'),503:t('所需行情或服务暂不可用，请检查数据源。','Market data or service is unavailable. Check data sources.')})[e?.status]||t('操作暂未完成，请稍后再试。','The action did not complete. Try again later.');
   }
   function verdictText(v){
@@ -55,8 +64,8 @@ window.MakeFactorPool = (function () {
     const mineCard = el('section', null, 'pro-card bp-fp-card');
     mineCard.append(
       el('h2', t('内置因子模板', 'Factor templates')),
-      el('p', t('模型挖掘暂不可用。单因子验证需要启用 A 股历史行情，使用最多 240 个交易日的不复权数据。', 'Model mining is unavailable. Validation uses up to 240 unadjusted daily price observations from enabled public A-share sources.'), 'sub'),
-      el('p', t('历史相关性和分组差异不代表策略收益。未计费用、分红送转和滑点。', 'Historical diagnostics only. Costs, corporate actions and slippage are excluded.'), 'sub')
+      el('p', t('验证需授权并启用 A 股公开历史行情，使用最多 240 个交易日的不复权数据，不调用付费模型。', 'Validation requires authorized public A-share history. It uses up to 240 unadjusted daily bars without calling a paid model.'), 'sub'),
+      el('p', t('历史相关性和分组差异不代表策略收益。未计费用、分红送转和滑点。', 'Historical correlations and group spreads do not represent strategy returns. Fees, corporate actions and slippage are excluded.'), 'sub')
     );
     const mineGrid = el('div', null, 'bp-fp-inline-grid');
     const symWrap = el('label', t('验证标的', 'Symbol'), 'bp-fp-field');
@@ -322,8 +331,9 @@ window.MakeFactorPool = (function () {
     addBtn.onclick = async () => {
       if (busy) return;
       setBusy(true);
+      let saved;
       try {
-        const saved = await api('factors', {
+        saved = await api('factors', {
           code: fCode.value.trim(), name: fName.value.trim(), category: fCat.value.trim(),
           direction: Number(fDir.value), expression: fExpr.value.trim(), hypothesis: fHyp.value.trim(),
         });
@@ -331,7 +341,7 @@ window.MakeFactorPool = (function () {
         const result = await api('factors/validate', { code: saved.code, symbol: symInput.value.trim().toUpperCase(), horizon: Number(horSelect.value) });
         await loadPool();
         setMsg(t('已保存 ', 'Saved ') + saved.name + ' · ' + verdictText(result.verdict));
-      } catch (e) { setMsg(safeError(e), true); }
+      } catch (e) { setMsg((saved?t('因子已保存。','Factor saved. '):'')+safeError(e), true); }
       finally { setBusy(false); }
     };
 

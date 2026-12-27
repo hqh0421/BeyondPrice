@@ -32,7 +32,33 @@ try:
     case.plan_callback=plan
     output=tempfile.mkdtemp(prefix="bp-financial-agent-ui-")
     env=dict(os.environ,BP_STUDIO_QA_PORT=str(case.port),BP_STUDIO_QA_DIR=output,BP_STUDIO_QA_MODEL=first,BP_STUDIO_QA_ALT=second)
-    subprocess.run(["node",str(root/"scripts"/"verify-financial-agent-ui.cjs")],cwd=root,env=env,check=True,timeout=180)
+    # Hold a manual deep response after real streamed text but before saving.
+    # A single read-only status query from the browser releases the producer.
+    from threading import Event
+    from beyondprice.ai_research import AiResearch
+    run, status = AiResearch.run, AiResearch.turn_status
+    gates = {}
+
+    def delayed(self, data, *, stream=None, **kwargs):
+        if stream is None or data.get("agent_mode") != "deep":
+            return run(self, data, stream=stream, **kwargs)
+        gate = gates[data["turn_id"]] = Event()
+
+        def forward(packet):
+            stream(packet)
+            if packet["type"] == "delta" and not gate.wait(12):
+                raise AssertionError("preview status was never checked")
+        return run(self, data, stream=forward, **kwargs)
+
+    def observed(self, turn_id):
+        result = status(self, turn_id)
+        if turn_id in gates and result["state"] == "pending":
+            gates[turn_id].set()
+        return result
+
+    with patch.object(AiResearch, "run", delayed), patch.object(AiResearch, "turn_status", observed):
+        subprocess.run(["node",str(root/"scripts"/"verify-financial-agent-ui.cjs")],cwd=root,env=env,check=True,timeout=180)
+    assert len(gates) == 3 and all(g.is_set() for g in gates.values())
     assert len(case.calls)==16,len(case.calls)
     assert sum(1 for c in case.calls if "tool_ids" in c["messages"][0]["content"])==8
     assert len(upstream)==3,len(upstream)  # two widths, three modes, one issuer; shared source cache

@@ -7,7 +7,7 @@ import tempfile
 root=Path(__file__).resolve().parents[1]
 fixture=runpy.run_path(str(root/"scripts"/"verify-research-studio.py"),run_name="studio_fixture")
 out=tempfile.mkdtemp(prefix="bp-production-copy-ui-")
-for width,lang in [(1440,"zh-CN"),(390,"en-US")]:
+for width,lang in [(1440,"zh-CN"),(390,"en-US"),(390,"zh-CN"),(1440,"en-US")]:
     case=fixture["Cases"]("test_boundary_and_example")
     try:
         case.setUp()

@@ -7,7 +7,7 @@
   const hints = {dingtalk:'oapi.dingtalk.com/robot/send',feishu:'open.feishu.cn/open-apis/bot/v2/hook',wecom:'qyapi.weixin.qq.com/cgi-bin/webhook/send'};
   const states = {
     queued:tr('排队','Queued'),sending:tr('发送中','Sending'),accepted:tr('平台已确认接收','Provider accepted'),
-    rejected:tr('平台拒绝','Rejected'),blocked:tr('安全门禁阻止','Blocked'),uncertain:tr('结果不确定，不自动重发','Uncertain; no automatic retry'),
+    rejected:tr('平台拒绝','Rejected'),blocked:tr('未通过安全检查，未发送','Blocked by security checks'),uncertain:tr('结果不确定，不自动重发','Uncertain; no automatic retry'),
     expired:tr('已过期','Expired'),canceled:tr('已取消','Canceled'),queue_full:tr('队列已满，未发送','Queue full; not sent')
   };
   const events = {market_threshold:tr('行情阈值','Market threshold'),test:tr('通道测试','Channel test'),research_completed:tr('投研完成','Research completed')};

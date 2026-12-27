@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s);
 const body=$('#body');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const paths={usage:[window.BPDisplay.tr('运营与用量','Usage & operations'),'clock'],chat:[window.BPDisplay.copy('AI 投研'),'msg'],profile:[window.BPDisplay.copy('标的档案'),'layers'],watch:[window.BPDisplay.copy('观察清单'),'check'],journal:[window.BPDisplay.tr('日志管理','Research records'),'note'],market:[window.BPDisplay.copy('行情'),'up'],lab:[window.BPDisplay.copy('证据对照'),'layers'],backtest:[window.BPDisplay.copy('回测'),'clock'],strategy:[window.BPDisplay.copy('策略'),'file'],portfolio:[window.BPDisplay.copy('资产总览'),'layers'],connections:[window.BPDisplay.copy('账户连接'),'external'],preferences:[window.BPDisplay.copy('数据与设置'),'note']};
+const paths={usage:[window.BPDisplay.tr('模型用量','Model usage'),'clock'],chat:[window.BPDisplay.copy('AI 投研'),'msg'],profile:[window.BPDisplay.copy('标的档案'),'layers'],watch:[window.BPDisplay.copy('观察清单'),'check'],journal:[window.BPDisplay.tr('研究日志','Research records'),'note'],market:[window.BPDisplay.copy('行情'),'up'],lab:[window.BPDisplay.copy('证据对照'),'layers'],backtest:[window.BPDisplay.copy('回测'),'clock'],strategy:[window.BPDisplay.copy('策略'),'file'],portfolio:[window.BPDisplay.copy('资产总览'),'layers'],connections:[window.BPDisplay.copy('账户连接'),'external'],preferences:[window.BPDisplay.copy('数据与设置'),'note']};
 const glyph={msg:'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',layers:'m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5',check:'m5 12 4 4 10-10',note:'M6 3h12v18H6Zm3 5h6m-6 4h6m-6 4h4',up:'m3 18 6-7 4 3 7-9m-5 0h5v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',file:'M6 3h8l4 4v14H6Zm8 0v5h4m-9 4h6m-6 4h6',external:'M13 5h6v6m0-6-9 9m1-7H5v12h12v-6',rail:'M3 4h18v16H3zM9 4v16',close:'m6 6 12 12M6 18 18 6',history:'M3 11a9 9 0 1 1 2.6 7.3M3 4v7h7m2-4v5l3 2',plus:'M12 5v14M5 12h14'};
 const icon=(n,w=17)=>'<svg viewBox="0 0 24 24" width="'+w+'" height="'+w+'" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="'+glyph[n]+'"/></svg>';
 const workspace=window.BPWorkspace;
@@ -18,7 +18,7 @@ const menu=(k,short=false)=>{
  return '<button type="button" class="rail-item'+(short?' rail-utility':'')+'" data-page="'+k+'" title="'+label+'" aria-label="'+label+'" '+(current?'aria-current="page"':'')+'>'+icon(paths[k][1])+(!short?'<span>'+label+'</span>':'')+(k==='watch'?'<small data-watch-count class="rail-count" aria-hidden="true"></small>':'')+'</button>';
 };
 const navGroup=(title,keys)=>'<section class="rail-group"><div class="rail-caption">'+title+'</div>'+keys.map(k=>menu(k)).join('')+'</section>';
-const heading=(k,line)=>window.BPDisplay.copy('<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">')+paths[k][0]+'</h1><p class="sub">'+line+'</p></header>';
+const heading=(k,line)=>window.BPDisplay.copy('<header class="pro-title"><p class="eyebrow">价格之外</p><h1 id="page-title">')+paths[k][0]+'</h1>'+(line?'<p class="sub">'+line+'</p>':'')+'</header>';
 function syncLayoutControls(){
  for(const b of document.querySelectorAll('[data-tier-settings] [data-tier]'))b.setAttribute('aria-pressed',String(b.dataset.tier===tier));
 }
@@ -27,12 +27,12 @@ function rail(){
  const isShown=mq.matches?mobile:!fold;
  $('#rail').innerHTML=window.BPDisplay.copy('<div class="rail-brand"><img src="/workbench/brand/mark-mono.svg" alt="" width="36" height="36"><span>价格之外<small>BeyondPrice</small></span><button type="button" class="square mobile-close" data-fold aria-label="收起侧栏">')+icon('close')+window.BPDisplay.copy('</button></div><nav class="rail-nav" aria-label="工作台">')+
   navGroup(t('盯盘','Markets'),['market','watch'])+navGroup(t('研究','Research'),['chat','journal'])+(tier==='desk'?navGroup(t('专业工具','Professional tools'),pro):'')+
-  '</nav><div class="rail-foot">'+menu('portfolio')+'<div class="rail-system">'+menu('preferences')+menu('usage',true)+'</div>'+window.BPDisplay.copy('<p>官方行情 · 只读</p></div>');
+  '</nav><div class="rail-foot">'+menu('portfolio')+'<div class="rail-system">'+menu('preferences')+menu('usage',true)+'</div>'+window.BPDisplay.copy('<p>行情只读</p></div>');
  const researchButtons=page==='chat'?'<div class="bp-research-bar" role="group" aria-label="'+t('投研会话操作','Research conversation controls')+'">'+
   '<button type="button" data-research-header="history" aria-haspopup="dialog" aria-label="'+t('历史对话','History')+'" title="'+t('历史对话','History')+'">'+icon('history',16)+'<span>'+t('历史对话','History')+'</span></button>'+
   '<button type="button" data-research-header="new" aria-label="'+t('新建对话','New chat')+'" title="'+t('新建对话','New chat')+'">'+icon('plus',16)+'<span>'+t('新建对话','New chat')+'</span></button></div>':'';
  $('#brandbar').classList.toggle('bp-has-research-bar',page==='chat');
- $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right">'+researchButtons+'<span class="sub bp-workspace-sync" data-workspace-status aria-live="polite"></span><span class="pill live-clue"><i></i>官方数据 · 只读</span></div>');
+ $('#brandbar').innerHTML='<div class="trail"><button type="button" data-fold class="square rail-toggle" aria-label="'+(isShown?window.BPDisplay.copy('收起侧栏'):window.BPDisplay.copy('展开侧栏'))+'" aria-expanded="'+isShown+'" aria-controls="rail">'+icon('rail')+window.BPDisplay.copy('</button><span>价格之外</span><strong>')+paths[page][0]+window.BPDisplay.copy('</strong></div><div class="bar-right">'+researchButtons+'<span class="sub bp-workspace-sync" data-workspace-status aria-live="polite"></span><span class="pill live-clue"><i></i>只读访问</span></div>');
  live.rail();paintWorkspaceStatus();syncLayoutControls();
 }
 function paintWorkspaceStatus(){
@@ -41,7 +41,7 @@ function paintWorkspaceStatus(){
 }
 document.addEventListener('bp:workspace-status',paintWorkspaceStatus);
 const info={
- lab:[t('暂无可用披露资料','No filings available'),t('可查看包含原始文件、披露日期与来源的资料。','Evidence review requires original filings, dates and sources.')],
+ lab:[t('暂无可用披露资料','No filings available'),t('核对证据需要原始文件、披露日期和来源。','Evidence review requires original filings, dates and sources.')],
  backtest:[t('暂无回测记录','No backtests yet'),t('回测需要完整行情、交易规则和成本数据；目前不提供未经验证的收益或绩效。','Backtests require complete market history, trading rules and costs. Unverified performance is not shown.')],
  strategy:[t('暂无已发布的策略','No published strategies'),t('策略仅供研究，不会下单、撤单或划转。','Strategies are research-only. No orders, cancellations or transfers are performed.')],
 
@@ -105,7 +105,7 @@ function render(){
   window.MakeFactorPool.mount(mount);return;
  }
  const [status,detail]=info[page];
- body.innerHTML=heading(page,status)+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+'</section>';
+ body.innerHTML=heading(page,'')+'<section class="pro-card not-ready"><h2>'+status+'</h2><p class="sub">'+detail+'</p>'+'</section>';
 }
 function go(k){if(!Object.hasOwn(paths,k)||pro.includes(k)&&tier!=='desk')return;page=k;mobile=false;render();body.scrollTop=0;body.focus({preventScroll:true});}
 const connections=window.MakeResearchConnections({body});
