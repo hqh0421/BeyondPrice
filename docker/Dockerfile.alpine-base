@@ -1,0 +1,7 @@
+# Official Python linux/amd64 manifest: docker.io/library/python, 3.12-alpine3.24.
+ARG BP_ALPINE_SOURCE=python@sha256:a61cbd76a882645de7f91423329fe43a67eed60d7da24f9e5331414bb3618b20
+FROM ${BP_ALPINE_SOURCE}
+RUN set -eux; \
+    printf '%s\n' 'https://dl-cdn.alpinelinux.org/alpine/v3.24/main' 'https://dl-cdn.alpinelinux.org/alpine/v3.24/community' > /etc/apk/repositories; \
+    apk upgrade --no-cache; \
+    python -c 'import sqlite3, ssl; print(sqlite3.sqlite_version, ssl.OPENSSL_VERSION)'

@@ -1,5 +1,7 @@
 # Docker 部署手册
 
+> 生产发布使用 [安全加固研究镜像](hardened-research-image.md) 流程及严格供应链门禁。下方开发示例不代表生产验收。
+
 从仓库根目录运行命令。Docker Desktop 须使用 Linux 容器；使用支持 `--wait` 和 Dockerfile 专属忽略规则的 Compose V2 / BuildKit。不要将本地验收服务暴露到公网。
 
 ## 目录与文档
@@ -56,6 +58,6 @@ docker build --pull=false --network=none -f "$PWD/docker/Dockerfile.harness" --b
 BP_HARNESS_IMAGE=beyondprice-harness:local docker compose -f docker/compose.yaml -f docker/compose.harness.yaml up -d --no-build --pull never
 ```
 
-轮包准备校验全部固定SDK模块源码（归一化Windows行尾）及许可证、12个依赖SHA256；安装在镜像构建阶段离线完成。镜像导入后通过 `/api/v1/ai-research/capabilities` 确认 `deep=true`。可选 `BP_RESEARCH_DEEP_PRICE` 仅本地部署环境设置为 JSON，例如 `{"profile_id":"<32位当前模型ID>","model_revision":"<32位当前版本>","input_cny_per_million":"1.00","output_cny_per_million":"2.00","max_cny":"0.10"}`（数字为接口演示而非厂商报价）。费率须用户核实且绑定当前模型版本，保守请求量预留不是精确账单；未配置时UI明确提示金额无硬上限。
+轮包准备校验全部固定SDK模块源码（归一化Windows行尾）及许可证、13个构建依赖SHA256；安装在镜像构建阶段离线完成。镜像导入后通过 `/api/v1/ai-research/capabilities` 确认 `deep=true`。可选 `BP_RESEARCH_DEEP_PRICE` 仅本地部署环境设置为 JSON，例如 `{"profile_id":"<32位当前模型ID>","model_revision":"<32位当前版本>","input_cny_per_million":"1.00","output_cny_per_million":"2.00","max_cny":"0.10"}`（数字为接口演示而非厂商报价）。费率须用户核实且绑定当前模型版本，保守请求量预留不是精确账单；未配置时UI明确提示金额无硬上限。
 
 验收：`python docker/verify-docker.py --image sha256:<本机SDK镜像ID> --require-harness` 使用一个独立临时容器、合成两发行人、真实SDK与Mock、持久化及静态页面；不会触发付费模型、真实账户或真实SEC。临时资源全部回收。

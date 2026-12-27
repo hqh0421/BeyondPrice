@@ -1,10 +1,35 @@
 # Build with an exact local BeyondPrice runtime image and a verified wheel-only context.
 ARG BP_RUNTIME_IMAGE
-FROM ${BP_RUNTIME_IMAGE}
+FROM ${BP_RUNTIME_IMAGE} AS build_tools
 USER root
 RUN --mount=type=bind,source=.,target=/wheels,ro \
     cd /wheels && sha256sum -c SHA256SUMS && \
-    python -m pip install --no-cache-dir --no-index --no-deps --require-hashes --find-links=/wheels -r /wheels/harness-requirements.lock && \
-    python -m pip install --no-cache-dir --no-index --no-deps /wheels/qianzhi_harness-0.2.0-py3-none-any.whl && \
+    python -m pip install --no-cache-dir --no-index --no-deps --force-reinstall --require-hashes --find-links=/wheels -r /wheels/harness-requirements.lock && \
+    python -m pip install --no-cache-dir --no-index --no-deps --force-reinstall /wheels/qianzhi_harness-0.2.0-py3-none-any.whl && \
     python -m pip check && python -c "from qianzhi_harness import run_verify_refine; assert callable(run_verify_refine)"
-USER 10001
+USER 10001:10001
+
+# No installer or bundled installer wheels in the final, read-only runtime.
+# Optional image builders must explicitly target build_tools before their own hardening.
+FROM build_tools AS stripped
+USER root
+RUN python -m pip uninstall --yes pip && \
+    python -c "import pathlib, shutil, sysconfig; p=pathlib.Path(sysconfig.get_path('stdlib'))/'ensurepip'; shutil.rmtree(p) if p.is_dir() else None" && \
+    python -c "from importlib.util import find_spec; assert find_spec('pip') is None and find_spec('ensurepip') is None; from qianzhi_harness import run_verify_refine; assert callable(run_verify_refine)"
+USER 10001:10001
+
+# Export only the final root filesystem, not the vulnerable installer or superseded
+# OS layers. Re-declare the fixed service config from docker/Dockerfile.
+FROM scratch AS runtime
+COPY --from=stripped / /
+ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=C.UTF-8 \
+    PYTHONPATH=/opt/beyondprice/app \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /opt/beyondprice
+USER 10001:10001
+STOPSIGNAL SIGINT
+HEALTHCHECK --interval=10s --timeout=4s --start-period=5s --retries=3 \
+    CMD ["python", "entrypoint.py", "check"]
+CMD ["python", "entrypoint.py"]
