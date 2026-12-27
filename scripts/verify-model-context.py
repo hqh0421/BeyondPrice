@@ -22,6 +22,18 @@ class ContextCase(Base):
         return self.request(STREAM if stream else "/api/v1/ai-research",body,raw=stream)
     def result(self,events):
         return next(e["item"] for e in events if e.get("type")=="result")
+    def test_mode_sets_output_budget_and_uses_model_maximum(self):
+        p=self.save(public_dns=True,context_window=40960,max_output_tokens=4096)["profile"]
+        fast=self.result(self.request_turn(p["id"],revision=p["model_revision"],agent_mode="fast"))
+        self.assertEqual(fast["generation_limits"]["context_window"],40960)
+        self.assertEqual(self.calls[-1]["max_tokens"],1536)
+        self.assertIn("Answer the specific question directly",self.calls[-1]["messages"][0]["content"])
+        standard=self.result(self.request_turn(p["id"],revision=p["model_revision"],agent_mode="standard"))
+        self.assertEqual(standard["generation_limits"]["context_window"],40960)
+        self.assertEqual(self.calls[-1]["max_tokens"],4096)
+        self.assertIn("structured evidence-led analysis",self.calls[-1]["messages"][0]["content"])
+        self.assertNotIn("reasoning_effort",self.calls[-1])
+
     def test_context_unknown_default_and_legacy_http(self):
         p=self.save(public_dns=True)["profile"]
         self.assertIsNone(p["context_window"]);self.assertIsNone(p["max_output_tokens"])
@@ -135,5 +147,5 @@ class ContextCase(Base):
         self.assertEqual(result["report_mode"],"report")
 
 if __name__=="__main__":
-    suite=unittest.TestSuite(ContextCase(n) for n in ("test_context_unknown_default_and_legacy_http","test_caps_and_revision_persist_no_probe_on_cap_edit","test_length_and_provider_context_error_no_replay","test_actual_report_mode_output_and_old_context_unchanged","test_history_excerpts_fit_and_scope_replay_conflict","test_explicit_context_requires_model_revision","test_ollama_actual_terminal_reason_unknown_or_reported"))
+    suite=unittest.TestSuite(ContextCase(n) for n in ("test_mode_sets_output_budget_and_uses_model_maximum","test_context_unknown_default_and_legacy_http","test_caps_and_revision_persist_no_probe_on_cap_edit","test_length_and_provider_context_error_no_replay","test_actual_report_mode_output_and_old_context_unchanged","test_history_excerpts_fit_and_scope_replay_conflict","test_explicit_context_requires_model_revision","test_ollama_actual_terminal_reason_unknown_or_reported"))
     raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())

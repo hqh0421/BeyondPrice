@@ -29,7 +29,7 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(base)&&out&&/^[a-f0-9]{32}$/.test(id)&
    await page.locator('.bp-report-preview-size summary').click();
    const slider=page.locator('.bp-report-preview-size input').first();const old=Number(await slider.inputValue());await slider.press('ArrowRight');assert(Number(await slider.inputValue())>old);
    await page.locator('.bp-report-preview-toolbar button').click();
-   await page.locator('#bp-research-mode').selectOption('report');
+   await page.locator('#bp-research-mode-trigger').click();await page.locator('#bp-research-mode-menu [data-value=report]').click();
    const question='Please analyze cash flow using the selected evidence ('+width+').';await page.locator('#bp-research-question').fill(question);
    await page.locator('[form="bp-chat-question-form"]').click();
    const turn=page.locator('.bp-research-turn').filter({hasText:question}).last();await turn.locator('.bp-report-conclusion').waitFor();

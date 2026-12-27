@@ -21,14 +21,17 @@ sources=ResearchSources(user_agent="BeyondPrice fixture@example.invalid",downloa
 try:
     with patch("beyondprice.research_studio.ResearchSources",return_value=sources):
         case.setUp()
-    case.profile()
+    first=case.req({"action":"save","id":None,"provider":"openai_compatible","endpoint":f"http://127.0.0.1:{case.model_port}","model":"fixture-model","label":"Research 40K","credential":"none","api_key":"","context_window":40960,"max_output_tokens":4096},path="/api/v1/models/settings")["last_saved_id"]
+    second=case.req({"action":"save","id":None,"provider":"openai_compatible","endpoint":f"http://127.0.0.1:{case.model_port}","model":"fixture-alt","label":"Research 8K","credential":"none","api_key":"","context_window":8192,"max_output_tokens":2048},path="/api/v1/models/settings")["last_saved_id"]
+    assert first!=second and len(case.calls)==2 and all(c.get("max_tokens")==32 for c in case.calls), case.calls
+    case.calls.clear()  # two synthetic save-and-test probes, distinct from research dispatches
     def plan(prompt):
         if "observations" not in prompt:return ["sec_financials","sec_quarterly","sec_filings"]
         used={o["tool"] for o in prompt["observations"]}
         return [n for n in ("sec_quarterly","sec_financials","sec_filings") if n not in used][:2]
     case.plan_callback=plan
     output=tempfile.mkdtemp(prefix="bp-financial-agent-ui-")
-    env=dict(os.environ,BP_STUDIO_QA_PORT=str(case.port),BP_STUDIO_QA_DIR=output)
+    env=dict(os.environ,BP_STUDIO_QA_PORT=str(case.port),BP_STUDIO_QA_DIR=output,BP_STUDIO_QA_MODEL=first,BP_STUDIO_QA_ALT=second)
     subprocess.run(["node",str(root/"scripts"/"verify-financial-agent-ui.cjs")],cwd=root,env=env,check=True,timeout=180)
     assert len(case.calls)==16,len(case.calls)
     assert sum(1 for c in case.calls if "tool_ids" in c["messages"][0]["content"])==8

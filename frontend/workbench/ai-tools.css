@@ -126,15 +126,6 @@
   color: #25302a;
   font-weight: 600;
 }
-.bp-research-mode-select {
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--line, #dedede);
-  border-radius: 7px;
-  background: #fff;
-  color: inherit;
-  font-size: .8rem;
-}
 .bp-research-turn:has(.bp-research-report-deep) { grid-template-columns: minmax(0, 1fr); }
 .bp-research-report-deep {
   min-width: 0;

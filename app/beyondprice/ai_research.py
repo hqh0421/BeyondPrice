@@ -588,6 +588,12 @@ class AiResearch:
         agent_mode = data.get("agent_mode", "standard")
         if agent_mode not in ("fast", "standard", "deep") or (agent_mode == "fast" and report_mode != "brief") or (agent_mode == "deep" and (report_mode != "report" or not data.get("turn_id"))):
             raise ResearchProblem(422, "AI_RESEARCH_INVALID")
+        output_profile = "quick" if agent_mode == "fast" else report_mode
+        mode_guidance = {
+            "fast": " Answer the specific question directly, briefly and accurately. Avoid broad exploratory analysis unless essential to qualify the answer.",
+            "standard": " Use a structured evidence-led analysis, distinguish facts from inference, and state material uncertainties without unnecessary length.",
+            "deep": " Synthesize the researched evidence across relevant dimensions, address material contradictions and risks, compare plausible explanations, and explicitly identify missing evidence. Keep conclusions proportional to evidence.",
+        }[agent_mode]
         if agent_mode == "deep" and (not harness_available() or (studio is None and data.get("report_tools") is not True) or (studio is not None and "collect" not in studio)):
             raise ResearchProblem(409, "AI_RESEARCH_HARNESS_REQUIRED")
         report_tools = data.get("report_tools", False)
@@ -667,7 +673,7 @@ class AiResearch:
             policy = None
             if isinstance(self.models, ModelSettings):
                 try:
-                    policy = self.models.research_policy(profile, context_limit, model_revision, report_mode)
+                    policy = self.models.research_policy(profile, context_limit, model_revision, output_profile)
                 except ModelSettingsError as exc:
                     # Older callers did not carry a revision and historically delegated
                     # missing model handling to generation. Never relax a new scoped request.
@@ -677,7 +683,7 @@ class AiResearch:
                 if policy is not None:
                     window, target = policy
                     base_system = studio["system"] if studio is not None else (_REPORT_SYSTEM if is_report else {"EDUCATION": _EDUCATION, "GENERAL": _GENERAL}.get(symbol, _SYSTEM))
-                    minimal = [{"role":"system","content":base_system}, {"role":"user","content":question}]
+                    minimal = [{"role":"system","content":base_system + mode_guidance}, {"role":"user","content":question}]
                     if window is not None and conservative_input_budget(minimal) + min(256, target) > window:
                         raise ResearchProblem(422, "AI_RESEARCH_MODEL_CONTEXT_INPUT_LIMIT")
             if stream is not None:
@@ -740,6 +746,7 @@ class AiResearch:
                       {"EDUCATION": _EDUCATION, "GENERAL": _GENERAL}.get(symbol, _SYSTEM))
             if studio is not None:
                 system = studio["system"]
+            system += mode_guidance
             if report_tools or studio is not None and "trace" in studio:
                 system += (" Tool trace records available, missing and failed lookups. "
                            "Relate each conclusion to the actual question and state which evidence is missing. "
@@ -780,7 +787,7 @@ class AiResearch:
                     agent_budget.reserve_final([{"role":"system","content":system}, {"role":"user","content":prompt}])
                 except AgentBudgetError:
                     raise ResearchProblem(422, "AI_RESEARCH_AGENT_BUDGET") from None
-            options = {"output_mode": report_mode, **scope}
+            options = {"output_mode": output_profile, **scope}
             if stream is not None:
                 stream({"type": "status", "stage": "generating"})
                 options["on_delta"] = lambda text: stream({"type": "delta", "text": text})

@@ -62,7 +62,14 @@ class Cases(unittest.TestCase):
             def do_POST(self):
                 req=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 owner.calls.append(req)
-                msg=json.loads(req["messages"][-1]["content"])
+                try:
+                    msg=json.loads(req["messages"][-1]["content"])
+                except json.JSONDecodeError:
+                    if req.get("max_tokens")!=32 or req.get("stream"):
+                        raise
+                    body=json.dumps({"model":req["model"],"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5}}).encode()
+                    self.send_response(200);self.send_header("Content-Type","application/json")
+                    self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body);return
                 ev=msg.get("evidence",[])
                 citation=f" [{ev[0]['id']}]" if ev else ""
                 answer="\n\n".join("# "+heading+"\n\n"+"Synthetic mock report"+citation for heading in _SECTIONS)

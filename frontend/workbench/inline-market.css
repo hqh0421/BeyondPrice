@@ -142,7 +142,7 @@
 .bp-chat-model-slot,.bp-chat-model-choice{min-width:0}
 .bp-chat-model-slot{display:flex;align-items:center}
 .bp-chat-model-choice{display:inline-flex;position:relative;max-width:min(100%,245px)}
-.bp-chat-model-choice:after{content:"";pointer-events:none;position:absolute;right:10px;top:calc(50% - 4px);width:5px;height:5px;border:solid currentColor;border-width:0 1.3px 1.3px 0;transform:rotate(45deg)}
+
 .bp-chat-bar :is(select,.bp-chat-setup,.bp-chat-utility){box-sizing:border-box;display:block;max-width:100%;min-height:33px;padding:6px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#353c37;border:1px solid transparent;border-radius:7px;font:inherit;font-size:13px;line-height:19px;cursor:pointer}
 .bp-chat-bar :is(select,.bp-chat-setup,.bp-chat-utility){background:transparent}
 .bp-chat-bar .bp-chat-model-choice select{appearance:none;padding-right:27px;width:100%}
@@ -318,9 +318,27 @@
 
 .bp-watchpage .bp-list-caption span:nth-child(3){text-align:right}
 
-/* Context scope is compact and wraps independently of the send actions. */
-.bp-chat-model-slot{flex-wrap:wrap;gap:4px 6px}
-.bp-research-context-select{max-width:100%;min-width:0;height:28px;padding:0 8px;border:1px solid var(--line,#dedede);border-radius:7px;background:#fff;color:inherit;font-size:.78rem}
+/* Research composer: two consistent, application-native selectors. */
+.bp-chat-model-slot{flex-wrap:wrap;gap:6px;min-width:0}
+.bp-research-choice{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.bp-research-choice--model{flex:0 1 auto;max-width:min(100%,238px)}
+.bp-research-choice--mode{flex:0 0 auto}
+.bp-research-choice-trigger{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;height:34px;padding:0 10px;border:1px solid #d9ddda;border-radius:9px;background:var(--paper,#fff);color:#272e29;font:inherit;font-size:13px;line-height:1.25;text-align:left;cursor:pointer;transition:background .14s,border-color .14s}
+.bp-chat-bar .bp-research-choice-trigger{justify-content:space-between}.bp-research-choice--model .bp-research-choice-trigger{max-width:100%}
+.bp-research-choice-trigger:is(:hover,[aria-expanded=true]){border-color:#a3aca5;background:#f3f5f3}
+.bp-research-choice-trigger:disabled{cursor:default;opacity:.55}
+.bp-research-choice-value{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.bp-research-choice-chevron{flex:none;width:6px;height:6px;margin:0 2px 3px 1px;border:solid currentColor;border-width:0 1.3px 1.3px 0;transform:rotate(45deg);opacity:.8}
+.bp-research-choice-trigger[aria-expanded=true] .bp-research-choice-chevron{transform:rotate(225deg);margin-top:4px;margin-bottom:0}
+.bp-research-choice-menu{position:fixed;z-index:90;display:grid;gap:2px;padding:5px;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;border:1px solid #d5dad6;border-radius:12px;background:var(--paper,#fff);box-shadow:0 12px 36px #212a2420,0 2px 5px #212a2410}
+.bp-research-choice-option{display:flex;align-items:center;gap:12px;justify-content:space-between;min-width:0;width:100%;padding:9px 10px;border:1px solid transparent;border-radius:8px;background:transparent;text-align:left;color:#272e29;font:inherit;font-size:13px;line-height:1.35;white-space:normal;cursor:pointer}
+.bp-research-choice-option:is(:hover,:focus-visible){background:#f0f2f0;outline:none;border-color:#bdc6bf}
+.bp-research-choice-option[aria-selected=true]{background:#edf0ed}
+.bp-research-choice-option-copy{display:grid;gap:3px;min-width:0;flex:1;white-space:normal;text-align:left}
+.bp-research-choice-option-title{font-weight:650;overflow-wrap:anywhere}
+.bp-research-choice-option-detail{font-size:11px;font-weight:400;color:#66716a;overflow-wrap:anywhere}
+.bp-research-choice-check{flex:none;visibility:hidden;font-size:14px;font-weight:700}
+.bp-research-choice-option[aria-selected=true] .bp-research-choice-check{visibility:visible}
 .bp-chat-context-note:empty{display:none}
 .bp-chat-context-note{margin:3px 0 0;font-size:11px;line-height:1.45}
-@media(max-width:470px){.bp-chat-model-slot{align-items:center}.bp-research-context-select{flex:0 1 auto;max-width:100%}}
+@media(max-width:470px){.bp-chat-model-slot{gap:4px;align-items:center}.bp-research-choice--model{flex:0 1 auto;max-width:min(100%,148px)}.bp-research-choice-trigger{height:32px;padding:0 8px;font-size:12px}.bp-research-choice-menu{border-radius:10px}.bp-research-choice-option{padding:9px}}

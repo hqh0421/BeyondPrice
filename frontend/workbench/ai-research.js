@@ -23,6 +23,63 @@ window.MakeAIResearch=function(){
  const states=new Map();
  const el=(tag,value,css)=>{const n=document.createElement(tag);if(value!=null)n.textContent=String(value);if(css)n.className=css;return n;};
  const button=(value,css='outline')=>{const n=el('button',value,css);n.type='button';return n;};
+
+ // Keep the semantic native select as non-visual state for the existing model
+ // loader and compatibility hooks. The visible control is a keyboard-accessible
+ // listbox with restrained, app-native styling, never an OS select popup.
+ function researchChoice(select,label,kind){
+  const wrap=el('div',null,'bp-research-choice bp-research-choice--'+kind);
+  select.hidden=true;select.tabIndex=-1;select.setAttribute('aria-hidden','true');
+  const trigger=button(null,'bp-research-choice-trigger');trigger.id=select.id+'-trigger';
+  const value=el('span',null,'bp-research-choice-value');
+  const chevron=el('span',null,'bp-research-choice-chevron');chevron.setAttribute('aria-hidden','true');
+  trigger.append(value,chevron);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');
+  const list=el('div',null,'bp-research-choice-menu');list.id=select.id+'-menu';list.hidden=true;
+  list.setAttribute('role','listbox');list.setAttribute('aria-label',label);trigger.setAttribute('aria-controls',list.id);
+  wrap.append(select,trigger,list);
+  let cleanup=null;
+  const chosen=()=>[...select.options].find(o=>o.value===select.value);
+  function close(focus=false){if(list.hidden)return;list.hidden=true;trigger.setAttribute('aria-expanded','false');cleanup?.abort();cleanup=null;if(focus&&!trigger.disabled)trigger.focus({preventScroll:true});}
+  function sync(){const opt=chosen();const title=opt?.dataset.title||opt?.textContent||label;
+   value.textContent=title;trigger.title=opt?.textContent||label;trigger.setAttribute('aria-label',label+'：'+title);trigger.disabled=select.disabled||!opt;
+   if(trigger.disabled||wrap.hidden)close();
+   if(!list.hidden)for(const item of list.querySelectorAll('[role=option]'))item.setAttribute('aria-selected',String(item.dataset.value===select.value));
+  }
+  function place(){if(list.hidden)return;const r=trigger.getBoundingClientRect(),vw=document.documentElement.clientWidth,vh=window.innerHeight;
+   const preferred=kind==='model'?Math.max(280,r.width):238;
+   const width=Math.min(preferred,Math.max(160,vw-20));list.style.width=width+'px';
+   const left=Math.max(10,Math.min(r.left,vw-width-10));list.style.left=left+'px';
+   const above=Math.max(0,r.top-14),below=Math.max(0,vh-r.bottom-14);
+   const openUp=above>=Math.min(214,list.scrollHeight)||above>below;
+   const max=Math.max(90,Math.min(360,openUp?above:below));list.style.maxHeight=max+'px';
+   const height=list.getBoundingClientRect().height;list.style.top=Math.max(6,openUp?r.top-height-7:r.bottom+7)+'px';
+  }
+  function items(){return [...list.querySelectorAll('[role=option]')];}
+  function choose(option){if(select.disabled||!option||option.disabled)return;select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));sync();close(true);}
+  function open(direction=0){if(trigger.disabled)return;list.replaceChildren();
+   for(const opt of select.options){if(opt.disabled)continue;const item=button(null,'bp-research-choice-option');item.setAttribute('role','option');item.tabIndex=-1;item.dataset.value=opt.value;item.setAttribute('aria-selected',String(opt.value===select.value));
+    const text=el('span',null,'bp-research-choice-option-copy');text.append(el('span',opt.dataset.title||opt.textContent,'bp-research-choice-option-title'));
+    if(opt.dataset.detail)text.append(el('span',opt.dataset.detail,'bp-research-choice-option-detail'));
+    const check=el('span','✓','bp-research-choice-check');check.setAttribute('aria-hidden','true');item.append(text,check);item.addEventListener('click',()=>choose(opt));list.append(item);
+   }
+   if(!list.children.length)return;list.hidden=false;trigger.setAttribute('aria-expanded','true');place();
+   cleanup?.abort();cleanup=new AbortController();const signal=cleanup.signal;
+   document.addEventListener('pointerdown',e=>{if(!wrap.contains(e.target))close();},{capture:true,signal});
+   window.addEventListener('resize',place,{signal});window.addEventListener('scroll',place,{capture:true,signal});
+   const options=items(),selected=options.findIndex(n=>n.dataset.value===select.value);const idx=selected>=0?selected:direction<0?options.length-1:0;
+   options[idx]?.focus({preventScroll:true});options[idx]?.scrollIntoView({block:'nearest'});
+  }
+  trigger.addEventListener('click',()=>list.hidden?open():close(true));
+  trigger.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();open(e.key==='ArrowUp'?-1:1);}});
+  list.addEventListener('keydown',e=>{const options=items(),i=options.indexOf(document.activeElement);let next;
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true);return;}
+   if(e.key==='ArrowDown')next=(i+1)%options.length;else if(e.key==='ArrowUp')next=(i-1+options.length)%options.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=options.length-1;else return;
+   e.preventDefault();options[next]?.focus({preventScroll:true});options[next]?.scrollIntoView({block:'nearest'});
+  });
+  wrap.addEventListener('focusout',e=>{if(!wrap.contains(e.relatedTarget))close();});
+  select.addEventListener('change',sync);sync();return {node:wrap,sync,close};
+ }
+
  const fail=code=>Object.assign(Error('research'),{code});
  const ready=p=>p.key_configured===true||p.credential==='none';
  async function request(url,body){
@@ -1002,26 +1059,20 @@ window.MakeAIResearch=function(){
   return t('正文请求输出上限：','Requested final answer output cap: ')+tokenText(limits.requested_output_tokens)+t(' 词元；服务商报告输出：',' tokens; provider-reported output: ')+(Number.isSafeInteger(limits.provider_output_tokens)?limits.provider_output_tokens.toLocaleString():t('未知','Unknown'))+
    t('；上下文范围：','; context scope: ')+tokenText(limits.context_window)+t('；停止原因：','; finish reason: ')+(limits.finish_reason==='length'?t('长度限制','Length limit'):limits.finish_reason==='stop'?t('正常停止','Stop'):t('服务商未报告','Not reported by provider'));
  }
- function contextOptions(s,force=false){
-  const p=profileCache?.profiles.find(p=>p.id===s.picker.value),identity=p?.id+'|'+(p?.model_revision||'');
-  const ceilings=[p?.context_window,p?.gateway_context_window].filter(v=>Number.isSafeInteger(v)&&v>=1024);const limit=ceilings.length?Math.min(...ceilings):null;
-  if(force||s.contextIdentity!==identity){
-   s.contextIdentity=identity;s.contextPicker.replaceChildren();
-   const title=limit?t('上下文 最大 ','Context max ')+tokenText(limit):t('上下文 自动（上限未知）','Context auto (max unknown)');
-   s.contextPicker.append(new Option(title,limit?String(limit):''));
-   for(const n of [1024,2048,4096,8192,16384,32768,65536,131072,262144,1048576])if(limit===null||n<limit)s.contextPicker.append(new Option((limit?t('上下文 ','Context '):t('输入预算 ','Context budget '))+tokenText(n),String(n)));
-  }
-  const limits=[p?.max_output_tokens,p?.gateway_max_output_tokens].filter(v=>Number.isSafeInteger(v)&&v>0);const modelMax=limits.length?Math.min(...limits):262144;const output=Math.min(s.modePicker.value==='report'?8192:4096,modelMax);
-  const cap=s.modePicker.value==='auto'?t('自动：快问/标准 ','Auto: quick/standard ')+tokenText(Math.min(4096,output))+t('，深研 ','; deep ')+tokenText(Math.min(8192,modelMax)):tokenText(output);
-  s.contextNote.textContent=p?t('正文输出上限：','Final answer output cap: ')+cap+t(' 词元；上下文：',' tokens; context: ')+tokenText(limit)+t('。规划额外调用按所选模式限制，实际词元由供应商报告。','. Planning calls depend on the selected mode; actual token counts come from the provider.'):'';
+ function modelPolicyNote(s){
+  const p=profileCache?.profiles.find(p=>p.id===s.picker.value);
+  if(!p){s.contextNote.textContent='';return;}
+  const ceilings=[p.context_window,p.gateway_context_window].filter(v=>Number.isSafeInteger(v)&&v>=1024);
+  const limit=ceilings.length?Math.min(...ceilings):null;
+  const context=limit?t('上下文 '+tokenText(limit)+'（自动）','Context '+tokenText(limit)+' (automatic)'):t('上下文自动（上限未知）','Context automatic (max unknown)');
+  s.contextNote.textContent=context+' · '+t('推理策略按研究模式自动管理','Reasoning strategy follows the research mode');
  }
  function controls(s){
   const available=!!s.picker.value, loading=s.profileState==='loading', failed=s.profileState==='failed';
   s.picker.disabled=s.busy||!available;
   s.modePicker.disabled=s.busy;
   if(s.studyButton){s.studyButton.disabled=s.busy;s.studyButton.hidden=s.modePicker.value!=='report';}
-  s.contextPicker.disabled=s.busy||!available||!persistedId.test(profileCache?.profiles.find(p=>p.id===s.picker.value)?.model_revision??'');s.contextPicker.hidden=!available;
-  contextOptions(s);
+  modelPolicyNote(s);s.modelMenu.sync();s.modeMenu.sync();
   if(s.modePicker.value==='auto'){s.contextNote.textContent += t(' · 自动识别意图；深研需确认。',' · Auto detects intent; deep research requires confirmation.');}
   if(s.modePicker.value==='report'&&!s.study){s.contextNote.textContent += s.harnessDeep?t(' · 深研最多3次规划/5工具，若未配置有效计价，仅限制调用次数及请求量。',' · Deep: up to 3 plans/5 tools; without a valid tariff, limits are calls and request size.') : t(' · 深研引擎未启用，可选择标准投研或已有研报资料。',' · Deep engine unavailable; select standard research or prepared sources.');}
   s.modelChoice.hidden=!available;
@@ -1078,7 +1129,7 @@ window.MakeAIResearch=function(){
    const m=await meta(force);
    const prior=s.picker.value||s.initialProfile;
    const available=m.profiles.filter(ready);
-   const choices=available.map(p=>{const n=el('option',[p.label,p.model].filter((v,i,a)=>typeof v==='string'&&v&&a.indexOf(v)===i).join(' · '));n.value=p.id;return n;});
+   const choices=available.map(p=>{const title=typeof p.label==='string'&&p.label.trim()?p.label:p.model;const n=el('option',[title,p.model].filter((v,i,a)=>typeof v==='string'&&v&&a.indexOf(v)===i).join(' · '));n.value=p.id;n.dataset.title=title;n.dataset.detail=p.model===title?'':p.model;return n;});
    s.picker.replaceChildren(...choices);
    s.profileState='loaded';
    if(choices.length){
@@ -1098,10 +1149,9 @@ window.MakeAIResearch=function(){
   const qLabel=el('label',t('研究问题','Research question'),'bp-chat-sr'),question=el('textarea');
   qLabel.htmlFor=question.id='bp-research-question';question.maxLength=500;question.rows=2;
   question.placeholder=t('问公司、行业、大盘或宏观，例如：美元走强通常会影响什么？','Ask about companies, industries, markets or the economy. What does a stronger dollar usually affect?');
-  const pLabel=el('label',t('使用模型','Model profile'),'bp-chat-sr'),picker=el('select');
-  pLabel.htmlFor=picker.id='bp-research-model';
-  const modelChoice=el('span',null,'bp-chat-model-choice');
-  modelChoice.append(pLabel,picker);
+  const picker=el('select');picker.id='bp-research-model';
+  const modelMenu=researchChoice(picker,t('使用模型','Model profile'),'model');
+  const modelChoice=modelMenu.node;
   const reload=button(t('重试加载模型','Retry model list'),'bp-chat-utility');
   const setup=button(t('配置模型','Set up model'),'bp-chat-setup');setup.hidden=true;
   setup.addEventListener('click',()=>{document.querySelector('#rail [data-page="preferences"]')?.click();document.querySelector('[data-settings-tab="models"]')?.click();});
@@ -1117,16 +1167,17 @@ window.MakeAIResearch=function(){
   const recoverButton=button(t('查询上次结果','Check last request'),'bp-chat-utility');
   const dismissButton=button(t('不再等待','Stop waiting'),'bp-chat-utility');
   turnActions.append(recoverButton,dismissButton);
-  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelNotice,send,status,turnActions,profileState:'loading',items:[],openReports:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
-  const modeLabel=el('label',t('输出模式','Output mode'),'bp-chat-sr'),modePicker=el('select');
-  s.modePicker=modePicker;
-  modeLabel.htmlFor=modePicker.id='bp-research-mode';
-  modePicker.className='bp-research-mode-select';
-  modePicker.append(new Option(t('自动','Auto'),'auto'),new Option(t('快问','Quick'),'quick'),new Option(t('标准投研','Standard research'),'brief'),new Option(t('深度研报','Deep report'),'report'));modePicker.value='auto';s.harnessDeep=false;
-  const contextLabel=el('label',t('上下文范围','Context scope'),'bp-chat-sr'),contextPicker=el('select');
-  contextPicker.id='bp-research-context';contextPicker.className='bp-research-context-select';contextLabel.htmlFor=contextPicker.id;
-  s.contextPicker=contextPicker;s.contextNote=el('p',null,'bp-chat-context-note');
-  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,modeLabel,modePicker,contextLabel,contextPicker,setup,reload);
+  const s={symbol,section,history:area,question,picker,reload,setup,modelChoice,modelMenu,modelNotice,send,status,turnActions,profileState:'loading',items:[],openReports:[],loaded:false,busy:false,reviewPending:new Set(),reviewEdits:new Map(),reviewRevision:0};
+  const modePicker=el('select');s.modePicker=modePicker;modePicker.id='bp-research-mode';
+  for(const [value,title,detail] of [
+   ['auto',t('自动','Auto'),t('按问题选择合适的研究方式','Choose the appropriate mode for the question')],
+   ['quick',t('快问','Quick'),t('直接回答，轻量分析','Direct answers, lightweight analysis')],
+   ['brief',t('标准研报','Standard report'),t('结合证据，系统分析','Evidence-led, structured analysis')],
+   ['report',t('深度研报','Deep report'),t('多轮研究与综合判断','Multi-step research and synthesis')],
+  ]){const option=new Option(title,value);option.dataset.title=title;option.dataset.detail=detail;modePicker.append(option);}
+  modePicker.value='auto';s.harnessDeep=false;s.modeMenu=researchChoice(modePicker,t('研究模式','Research mode'),'mode');
+  s.contextNote=el('p',null,'bp-chat-context-note');
+  const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,s.modeMenu.node,setup,reload);
   const study=studyControl(s);modelSlot.append(study.open);
   void request(endpoint+'/capabilities').then(c=>{s.harnessDeep=c.deep===true;controls(s);}).catch(()=>{s.harnessDeep=false;controls(s);});
 
@@ -1189,8 +1240,8 @@ window.MakeAIResearch=function(){
    clearTurn(pendingId);s.pendingQuestion='';s.previewText='';history(s);s.status.textContent=t('已停止等待，没有发起新请求。','Stopped waiting. No new request was sent.');
   });
   question.addEventListener('input',()=>{status.textContent='';controls(s);});
-  picker.addEventListener('change',()=>{contextOptions(s,true);controls(s);});
-  modePicker.addEventListener('change',()=>controls(s));contextPicker.addEventListener('change',()=>controls(s));
+  picker.addEventListener('change',()=>controls(s));
+  modePicker.addEventListener('change',()=>controls(s));
   reload.addEventListener('click',()=>{void profiles(s,true);if(s.symbol)void loadHistory(s,true);});
   const canSend=()=>current===s&&section.isConnected&&!s.busy&&!s.historyOpening&&!pendingId&&!readPending()&&s.profileState==='loaded'&&picker.value&&question.value.trim();
   let composing=false;
@@ -1215,7 +1266,7 @@ window.MakeAIResearch=function(){
    if(!canSend())return;
    const profile=profileCache?.profiles.find(p=>p.id===picker.value);
    if(!profile||!ready(profile))return;
-   const value=question.value.trim(),parentId=s.tailId??null,selection=contextPicker.value,revision=profile.model_revision;
+   const value=question.value.trim(),parentId=s.tailId??null,revision=profile.model_revision;
    const selectedMode=modePicker.value, attached=selectedMode==='report'?s.study:null;
    let reportMode=selectedMode==='report'?'report':'brief';
    let agentMode=attached?'standard':selectedMode==='quick'?'fast':selectedMode==='report'?'deep':'standard';
@@ -1231,7 +1282,7 @@ window.MakeAIResearch=function(){
      (ticker.test(s.freeReport?.symbol??'')?s.freeReport.symbol:ticker.test(s.symbol)?s.symbol:null);
     const result=attached?null:await request(endpoint+'/intent',{question:value,hint,
      report_tools:true,...(selectedMode==='auto'?{agent_auto:true}:{})}).catch(()=>null);
-    if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||contextPicker.value!==selection||!profileCache?.profiles.some(p=>p.id===profile.id&&p.model_revision===revision&&ready(p))){
+    if(current!==s||!section.isConnected||question.value.trim()!==value||picker.value!==profile.id||modePicker.value!==selectedMode||!profileCache?.profiles.some(p=>p.id===profile.id&&p.model_revision===revision&&ready(p))){
      status.textContent=t('未发送；研究范围或模型已变更。','Not sent. The research scope or model changed.');return;
     }
     if(selectedMode==='auto'&&!attached){
@@ -1259,7 +1310,7 @@ window.MakeAIResearch=function(){
      symbol==='EDUCATION'?t('投教问题 · 不发送标的证据','Investor education · no instrument evidence'):
      (reportMode==='report'?t('深度研报 · 最多五项取证与测算：','Full report · up to five lookups: '):t('研究范围：','Scope: '))+symbols.join(' / ');
     history(s);
-    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(!attached?{agent_mode:agentMode}:{}),...(attached?{research_draft_id:attached.draft_id,research_consent:true}:reportMode==='report'?{report_tools:true}:{}),...(persistedId.test(revision??'')?{context_limit:selection?Number(selection):null,model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
+    const r=await streamResearch({symbol,symbols,question:value,profile_id:profile.id,turn_id:turnId,mode:reportMode,...(!attached?{agent_mode:agentMode}:{}),...(attached?{research_draft_id:attached.draft_id,research_consent:true}:reportMode==='report'?{report_tools:true}:{}),...(persistedId.test(revision??'')?{model_revision:revision}:{}),...(parentId?{parent_id:parentId}:{})},packet=>{
      if(packet.type==='status'&&['evidence','generating'].includes(packet.stage)){s.previewStage=packet.stage;s.agentRound=Number.isInteger(packet.round)?packet.round:s.agentRound;}
      if(packet.type==='delta'&&typeof packet.text==='string'){
       s.previewStage='generating';

@@ -40,7 +40,8 @@ const wait=async (check,label)=>{for(let i=0;i<150;i++){if(check())return;await 
  const turns=Number(new URL(location.href).searchParams.get('turns')||2);
  const single=turns===1;
  await wait(()=>q('.bp-chat-transcript').querySelectorAll('article').length===turns,'conversation turns');
- await wait(()=>q('#bp-research-context')?.options.length>0,'context picker ready');
+ await wait(()=>q('#bp-research-model')?.options.length>0,'model choice ready');
+ invariant(!q('#bp-research-context'),'context picker removed');
  const area0=q('.bp-chat-transcript'),composer0=q('.bp-chat-composer');
  const bounds=el=>{const v=el.getBoundingClientRect();return [v.left,v.top,v.width,v.height].map(x=>Math.round(x*100)/100);};
  document.documentElement.dataset.geometry=JSON.stringify([bounds(area0),bounds(composer0)]);
