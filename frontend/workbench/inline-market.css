@@ -339,6 +339,12 @@
 .bp-research-choice-option-detail{font-size:11px;font-weight:400;color:#66716a;overflow-wrap:anywhere}
 .bp-research-choice-check{flex:none;visibility:hidden;font-size:14px;font-weight:700}
 .bp-research-choice-option[aria-selected=true] .bp-research-choice-check{visibility:visible}
-.bp-chat-context-note:empty{display:none}
-.bp-chat-context-note{margin:3px 0 0;font-size:11px;line-height:1.45}
+.bp-chat-privacy-trigger{border:0;background:transparent;color:var(--soft,#59625c);font:inherit;font-size:17px;line-height:1;width:30px;height:32px;padding:0;flex:0 0 auto;border-radius:6px;cursor:pointer}
+.bp-chat-privacy-trigger:hover{background:#eef0ee;color:#263129}
+.bp-chat-privacy-dialog{width:min(440px,calc(100vw - 32px));max-width:100%;padding:20px;border:1px solid #cdd1cf;border-radius:14px;color:#263129;background:#fff;box-shadow:0 8px 30px #1c292426}
+.bp-chat-privacy-dialog::backdrop{background:#131a174d}
+.bp-chat-privacy-dialog h2{margin:0 0 12px;font-size:18px}
+.bp-chat-privacy-dialog p{margin:0 0 12px;font-size:14px;line-height:1.65}
+.bp-chat-privacy-dialog button{display:block;margin-left:auto}
+.bp-research-diagnostics{margin-top:10px;color:var(--soft,#59625c)}
 @media(max-width:470px){.bp-chat-model-slot{gap:4px;align-items:center}.bp-research-choice--model{flex:0 1 auto;max-width:min(100%,148px)}.bp-research-choice-trigger{height:32px;padding:0 8px;font-size:12px}.bp-research-choice-menu{border-radius:10px}.bp-research-choice-option{padding:9px}}

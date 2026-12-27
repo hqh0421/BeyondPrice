@@ -1059,22 +1059,13 @@ window.MakeAIResearch=function(){
   return t('正文请求输出上限：','Requested final answer output cap: ')+tokenText(limits.requested_output_tokens)+t(' 词元；服务商报告输出：',' tokens; provider-reported output: ')+(Number.isSafeInteger(limits.provider_output_tokens)?limits.provider_output_tokens.toLocaleString():t('未知','Unknown'))+
    t('；上下文范围：','; context scope: ')+tokenText(limits.context_window)+t('；停止原因：','; finish reason: ')+(limits.finish_reason==='length'?t('长度限制','Length limit'):limits.finish_reason==='stop'?t('正常停止','Stop'):t('服务商未报告','Not reported by provider'));
  }
- function modelPolicyNote(s){
-  const p=profileCache?.profiles.find(p=>p.id===s.picker.value);
-  if(!p){s.contextNote.textContent='';return;}
-  const ceilings=[p.context_window,p.gateway_context_window].filter(v=>Number.isSafeInteger(v)&&v>=1024);
-  const limit=ceilings.length?Math.min(...ceilings):null;
-  const context=limit?t('上下文 '+tokenText(limit)+'（自动）','Context '+tokenText(limit)+' (automatic)'):t('上下文自动（上限未知）','Context automatic (max unknown)');
-  s.contextNote.textContent=context+' · '+t('推理策略按研究模式自动管理','Reasoning strategy follows the research mode');
- }
  function controls(s){
   const available=!!s.picker.value, loading=s.profileState==='loading', failed=s.profileState==='failed';
   s.picker.disabled=s.busy||!available;
   s.modePicker.disabled=s.busy;
   if(s.studyButton){s.studyButton.disabled=s.busy;s.studyButton.hidden=s.modePicker.value!=='report';}
-  modelPolicyNote(s);s.modelMenu.sync();s.modeMenu.sync();
-  if(s.modePicker.value==='auto'){s.contextNote.textContent += t(' · 自动识别意图；深研需确认。',' · Auto detects intent; deep research requires confirmation.');}
-  if(s.modePicker.value==='report'&&!s.study){s.contextNote.textContent += s.harnessDeep?t(' · 深研最多3次规划/5工具，若未配置有效计价，仅限制调用次数及请求量。',' · Deep: up to 3 plans/5 tools; without a valid tariff, limits are calls and request size.') : t(' · 深研引擎未启用，可选择标准投研或已有研报资料。',' · Deep engine unavailable; select standard research or prepared sources.');}
+  s.modelMenu.sync();s.modeMenu.sync();
+  s.modeNotice.textContent=s.modePicker.value==='report'&&!s.study&&!s.harnessDeep?t('深度研报暂不可用，可切换标准研报或选择已有资料。','Deep reports are unavailable. Choose a standard report or saved sources.'):'';
   s.modelChoice.hidden=!available;
   s.setup.hidden=available||loading||failed;
   s.reload.hidden=!failed;
@@ -1141,6 +1132,15 @@ window.MakeAIResearch=function(){
    s.modelNotice.textContent=t('暂时无法读取模型配置。','Model profiles are temporarily unavailable.');
   }finally{controls(s);}
  }
+ function privacyControl(){
+  const label=t('数据与隐私','Data & privacy');
+  const open=button('ⓘ','bp-chat-privacy-trigger');open.setAttribute('aria-label',label);open.title=label;open.setAttribute('aria-haspopup','dialog');
+  const modal=el('dialog',null,'bp-chat-privacy-dialog');modal.setAttribute('aria-label',label);
+  const close=button(t('关闭','Close'),'bp-chat-review-button');
+  modal.append(el('h2',label),el('p',t('发送研究问题时，所选模型会收到问题、公开资料及最近三轮对话的摘要片段。','When you send a question, the selected model receives your question, public sources and excerpts from up to three recent turns.')),el('p',t('草稿附件和账户信息不会发送给模型。选择已保存的研报资料时，会在发送前另行确认。','Draft attachments and account information are not sent to the model. Saved report sources require separate confirmation before sending.')),close);
+  open.addEventListener('click',()=>modal.showModal());close.addEventListener('click',()=>modal.close());modal.addEventListener('close',()=>{if(open.isConnected)open.focus({preventScroll:true});});
+  return {open,modal};
+ }
  function create(symbol){
   const section=el('section',null,'bp-ai-research');
   section.setAttribute('aria-label',t('AI 投研','AI research'));
@@ -1176,7 +1176,7 @@ window.MakeAIResearch=function(){
    ['report',t('深度研报','Deep report'),t('多轮研究与综合判断','Multi-step research and synthesis')],
   ]){const option=new Option(title,value);option.dataset.title=title;option.dataset.detail=detail;modePicker.append(option);}
   modePicker.value='auto';s.harnessDeep=false;s.modeMenu=researchChoice(modePicker,t('研究模式','Research mode'),'mode');
-  s.contextNote=el('p',null,'bp-chat-context-note');
+  s.modeNotice=el('p',null,'sub');s.modeNotice.setAttribute('role','status');
   const modelSlot=el('div',null,'bp-chat-model-slot');modelSlot.append(modelChoice,s.modeMenu.node,setup,reload);
   const study=studyControl(s);modelSlot.append(study.open);
   void request(endpoint+'/capabilities').then(c=>{s.harnessDeep=c.deep===true;controls(s);}).catch(()=>{s.harnessDeep=false;controls(s);});
@@ -1187,10 +1187,11 @@ window.MakeAIResearch=function(){
   const sendActions=el('div',null,'bp-chat-send-actions');
   s.voice=window.MakeResearchVoice?.({question});
   if(s.voice?.node)sendActions.append(s.voice.node);
-  sendActions.append(send);
+  const privacy=privacyControl();
+  sendActions.append(privacy.open,send);
   bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(el('p',t('向所选模型发送问题、可用公开资料及本对话最近三轮的摘要片段。不发送附件或账户信息。','Sends your question, public evidence and excerpts from up to three recent turns in this chat to the selected model. No attachments or account data.'),'bp-chat-privacy'),modelNotice,s.contextNote,status,turnActions);
+  foot.append(modelNotice,s.modeNotice,status,turnActions);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
   if(s.voice?.preview)entry.append(s.voice.preview);
@@ -1232,7 +1233,7 @@ window.MakeAIResearch=function(){
    },
   });
   reading.append(s.turnRail.node,area);
-  section.append(reading,latestSlot,composer,previewTools(s),study.modal);
+  section.append(reading,latestSlot,composer,previewTools(s),study.modal,privacy.modal);
   recoverButton.addEventListener('click',()=>void recoverTurn(s,pendingId));
   dismissButton.addEventListener('click',()=>{
    if(s.busy||s.recovering||!pendingId)return;
