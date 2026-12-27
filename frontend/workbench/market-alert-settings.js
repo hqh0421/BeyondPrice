@@ -11,7 +11,7 @@
   const errors={MARKET_ALERT_NOT_WATCHED:tr('请先把标的加入自选并保存。','Add and save the instrument in your watchlist first.'),
     MARKET_ALERT_CHANGED:tr('规则已变更，请刷新。','Rule changed; refresh.'),
     MARKET_ALERT_CHANNEL_UNTESTED:tr('所有选中的机器人须先通过通道测试。','Test all selected bots first.'),
-    MARKET_ALERT_CONSENT_REQUIRED:tr('部署外发未授权或未确认订阅。','Outbound delivery or subscription consent is missing.'),
+    MARKET_ALERT_CONSENT_REQUIRED:tr('发送提醒尚未启用，或订阅未确认。','Alert delivery is not enabled or the subscription is unconfirmed.'),
     MARKET_ALERT_VAULT_LOCKED:tr('加密库未就绪。','Encrypted vault unavailable.'),
     MARKET_ALERT_LIMIT:tr('最多 40 条规则。','Up to 40 rules.'),
     MARKET_ALERT_INVALID:tr('参数无效，请核对阈值、时间和渠道。','Check threshold, quiet hours and channels.')};
@@ -69,7 +69,7 @@
     }
     function render(data) {
       snapshot=data;
-      q('[data-market-policy]').textContent=(!data.delivery_allowed?tr('部署端外发关闭；规则仅能保存。','Outbound disabled; save drafts only.'):tr('外发许可已配置；仍需逐规则订阅。','Outbound policy allows explicit subscriptions.'))+
+      q('[data-market-policy]').textContent=(!data.delivery_allowed?tr('提醒发送未启用，仍可保存规则。','Alert delivery is off. Rules can still be saved.'):tr('提醒发送已启用，请按需订阅规则。','Alert delivery is enabled. Subscribe to individual rules.'))+
         (data.vault_state!=='ready'?' '+tr('本机凭据库未就绪，不能启用订阅。','Vault unavailable; subscriptions cannot be enabled.'):'')+
         (!data.watchlist.length?' '+tr('请先添加自选。','Add watchlist symbols first.'):'');
       choices(true);list.replaceChildren();

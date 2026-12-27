@@ -13,7 +13,7 @@
   const events = {market_threshold:tr('行情阈值','Market threshold'),test:tr('通道测试','Channel test'),research_completed:tr('投研完成','Research completed')};
   const errors = {
     IM_VAULT_LOCKED:tr('本机加密库未解锁，不能保存或发送。','Unlock the local vault before saving or sending.'),
-    IM_DELIVERY_DISABLED:tr('部署端尚未授权外发。','Outbound delivery is disabled by deployment policy.'),
+    IM_DELIVERY_DISABLED:tr('消息发送尚未启用。','Message delivery is not enabled.'),
     IM_CONFIGURATION_CHANGED:tr('配置已变更，请刷新后再试。','Configuration changed. Refresh and try again.'),
     IM_TEST_REQUIRED:tr('请先完成当前配置的通道测试。','Test the current configuration first.'),
     IM_TEST_RATE_LIMIT:tr('同一通道 30 秒内只能提交一次测试。','Only one test per channel every 30 seconds.'),
@@ -327,7 +327,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           btn.hidden=!visible[btn.dataset.action];
           btn.disabled=busy||btn.hidden||(btn.dataset.action==='test'&&!(configured&&vault&&(snapshot?.test_allowed??allowed)));
           if(btn.dataset.action==='test'){
-            btn.title=!ready?tr('状态未确认','Status unconfirmed'):!configured?tr('请先保存机器人配置','Configure the bot first'):!vault?tr('本地密钥库不可用','Local vault unavailable'):!(snapshot?.test_allowed??allowed)?tr('部署策略未允许测试','Testing disabled by deployment policy'):'';
+            btn.title=!ready?tr('状态未确认','Status unconfirmed'):!configured?tr('请先保存机器人配置','Configure the bot first'):!vault?tr('本地密钥库不可用','Local vault unavailable'):!(snapshot?.test_allowed??allowed)?tr('测试发送未启用','Test delivery is not enabled'):'';
             card.querySelector('[data-im-test-hint]').textContent=btn.title;
           }
         }
@@ -336,7 +336,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     function paint(data) {
       snapshot=data;
       q('[data-im-policy]').textContent=(data.vault_state==='ready'?tr('本地加密密钥库已就绪。','Local encrypted vault ready.'):tr('本地密钥库不可用。','Local vault unavailable.'))+' '+
-        ((data.test_allowed??data.delivery_allowed)?tr('允许手动发送测试。','Explicit test delivery allowed.'):tr('部署策略关闭测试外发。','Test delivery disabled by deployment policy.'))+' '+
+        ((data.test_allowed??data.delivery_allowed)?tr('可以手动测试。','Test delivery is available.'):tr('测试发送未启用。','Test delivery is not enabled.'))+' '+
         (data.delivery_allowed?tr('订阅外发可用，需明确授权。','Subscriptions require explicit consent.'):tr('自动订阅外发关闭。','Automatic subscription delivery is off.'));
       root.querySelectorAll('[data-im-channel]').forEach(card=>{
         const s=channelState(card.dataset.imChannel), label=card.querySelector('[data-im-state]');

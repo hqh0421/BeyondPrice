@@ -25,7 +25,7 @@
       auth_failed:t('认证失败，检查密钥或授权','Authentication failed; check key or permissions'),
       unsupported:t('回复格式不兼容，检查接口类型','Incompatible reply; check the API type'),
       unreachable:t('无法连接服务，检查网络或 HTTPS','Could not reach the service; check network or HTTPS'),
-      endpoint_error:t('生成接口不可用，检查基础地址和接口类型','Generation endpoint unavailable; check the base URL and API type'),
+      endpoint_error:t('模型暂不可用，请检查连接设置','Model unavailable. Check connection settings.'),
       timeout:t('生成验证超时，模型未返回可用回复','Generation check timed out without a usable reply'),
       empty_response:t('服务未返回可用的正文','The service returned no usable assistant text'),
       blocked:t('此地址或凭据来源不允许自动检测','Endpoint or credential cannot be probed'),
@@ -47,10 +47,10 @@
       label('credential',text('凭据来源','Credential source'),select('credential',[['none',t('不使用密钥','No key')],['session',t('仅本次服务','Until service restart')],['vault',t('加密保存到本机','Save encrypted on this device')],['environment',t('部署侧环境变量','Deployment environment')]]))+
       label('context_window',text('模型最大上下文（词元）','Model context window (tokens)'),'<input name="context_window" type="number" min="1024" max="16777216" step="1" placeholder="'+text('未知 / 自动','Unknown / Auto')+'">')+
       label('max_output_tokens',text('模型最大输出（词元）','Model max output (tokens)'),'<input name="max_output_tokens" type="number" min="64" max="262144" step="1" placeholder="'+text('未知','Unknown')+'">')+
-      '<small class="bp-model-url sub">'+text('请按供应商已确认的模型或网关限制填写；空白表示未知。短测试不验证上下文/输出上限，也不会自动猜测。','Enter confirmed provider/model or gateway limits; blank means unknown. A short test does not verify limits, and they are never guessed.')+'</small>'+
+      '<small class="bp-model-url sub">'+text('请按服务商确认的上限填写。留空表示未知；连接测试不验证容量上限。','Enter the limits confirmed by your provider. Leave blank if unknown; connection tests do not verify capacity.')+'</small>'+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
       '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-environment hidden>'+text('部署侧凭据可能在产品之外轮换，仅部署侧精确域名允许清单可启用公网 DNS；此配置选项不可用。','Deployment credentials may rotate outside the product. Only the deployment exact-host allowlist can enable public DNS; this option is unavailable.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
-      '</div><p class="sub">'+text('智枢专属连接只核对模型目录，不消耗推理 Token。','Zhishu validates its model catalog without inference.')+'</p><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
+      '</div><p class="sub">'+text('智枢连接测试仅查询可用模型，不发起推理。','Zhishu connection tests list available models without inference.')+'</p><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
     let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled';
@@ -156,7 +156,7 @@
     for(const k of ['provider','endpoint','model'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.context_window.value='';fields.max_output_tokens.value='';});
     fields.credential.addEventListener('change',()=>{fields.public_dns.checked=false;keyState();});
     list.addEventListener('click',e=>{const b=e.target.closest('[data-model-id]');if(!busy&&b){open(b.dataset.modelId);list.querySelector('[aria-pressed=true]')?.focus();setStatus('');}});
-    q('[data-model-zhishu]').addEventListener('click',()=>{if(!busy&&ready){open(null);fields.label.value=t('智枢本机网关','Zhishu local gateway');fields.provider.value='openai_compatible';fields.endpoint.value='http://127.0.0.1:18887/v1';fields.credential.value=vaultState==='ready'?'vault':'session';fields.context_window.value='';fields.max_output_tokens.value='';keyState();setStatus(t('从智枢复制已启用模型 ID 和下游 zsk_ 密钥。保存时只查询模型目录，不发起推理。','Copy an enabled model ID and a downstream zsk_ key from Zhishu. Saving queries its model catalog without inference.'));fields.model.focus();}});
+    q('[data-model-zhishu]').addEventListener('click',()=>{if(!busy&&ready){open(null);fields.label.value=t('智枢本机网关','Zhishu local gateway');fields.provider.value='openai_compatible';fields.endpoint.value='http://127.0.0.1:18887/v1';fields.credential.value=vaultState==='ready'?'vault':'session';fields.context_window.value='';fields.max_output_tokens.value='';keyState();setStatus(t('请输入智枢中启用的模型 ID 和 API 密钥。保存时只核对模型，不发起推理。','Enter an enabled model ID and API key from Zhishu. Saving checks the model without inference.'));fields.model.focus();}});
     q('[data-model-add]').addEventListener('click',()=>{if(!busy){open(null);setStatus('');fields.label.focus();}});
     form.addEventListener('submit',ev=>{
       ev.preventDefault();if(!ready||busy)return;
@@ -197,7 +197,7 @@
         confirmed=true;fingerprint=key;
         const {totals,daily,models}=view;
         const calls=t('有用量回执的调用','Calls with usage'), input=t('输入词元','Input tokens'), output=t('输出词元','Output tokens'), total=t('总词元','Total tokens');
-        if(totals.calls===0){pane.innerHTML='<p class="bp-model-empty">'+t('暂无用量记录。投研目前未接入模型。','No usage recorded. Research is not connected to a model yet.')+'</p>';return;}
+        if(totals.calls===0){pane.innerHTML='<p class="bp-model-empty">'+t('暂无用量记录。','No usage recorded yet.')+'</p>';return;}
         const selected=pane.querySelector('[data-section-tab][aria-selected="true"]')?.dataset.sectionTab;
         pane.innerHTML='<div class="bp-model-metrics">'+metric('calls',calls,totals)+metric('input_tokens',input,totals)+metric('output_tokens',output,totals)+metric('total_tokens',total,totals)+'</div>'+
           '<p>'+t('字段回传次数（输入 / 输出 / 总量）：','Calls reporting each field (input / output / total): ')+' '+[totals.input_reported,totals.output_reported,totals.total_reported].map(nb).join(' / ')+'. '+t('缺失字段不记为零，也不推算总量。','Missing values are not counted as zero or used to estimate a total.')+'</p>'+

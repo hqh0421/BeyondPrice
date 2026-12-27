@@ -17,7 +17,7 @@
   us_real_10y:'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve',
   usd_cny:'https://www.federalreserve.gov/releases/h10/current/'
  };
- const statusNames={missing:t('缺少有效观测值','No valid observation'),unavailable:t('当次读取不可用','Unavailable'),stale:t('观测日期较早','Older observation')};
+ const statusNames={missing:t('缺少有效观测值','No valid observation'),unavailable:t('暂不可用','Unavailable'),stale:t('观测日期较早','Older observation')};
  const note=t('最新公布的日度背景，不是实时汇率，不作为个股估值、市场情绪评分或买卖信号。各指标的观察日期可能不同。','Latest published daily context, not a live FX quote, valuation input, sentiment score, or trading signal. Observation dates may differ.');
  const caption=t('美联储 H.10 的人民币参考为人民币/美元，非离岸 CNH 或人民银行中间价。','Fed H.10 USD/CNY is CNY per USD; not offshore CNH or the PBOC central parity.');
  const el=(tag,word)=>{const d=document.createElement(tag);if(word!==undefined)d.textContent=word;return d;};
@@ -48,13 +48,13 @@
      const usable= ['available','stale'].includes(item.status)&&typeof item.value==='string'&&/^-?[0-9]{1,5}(\.[0-9]{1,8})?$/.test(item.value)&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.observation_date);
      row.append(el('span',usable?' · '+item.value+' '+units[item.unit]+' · '+t('观测：','Observed: ')+item.observation_date:' · '+(statusNames[item.status]||statusNames.unavailable)));
      if(usable&&item.status==='stale')row.append(el('span',' · '+statusNames.stale));
-     if(usable&&typeof item.release_date==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.release_date))row.append(el('span',' · '+t('发布批次日期：','Release date: ')+item.release_date));
+     if(usable&&typeof item.release_date==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.release_date))row.append(el('span',' · '+t('发布日期：','Release date: ')+item.release_date));
      list.append(row);
     }
     result.replaceChildren(list);
     button.textContent=t('刷新宏观背景','Refresh context');
    }catch{
-    if(node.isConnected)result.textContent=t('官方数据暂不可用，没有填入模拟数值。','Official data unavailable; no sample values were substituted.');
+    if(node.isConnected)result.textContent=t('官方数据暂不可用。','Official data is temporarily unavailable.');
    }finally{active=false;button.disabled=false;}
   });
  }

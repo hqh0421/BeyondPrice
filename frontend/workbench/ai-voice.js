@@ -203,7 +203,7 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
         VOICE_TIMEOUT:t('本机转写超时，请重试。','Local transcription timed out. Try again.'),
         VOICE_BUSY:t('本机正在转写另一段录音，请稍后重试。','Another local transcription is in progress. Try again shortly.'),
         VOICE_NO_SPEECH:t('没有识别到清楚的语音，请靠近麦克风重试。','No clear speech was recognized. Move closer to the microphone and try again.'),
-        VOICE_UNAVAILABLE:t('本机转写引擎暂不可用，请检查语音设置。','The local speech engine is unavailable. Check voice settings.'),
+        VOICE_UNAVAILABLE:t('语音输入暂不可用，请检查语音设置。','Voice input is unavailable. Check voice settings.'),
         VOICE_AUDIO_TOO_LONG:t('录音太长，请缩短后重试。','The recording is too long. Try a shorter one.')
       })[code]||t('本机转写未成功，请重试。','Local transcription did not complete. Try again.');
       finish(session,message);
@@ -233,7 +233,7 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
       say(t('当前浏览器或访问地址不支持本机麦克风。','This browser or address does not support local microphone access.'),5500);return;
     }
     const session = {state:'starting',abort:new AbortController(),frames:[],sampleCount:0,pcm:cursor()};
-    active=session;paint();say(t('正在检查本机语音引擎…','Checking local speech engine…'));
+    active=session;paint();say(t('正在准备语音输入…','Preparing voice input…'));
     session.visibility=()=>{if(document.hidden)stop();};
     document.addEventListener('visibilitychange',session.visibility);
     window.addEventListener('pagehide',stop,{once:true});
@@ -243,7 +243,7 @@ window.MakeResearchVoice = function ({question, onInsert} = {}) {
       const response=await fetch(base+'/status',{mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         signal:AbortSignal.any([session.abort.signal,AbortSignal.timeout(5000)])});
       const info=await response.json();
-      if(!response.ok || (info?.available!==true&&info?.stream_available!==true)){finish(session,t('本机转写引擎尚未配置；未开启麦克风。','The local speech engine is not configured. The microphone was not opened.'));return;}
+      if(!response.ok || (info?.available!==true&&info?.stream_available!==true)){finish(session,t('语音输入暂未设置，麦克风未开启。','Voice input is not set up. The microphone was not opened.'));return;}
       if(!valid(session)){finish(session);return;}
       session.streaming=info.stream_available===true;
       session.batch=info.available===true;

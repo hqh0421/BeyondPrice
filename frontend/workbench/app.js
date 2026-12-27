@@ -41,16 +41,16 @@ function paintWorkspaceStatus(){
 }
 document.addEventListener('bp:workspace-status',paintWorkspaceStatus);
 const info={
- lab:[window.BPDisplay.copy('暂未接入真实公告及财报原文。'),window.BPDisplay.copy('核对证据需要原始文件、披露时间和可定位的出处。')],
- backtest:[window.BPDisplay.copy('暂无可用的回测运行数据。'),window.BPDisplay.copy('真实行情图不等于回测；完整历史覆盖、交易规则和成本未验证之前，不生成收益或绩效。')],
- strategy:[window.BPDisplay.copy('暂无已发布的研究策略。'),window.BPDisplay.copy('策略执行未启用。这个工作台不会下单、撤单或划转。')],
+ lab:[t('暂无可用披露资料','No filings available'),t('可查看包含原始文件、披露日期与来源的资料。','Evidence review requires original filings, dates and sources.')],
+ backtest:[t('暂无回测记录','No backtests yet'),t('回测需要完整行情、交易规则和成本数据；目前不提供未经验证的收益或绩效。','Backtests require complete market history, trading rules and costs. Unverified performance is not shown.')],
+ strategy:[t('暂无已发布的策略','No published strategies'),t('策略仅供研究，不会下单、撤单或划转。','Strategies are research-only. No orders, cancellations or transfers are performed.')],
 
 };
 function journal(){
  const slice=window.BPPageSections.paginate(notes,noteIndex,'notes',6);noteIndex=slice.index;
- return heading('journal',t('回看本机记录和已保存的复盘。新复盘从 AI 投研的回答中保存。','Review local notes and saved reviews. Save new reviews from an AI research response.'))+
+ return heading('journal',t('查看历史研究、已保存的复盘和笔记。','View research history, saved reviews and notes.'))+
  '<section class="pro-card"><h2>'+t('投研复盘','Research reviews')+'</h2><button type="button" class="outline" data-open-saved-reviews>'+t('查看已保存复盘','Open saved reviews')+'</button><div data-saved-review-list class="journal-rows"></div></section>'+
- '<section class="pro-card"><h2>'+t('本机笔记','Local notes')+'</h2><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):'<p class="sub">'+t('没有旧笔记。','No earlier notes.')+'</p>')+'</div>'+slice.controls+'</section>';
+ '<section class="pro-card"><h2>'+t('本机笔记','Local notes')+'</h2><div class="journal-rows">'+(notes.length?slice.items.map(n=>'<article><small>'+esc(window.BPDisplay.time(n.time))+'</small><p>'+esc(n.text)+'</p></article>').join(''):'<p class="sub">'+t('暂无笔记。','No notes yet.')+'</p>')+'</div>'+slice.controls+'</section>';
 }
 function layoutSettings(){
  const option=(key,title,detail)=>'<button type="button" class="bp-layout-option" data-tier="'+key+'"><span class="bp-layout-dot" aria-hidden="true"></span><span><strong>'+title+'</strong><small>'+detail+'</small></span></button>';
@@ -84,7 +84,7 @@ function selectPrefs(key, focus=false){
 function drawPrefs(){
  const t=window.BPDisplay.tr;
  const tabs=Object.entries(prefsSections).map(([k,[label]])=>'<button type="button" id="bp-settings-tab-'+k+'" data-settings-tab="'+k+'" aria-controls="bp-settings-panel" role="tab">'+label+'</button>').join('');
- body.innerHTML=heading('preferences',t('按类别管理日常配置。运营数据在「运营与用量」中查看。','Manage preferences by category. Operational data is separate in Usage & operations.'))+
+ body.innerHTML=heading('preferences',t('管理显示、数据及模型等偏好。','Manage display, data and model preferences.'))+
  '<div class="bp-settings-shell"><div role="tablist" class="bp-settings-tabs" aria-label="'+t('设置分类','Settings categories')+'">'+tabs+'</div><div id="bp-settings-panel" role="tabpanel" tabindex="0"></div></div>';
  selectPrefs(activePrefs);
 }
@@ -96,7 +96,7 @@ function render(){
  if(page==='portfolio'){connections.drawPortfolio();return;}
  if(page==='preferences'){drawPrefs();return;}
  if(page==='usage'){
-  body.innerHTML=heading(page,window.BPDisplay.tr('查看本机使用情况。这里只展示统计，不更改配置。','Review local usage. This view never changes settings.'))+'<section data-model-usage-panel></section>';return;
+  body.innerHTML=heading(page,t('查看模型使用情况。','Review model usage.'))+'<section data-model-usage-panel></section>';return;
  }
  if(page==='journal'){body.innerHTML=journal();return;}
  if(page==='strategy'&&window.MakeFactorPool){

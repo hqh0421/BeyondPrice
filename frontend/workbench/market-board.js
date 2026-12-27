@@ -127,7 +127,7 @@ function paint(part='all'){
   if(close&&window.BPMarketChart){
    const chart=el('div');chart.innerHTML=window.BPMarketChart.render(d.data.rows,{btc:false,calendar:d.data.calendar,volumeUnit:null,turnoverUnit:null,terminal:true});w.plot.append(chart);
   }else{
-   const empty=el('p',t('等待已确认的日线数据，缺失时不绘制模拟走势。','Waiting for confirmed daily bars. Missing data never becomes a simulated chart.'),'bp-terminal-chart-empty');
+   const empty=el('p',t('暂无可用日线数据。','No daily price history available yet.'),'bp-terminal-chart-empty');
    w.plot.append(empty);
   }
  }

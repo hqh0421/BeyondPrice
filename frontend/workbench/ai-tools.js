@@ -105,22 +105,22 @@ window.MakeResearchTools=function({question}={}){
   });
  }
  const options=[
-  ['MCP','public-evidence',t('公开行情证据','Public market evidence'),t('投研已使用公开数据；@ 引用不会调用 MCP','Research already uses public data; @ does not call MCP')],
-  ['Skill','research-outline',t('投研提纲','Research outline'),t('仅草稿引用 · 执行待接入','Draft reference only · execution not connected')],
-  ['Skill','evidence-review',t('证据核对','Evidence review'),t('仅草稿引用 · 执行待接入','Draft reference only · execution not connected')]
+  ['MCP','public-evidence',t('公开行情证据','Public market evidence'),t('仅添加资料标签，不执行查询','Adds a source label only; does not run a lookup')],
+  ['Skill','research-outline',t('投研提纲','Research outline'),t('仅供草稿标记，不执行','Draft label only; does not run')],
+  ['Skill','evidence-review',t('证据核对','Evidence review'),t('仅供草稿标记，不执行','Draft label only; does not run')]
  ];
  function toggle(open,focus=true){
   popup.hidden=!open;at.setAttribute('aria-expanded',String(open));
   if(open&&focus)popup.querySelector('button')?.focus();
   if(!open&&focus)at.focus();
  }
- popup.append(el('p',t('@ 本机草稿引用','@ Local draft references'),'bp-ai-tools-popup-title'));
+ popup.append(el('p',t('添加引用标签','Add reference labels'),'bp-ai-tools-popup-title'));
  let group='';
  for(const [category,id,label,note] of options){
   if(category!==group){group=category;popup.append(el('p',group==='Skill'?t('技能','Skill'):group,'bp-ai-tools-group'));}
   const pick=el('button',null,'bp-ai-tools-option');pick.type='button';pick.append(el('strong',label),el('small',note));popup.append(pick);
   pick.addEventListener('click',()=>{
-   contexts.set(id,{id,label});redraw();say(t('已添加草稿标签，不执行，也不会发送给模型。','Draft label added; it is not executed or sent to the model.'));toggle(false);
+   contexts.set(id,{id,label});redraw();say(t('已添加标签，仅保存在草稿中。','Label added to the draft only.'));toggle(false);
   });
  }
  at.addEventListener('click',()=>toggle(popup.hidden));

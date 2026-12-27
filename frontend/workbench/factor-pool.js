@@ -20,10 +20,16 @@ window.MakeFactorPool = (function () {
     }
     const r = await fetch('/api/v1/' + path, init);
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error?.message || data?.message || '操作失败');
+    if (!r.ok) throw Object.assign(new Error('factor_request'),{status:r.status});
     return data;
   }
 
+  function safeError(e){
+    return ({400:t('请检查输入内容。','Check the input.'),403:t('当前操作未获授权。','This action is not authorized.'),404:t('未找到对应因子或资料。','Factor or data was not found.'),409:t('记录已有变更，请刷新后再试。','The record changed. Refresh and try again.'),422:t('输入无效或缺少必要资料。','Invalid input or required data is missing.'),429:t('请求过于频繁，请稍后再试。','Too many requests. Try again later.'),503:t('所需行情或服务暂不可用，请检查数据源。','Market data or service is unavailable. Check data sources.')})[e?.status]||t('操作暂未完成，请稍后再试。','The action did not complete. Try again later.');
+  }
+  function verdictText(v){
+    return ({'样本不足':t('样本不足','Insufficient sample'),'证据不足':t('证据不足','Insufficient evidence'),'反向因子（可反转方向）':t('反向因子（可反转方向）','Inverse factor (direction may be reversed)'),'样本外衰减（疑似过拟合）':t('样本外衰减（疑似过拟合）','Out-of-sample decay (possible overfit)'),'有效候选':t('有效候选','Promising candidate'),'弱有效':t('弱有效','Weak signal'),'无明显区分度':t('无明显区分度','No clear distinction')})[v]||(v?t('暂无可核对结论','Conclusion unavailable'):'—');
+  }
   function badgeClass(verdict) {
     if (!verdict) return 'bp-fp-badge';
     if (verdict.includes('有效候选')) return 'bp-fp-badge bp-fp-badge-good';
@@ -49,7 +55,7 @@ window.MakeFactorPool = (function () {
     const mineCard = el('section', null, 'pro-card bp-fp-card');
     mineCard.append(
       el('h2', t('内置因子模板', 'Factor templates')),
-      el('p', t('模型挖掘已禁用，不调用付费模型。验证需经部署端授权并开启 A 股公开备源，将按标的读取最多 240 根不复权日线。', 'Model mining disabled. Validation reads up to 240 unadjusted daily bars from enabled, deployment-approved public sources.'), 'sub'),
+      el('p', t('模型挖掘暂不可用。单因子验证需要启用 A 股历史行情，使用最多 240 个交易日的不复权数据。', 'Model mining is unavailable. Validation uses up to 240 unadjusted daily price observations from enabled public A-share sources.'), 'sub'),
       el('p', t('历史相关性和分组差异不代表策略收益。未计费用、分红送转和滑点。', 'Historical diagnostics only. Costs, corporate actions and slippage are excluded.'), 'sub')
     );
     const mineGrid = el('div', null, 'bp-fp-inline-grid');
@@ -86,8 +92,8 @@ window.MakeFactorPool = (function () {
       return [l, i];
     };
     const [fCodeL, fCode] = mkField(t('编码', 'Code'), 'my_rsi_factor');
-    const [fNameL, fName] = mkField(t('名称', 'Name'), 'RSI 均值回归');
-    const [fCatL, fCat] = mkField(t('类别', 'Category'), '动量/反转');
+    const [fNameL, fName] = mkField(t('名称', 'Name'), t('RSI 均值回归','RSI mean reversion'));
+    const [fCatL, fCat] = mkField(t('类别', 'Category'), t('动量/反转','Momentum/reversal'));
     const dirWrap = el('label', t('方向', 'Direction'), 'bp-fp-field');
     const fDir = document.createElement('select');
     fDir.append(new Option(t('正向 +1', '+1'), '1'), new Option(t('反向 -1', '-1'), '-1'));
@@ -95,7 +101,7 @@ window.MakeFactorPool = (function () {
     addGrid.append(fCodeL, fNameL, fCatL, dirWrap);
     const exprRow = el('div', null, 'bp-fp-inline-grid-2');
     const [fExprL, fExpr] = mkField(t('表达式', 'Expression'), 'zscore(roc(close, 10), 40)');
-    const [fHypL, fHyp] = mkField(t('假设说明', 'Hypothesis'), '短期极端偏离均值后回归');
+    const [fHypL, fHyp] = mkField(t('假设说明', 'Hypothesis'), t('短期极端偏离均值后回归','Mean reversion after a short-term extreme'));
     exprRow.append(fExprL, fHypL);
     const opHelp = el('p', '', 'sub bp-fp-ophelp');
     const addBtn = btn(t('保存并验证', 'Save & Validate'), 'primary');
@@ -182,11 +188,11 @@ window.MakeFactorPool = (function () {
             el('small', `${t('分组差', 'Spread')} ${v.top_bottom_spread_pct > 0 ? '+' : ''}${v.top_bottom_spread_pct}% · ${t('高分组上涨占比', 'Top group positive')} ${v.hit_rate_pct}% · ${v.symbol} (${v.horizon}d, n=${v.samples}) · ${v.source} · ${v.through}`, 'sub')
           );
         } else {
-          tdVal.append(el('small', v?.verdict || t('尚未验证，点右侧「验证」', 'Not validated yet'), 'sub'));
+          tdVal.append(el('small', v?.verdict ? verdictText(v.verdict) : t('尚未验证','Not validated yet'), 'sub'));
         }
 
         const tdVerd = el('td');
-        tdVerd.append(el('span', v?.verdict || '—', badgeClass(v?.verdict)));
+        tdVerd.append(el('span', verdictText(v?.verdict), badgeClass(v?.verdict)));
 
         const tdAct = el('td');
         const actWrap = el('div', null, 'bp-fp-actions'); actWrap.style.marginTop = '0';
@@ -198,8 +204,8 @@ window.MakeFactorPool = (function () {
           try {
             const rep = await api('factors/validate', { code: item.code, symbol: symInput.value.trim().toUpperCase(), horizon: Number(horSelect.value) });
             await loadPool();
-            setMsg(`${item.name}: Rank IC=${rep.rank_ic ?? '—'} · OOS=${rep.out_of_sample_ic ?? '—'} · ${rep.verdict}`);
-          } catch (e) { setMsg(e.message, true); }
+            setMsg(`${item.name}: Rank IC=${rep.rank_ic ?? '—'} · OOS=${rep.out_of_sample_ic ?? '—'} · ${verdictText(rep.verdict)}`);
+          } catch (e) { setMsg(safeError(e), true); }
           finally { setBusy(false); }
         };
         const delBtn = btn(t('删除', 'Delete'));
@@ -212,7 +218,7 @@ window.MakeFactorPool = (function () {
             selected.delete(item.code);
             await loadPool();
             setMsg(t('已移除因子：', 'Removed: ') + item.code);
-          } catch (e) { setMsg(e.message, true); }
+          } catch (e) { setMsg(safeError(e), true); }
           finally { setBusy(false); }
         };
         actWrap.append(valBtn, delBtn); tdAct.append(actWrap);
@@ -269,7 +275,7 @@ window.MakeFactorPool = (function () {
         renderPool();
         const okCount = (res.mined || []).filter(x => x.accepted).length;
         setMsg(t('已新增模板 ', 'Templates added: ') + okCount + t(' 个，已有编码不覆盖。', '. Existing codes are preserved.'));
-      } catch (e) { setMsg(e.message, true); }
+      } catch (e) { setMsg(safeError(e), true); }
       finally { setBusy(false); }
     };
 
@@ -277,7 +283,7 @@ window.MakeFactorPool = (function () {
       if (busy) return;
       setBusy(true);
       try { await loadPool(); setMsg(t('已刷新因子池。', 'Pool refreshed.')); }
-      catch (e) { setMsg(e.message, true); }
+      catch (e) { setMsg(safeError(e), true); }
       finally { setBusy(false); }
     };
 
@@ -295,8 +301,8 @@ window.MakeFactorPool = (function () {
         });
         await loadPool();
         const v = res.validation;
-        setMsg(t('组合因子已入池：', 'Composite created: ') + (v?.ok ? `Rank IC=${v.rank_ic} · OOS=${v.out_of_sample_ic} · ${v.verdict}` : v?.verdict || t('已保存，未完成验证', 'Saved without validation')));
-      } catch (e) { setMsg(e.message, true); }
+        setMsg(t('组合因子已入池：', 'Composite created: ') + (v?.ok ? `Rank IC=${v.rank_ic} · OOS=${v.out_of_sample_ic} · ${verdictText(v.verdict)}` : v?.verdict ? verdictText(v.verdict) : t('已保存，未完成验证', 'Saved without validation')));
+      } catch (e) { setMsg(safeError(e), true); }
       finally { setBusy(false); }
     };
 
@@ -309,7 +315,7 @@ window.MakeFactorPool = (function () {
         const data = await api('factors/correlate', { codes: list, symbol: symInput.value.trim().toUpperCase() });
         renderCorr(data);
         setMsg(t('相关性矩阵已更新。', 'Correlation matrix updated.'));
-      } catch (e) { setMsg(e.message, true); }
+      } catch (e) { setMsg(safeError(e), true); }
       finally { setBusy(false); }
     };
 
@@ -324,12 +330,12 @@ window.MakeFactorPool = (function () {
         await loadPool();
         const result = await api('factors/validate', { code: saved.code, symbol: symInput.value.trim().toUpperCase(), horizon: Number(horSelect.value) });
         await loadPool();
-        setMsg(t('已保存 ', 'Saved ') + saved.name + ' · ' + result.verdict);
-      } catch (e) { setMsg(e.message, true); }
+        setMsg(t('已保存 ', 'Saved ') + saved.name + ' · ' + verdictText(result.verdict));
+      } catch (e) { setMsg(safeError(e), true); }
       finally { setBusy(false); }
     };
 
-    void loadPool().catch(e => setMsg(e.message, true));
+    void loadPool().catch(e => setMsg(safeError(e), true));
   }
 
   return { mount };

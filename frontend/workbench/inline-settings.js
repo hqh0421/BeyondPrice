@@ -30,7 +30,7 @@
     choice.name='storage';choice.required=true;
     choice.setAttribute('aria-label',tr('密钥保管方式','Credential storage'));
     q('#pref-hithink .bp-pref-fields').append(choice);
-    q('#pref-hithink [data-pref-reset]').textContent=tr('清除本地密钥并恢复启动配置','Delete local key and restore deployment settings');
+    q('#pref-hithink [data-pref-reset]').textContent=tr('清除本地密钥并恢复默认配置','Delete local key and restore default settings');
     function announce(msg,bad=false){status.textContent=msg;status.dataset.error=String(bad);}
     function controls(){
       root.setAttribute('aria-busy',String(busy));
@@ -58,7 +58,7 @@
       if(typeof d?.volatile!=='boolean'||!d.origins||!Object.values(providers).every(v=>typeof d[v[3]]==='boolean')||typeof d.market_capture!=='boolean')throw Error();
       info=d;ready=true;
       const available=d.vault_state==='ready';
-      choice.replaceChildren(new Option(available?tr('加密保存到本机','Save encrypted locally'):d.vault_state==='locked'?tr('已锁定，无法持久保存','Locked, cannot persist'):tr('未启用加密保存','Encrypted storage unavailable'),available?'vault':'',true,true),new Option(tr('仅本次服务（重启失效）','Until restart'),'session'));
+      choice.replaceChildren(new Option(available?tr('加密保存到本机','Save encrypted locally'):d.vault_state==='locked'?tr('加密存储已锁定','Encrypted storage is locked'):tr('未启用加密保存','Encrypted storage unavailable'),available?'vault':'',true,true),new Option(tr('仅本次服务（重启失效）','Until restart'),'session'));
       for(const [key,v] of Object.entries(providers)){
         const on=d[v[3]],origin=Object.hasOwn(origins,d.origins[key])?d.origins[key]:'none',tag=q('[data-pref-origin="'+key+'"]');
         tag.textContent=(key==='okx_public'||key==='public_ashare')?(on?window.BPDisplay.copy('已启用'):window.BPDisplay.copy('未启用')):(on?window.BPDisplay.copy('已配置，未验证'):window.BPDisplay.copy('未配置'));tag.dataset.on=String(on);
@@ -67,9 +67,9 @@
       }
       q('#pref-okx_public [name=enabled]').checked=d.okx_public;
       q('#pref-public_ashare [name=enabled]').checked=d.public_ashare_standby;
-      q('[data-pref-galaxy]').textContent=d.galaxy_quote_standby_configured===true?window.BPDisplay.copy('已配置本机目录；须校验快照时间'):window.BPDisplay.copy('未启用');
-      q('[data-pref-bao]').textContent=d.baostock_daily===true?window.BPDisplay.copy('已配置本机档案；须校验标的和日期'):window.BPDisplay.copy('未配置本机档案');
-      if(d.public_ashare_approved!==true)q('[data-pref-scope="public_ashare"]').textContent=tr('部署端未授权，无法在本页开启。','Disabled by deployment settings.');
+      q('[data-pref-galaxy]').textContent=d.galaxy_quote_standby_configured===true?window.BPDisplay.copy('已配置，需核对行情时间'):window.BPDisplay.copy('未启用');
+      q('[data-pref-bao]').textContent=d.baostock_daily===true?window.BPDisplay.copy('已配置，需核对标的与日期'):window.BPDisplay.copy('未配置本机档案');
+      if(d.public_ashare_approved!==true)q('[data-pref-scope="public_ashare"]').textContent=tr('管理员尚未开放此来源。','This source is not enabled by your administrator.');
       const order=d.public_ashare_order?.a_daily;
       q('[data-pref-public-order]').textContent=Array.isArray(order)?order.map(v=>window.BPDisplay.copy(({'HiThink Financial-API':window.BPDisplay.tr('同花顺金融数据','HiThink Financial-API'),'Galaxy AmazingData':window.BPDisplay.tr('银河行情','Galaxy AmazingData'),'BaoStock':'BaoStock','Tencent Quote':'腾讯行情','Sina Finance':'新浪财经','Eastmoney':'东方财富'})[v]||window.BPDisplay.tr('未知','Unknown'))).join(' → '):window.BPDisplay.tr('腾讯 → 新浪 → 东方财富','Tencent → Sina → Eastmoney');
       q('[data-pref-capture]').textContent=d.market_capture?window.BPDisplay.copy('部署端已启用'):window.BPDisplay.copy('未启用');
