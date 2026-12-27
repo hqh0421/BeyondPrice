@@ -348,3 +348,8 @@
 .bp-chat-privacy-dialog button{display:block;margin-left:auto}
 .bp-research-diagnostics{margin-top:10px;color:var(--soft,#59625c)}
 @media(max-width:470px){.bp-chat-model-slot{gap:4px;align-items:center}.bp-research-choice--model{flex:0 1 auto;max-width:min(100%,148px)}.bp-research-choice-trigger{height:32px;padding:0 8px;font-size:12px}.bp-research-choice-menu{border-radius:10px}.bp-research-choice-option{padding:9px}}
+
+/* Only shown when the displayed conversation window omits earlier turns. */
+.bp-chat-history-range{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;margin:0 0 4px}
+.bp-chat-history-range[hidden]{display:none}
+.bp-chat-history-range .bp-chat-utility{min-height:24px;padding:2px 6px;font-size:inherit}

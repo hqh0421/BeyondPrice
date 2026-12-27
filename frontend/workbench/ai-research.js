@@ -1002,7 +1002,9 @@ window.MakeAIResearch=function(){
  }
  function setFreeReport(s,row){
   if(s.freeReport&&s.freeReport.id!==row.id)s.openReports.unshift(s.freeReport);
-  s.openReports=s.openReports.filter(item=>item.id!==row.id).slice(0,15);
+  s.openReports=s.openReports.filter(item=>item.id!==row.id);
+  if(s.openReports.length>15)s.hasEarlier=true;
+  s.openReports=s.openReports.slice(0,15);
   s.freeReport=row;
   if(persistedId.test(row.id))s.tailId=row.id;
  }
@@ -1020,6 +1022,7 @@ window.MakeAIResearch=function(){
    row.dataset.researchId,[...row.querySelectorAll('details')].map(detail=>detail.open),
   ]));
   s.history.replaceChildren();
+  s.historyRange.hidden=!s.hasEarlier;
   const earlier=[...new Map([...s.openReports,...s.items].map(row=>[row.id,row])).values()]
    .filter(row=>row.id!==s.latest?.id&&row.id!==s.freeReport?.id);
   if(s.selectedReport&&s.selectedReport.id!==s.latest?.id&&s.selectedReport.id!==s.freeReport?.id&&!earlier.some(row=>row.id===s.selectedReport.id))earlier.push(s.selectedReport);
@@ -1038,7 +1041,6 @@ window.MakeAIResearch=function(){
   if(records.length){
    const archived=el('div',null,'bp-research-sessions');
    if(!s.tailId)archived.append(el('p',t('此前的研究 · 独立报告','Earlier research · standalone reports'),'bp-chat-response-meta'));
-   if(s.hasEarlier)archived.append(el('p',t('当前显示最近 16 轮。','Showing the most recent 16 turns.'),'sub'));
    for(const row of records)archived.append(report(s,row));
    s.history.append(archived);
   }
@@ -1284,7 +1286,11 @@ window.MakeAIResearch=function(){
   sendActions.append(privacy.open,send);
   bar.append(modelSlot,sendActions);
   const foot=el('div',null,'bp-chat-foot');
-  foot.append(modelNotice,s.modeNotice,status,turnActions);
+  const historyRange=s.historyRange=el('div',null,'bp-chat-history-range');historyRange.hidden=true;
+  historyRange.append(el('span',t('当前仅显示最近 16 轮对话。','Showing the most recent 16 turns.')));
+  const historyLink=button(t('历史对话','Open history'),'bp-chat-utility');
+  historyLink.addEventListener('click',()=>openHistory(s,historyLink,false));historyRange.append(historyLink);
+  foot.append(historyRange,modelNotice,s.modeNotice,status,turnActions);
   form.append(qLabel,question);
   const entry=el('div',null,'bp-chat-entry');entry.append(form);
   if(s.voice?.preview)entry.append(s.voice.preview);
