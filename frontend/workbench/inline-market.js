@@ -169,7 +169,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  let kind='stock',symbol='',input='',request=null,round=0,results={},loading=false,report=false,validation='';
  let corporateRequest=null, corpRound=0, corpResults={}, corpStarted=false, corpMode='annual', baoRequest=null, baoResult=null;
  const activeCorp=()=>corpMode==='quarterly'?quarterly:corpMode==='events'?events:annual;
- let derivativesRequest=null, derivativesResult=null;
+ let derivativesResult=null, derivativeState='waiting';
  let stockSearchRequest=null, stockSearchResult=null;
  function stopStockSearch(){
   stockSearchRequest?.abort();stockSearchRequest=null;stockSearchResult=null;
@@ -214,7 +214,9 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  const dayPattern=/^\d{4}-\d{2}-\d{2}$/;
  function lastClosedDate(){return new Date(Date.now()+8*3600000-86400000).toISOString().slice(0,10);}
  function resetFiling(){filingRequest?.abort();filingRequest=null;filingResult=null;filingDate='';}
- const derivativePage=()=>kind==='crypto'&&['market','chat','profile'].includes(page());
+ const derivativePage=()=>kind==='crypto'&&page()==='profile';
+ const derivativeVisible=()=>derivativePage()&&profileSection==='derivatives'&&!document.hidden&&!!body.querySelector('#profile-panel-derivatives:not([hidden]) #btc-swap-output');
+ const derivativeCache=window.MakeDerivativeCache({visible:derivativeVisible,update:entry=>{derivativeState=entry.state;derivativesResult=entry.data?{data:entry.data}:null;paintDerivatives();}});
  const corpPage=()=>page()==='chat'||page()==='profile';
  const baoPage=()=>page()==='profile'||page()==='market';
  const baoEnabled=()=>kind==='stock'&&stock.test(symbol)&&baoPage();
@@ -224,16 +226,15 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   corpRound++;corporateRequest?.abort();corporateRequest=null;
   if(clear){corpResults={};corpStarted=false;corpMode='annual';}
  }
- const stop=()=>{stopMinutePoll();autoQuote?.abort();autoQuote=null;derivativesRequest?.abort();derivativesRequest=null;derivativesResult=null;round++;request?.abort();request=null;loading=false;results={};report=false;};
+ const stop=()=>{stopMinutePoll();autoQuote?.abort();autoQuote=null;derivativeCache.pause();derivativesResult=null;derivativeState='waiting';round++;request?.abort();request=null;loading=false;results={};report=false;};
  const name=()=>kind==='crypto'?window.BPDisplay.copy('OKX · BTC/USDT 现货'):(symbol?displayName(symbol):window.BPDisplay.copy('A 股'));
  const currency=()=>kind==='crypto'?'USDT':'CNY';
  const usable=x=>x!==''&&x!==null&&x!==undefined&&Number.isFinite(Number(x))&&Number(x)>0;
  let btcPeriod='1H';
  const cryptoSeries=()=>btcPeriod==='1m'?'btc_spot_1m':'btc_spot';
- const isCryptoAction=action=>['btc_spot','btc_spot_1m','btc_ticker','btc_derivatives'].includes(action);
+ const isCryptoAction=action=>['btc_spot','btc_spot_1m','btc_ticker'].includes(action);
  function scope(action,v,target){
   if(v?.synthetic!==false)return false;
-  if(action==='btc_derivatives')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SWAP'&&v.instrument==='BTC-USDT-SWAP'&&v.open_interest&&v.funding;
   if(action==='btc_ticker')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.kind==='ticker'&&usable(v.last_price)&&Number.isFinite(Date.parse(v.ticker_generated_at))&&Number.isFinite(Date.parse(v.retrieved_at))&&['fresh','stale'].includes(v.freshness);
   if(action==='btc_spot'||action==='btc_spot_1m')return v.source==='OKX_PUBLIC'&&v.venue==='OKX'&&v.product==='SPOT'&&v.instrument==='BTC-USDT'&&v.currency==='USDT'&&v.interval===(action==='btc_spot_1m'?'1m':'1H')&&Array.isArray(v.bars);
   if(action==='a_baostock_daily')return v.source==='BaoStock'&&v.instrument_id===target&&v.market==='CN_A'&&
@@ -519,34 +520,30 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  function derivativeTools(){
   if(!derivativePage())return '';
-  return window.BPDisplay.copy('<section class="pro-card corporate-card" aria-labelledby="btc-swap-title"><header><div><h2 id="btc-swap-title">永续合约观察</h2><p class="sub">OKX BTC/USDT 永续 · 与现货分开。只读取公开指标，不读取账户。</p></div><button type="button" class="outline" data-official="btc-derivatives" aria-controls="btc-swap-output">读取持仓量与资金费率</button></header><div id="btc-swap-output"></div></section>');
+  return '<section class="pro-card corporate-card" aria-labelledby="btc-swap-title"><header><div><h2 id="btc-swap-title">'+t('永续合约观察','Perpetual futures')+'</h2><p class="sub">'+t('OKX BTC/USDT 永续，与现货及账户分开；仅已授权公开数据。','OKX BTC/USDT perpetual, separate from spot and accounts; authorized public data only.')+'</p></div><button type="button" class="outline" data-official="btc-derivatives" aria-controls="btc-swap-output">'+t('刷新快照','Refresh snapshot')+'</button></header><div id="btc-swap-output"></div></section>';
  }
  function paintDerivatives(){
-  const node=body.querySelector('#btc-swap-output'), button=body.querySelector('[data-official="btc-derivatives"]');
+  const node=body.querySelector('#btc-swap-output'),button=body.querySelector('[data-official="btc-derivatives"]');
   if(!node||!button)return;
-  button.disabled=!!derivativesRequest;
-  node.setAttribute('aria-busy',String(!!derivativesRequest));
-  if(derivativesRequest){node.innerHTML=window.BPDisplay.copy('<p class="sub" role="status">正在读取 OKX 永续指标…</p>');return;}
-  if(!derivativesResult){node.innerHTML='';return;}
-  if(derivativesResult.error){node.innerHTML='<p class="official-warn">'+esc(derivativesResult.error)+'。</p>';return;}
-  const v=derivativesResult.data, o=v.open_interest,f=v.funding;
-  const status=s=>({ok:window.BPDisplay.copy('已返回'),partial:window.BPDisplay.copy('部分字段缺失'),stale:window.BPDisplay.copy('时间偏旧'),unavailable:window.BPDisplay.copy('暂不可用')})[s]||window.BPDisplay.copy('暂不可用');
-  const dec=v=>typeof v==='string'&&/^[+-]?[0-9]{1,24}(?:[.][0-9]{1,20})?$/.test(v)?v:'—';
-  const statusLine=(item,title)=>'<h3>'+title+'</h3><p class="sub">'+esc(status(item.status))+(item.source_at?window.BPDisplay.copy(' · 源时间 ')+esc(stamp(item.source_at)):'')+'</p>';
+  node.setAttribute('aria-busy',String(derivativeState==='loading'));
+  const labels={disabled:t('公开数据未授权，未发起请求。','Public data not enabled; no request made.'),paused:t('后台刷新已暂停。','Background refresh paused.'),waiting:t('等待公开数据快照。','Waiting for public snapshot.'),loading:t('正在后台获取公开数据。','Fetching public data in background.'),failed:t('本次刷新失败；如有旧值，仅为上次成功的观察。','Refresh failed; any displayed values are from the last successful observation.'),stale:t('快照已过期，不是实时数据。','Snapshot is stale, not live data.'),snapshot:t('最近公开数据快照。','Latest public snapshot.')};
+  const intro='<p class="sub" role="status">'+esc(labels[derivativeState]||labels.waiting)+'</p>';
+  if(!derivativesResult){node.innerHTML=intro;return;}
+  const v=derivativesResult.data,o=v.open_interest,f=v.funding;
+  const status=s=>({ok:t('已报告','Reported'),partial:t('部分字段缺失','Partial'),stale:t('时点陈旧','Stale'),unavailable:t('暂不可用','Unavailable')})[s]||t('暂不可用','Unavailable');
+  const dec=v=>typeof v==='string'&&/^[+-]?[0-9]{1,24}(?:[.][0-9]{1,30})?$/.test(v)?v:'—';
+  const statusLine=(item,title)=>'<h3>'+title+'</h3><p class="sub">'+esc(status(item.status))+(item.source_at?t(' · 源时点 ',' · Source time ')+esc(stamp(item.source_at)):'')+'</p>';
   const rate=v=>dec(v)==='—'?'—':esc(v)+t('（比率）',' (ratio)');
-  node.innerHTML='<div class="corporate-group">'+statusLine(o,window.BPDisplay.copy('未平仓量'))+
+  const forecast=Number.isFinite(Date.parse(f.settlement_at))&&Date.parse(f.settlement_at)>Date.now()?f.forecast_rate:null;
+  const received='<p class="sub">'+t('采集时点：','Retrieved: ')+esc(stamp(v.retrieved_at))+'</p>';
+  node.innerHTML=intro+received+'<div class="corporate-group">'+statusLine(o,t('未平仓量','Open interest'))+
    (['ok','partial'].includes(o.status)?'<p>'+esc(dec(o.contracts))+t(' 张 · ',' contracts · ')+esc(dec(o.btc))+' BTC · '+esc(dec(o.usd))+' USD</p>':'')+
-   '</div><div class="corporate-group">'+statusLine(f,window.BPDisplay.copy('资金费率'))+
-   (['ok','partial'].includes(f.status)?window.BPDisplay.copy('<p>预计结算费率：')+rate(f.forecast_rate)+' · '+esc(stamp(f.settlement_at??window.BPDisplay.copy('时间未提供')))+window.BPDisplay.copy('</p><p>上次已结算费率：')+rate(f.last_settled_rate)+'</p>':'')+
-   window.BPDisplay.copy('<p class="sub">持仓量不是净多头；预计费率不等于实际结算。缺失项不记为零。</p></div>');
+   '</div><div class="corporate-group">'+statusLine(f,t('资金费率','Funding rate'))+
+   (['ok','partial'].includes(f.status)?'<p>'+t('预测费率：','Forecast: ')+rate(forecast)+' · '+esc(stamp(f.settlement_at??t('时点未提供','No settlement time')))+
+   '</p><p>'+t('上次已结算费率：','Last settled rate: ')+rate(f.last_settled_rate)+'</p>':'')+
+   '<p class="sub">'+t('持仓量不是净头寸，预测费率不是实际结算。缺失项不计为零。','Open interest is not net position; forecast is not realized funding. Missing values are not zero.')+'</p></div>';
  }
- async function loadDerivatives(){
-  if(!derivativePage()||derivativesRequest)return;
-  const ctl=new AbortController();derivativesRequest=ctl;paintDerivatives();
-  const response=await one('btc_derivatives','',ctl.signal);
-  if(!derivativePage()||ctl.signal.aborted||derivativesRequest!==ctl)return;
-  derivativesRequest=null;derivativesResult=response;paintDerivatives();
- }
+ function loadDerivatives(){if(derivativeVisible())derivativeCache.refresh();}
  const marketValue=(x,min=0)=>typeof x==='string'&&/^[0-9]{1,32}(?:[.][0-9]{1,24})?$/.test(x)&&Number.isFinite(Number(x))&&Number(x)>=min?Number(x):null;
  function quoteNumber(value,digits=6){
   return value===null?'—':new Intl.NumberFormat(document.documentElement.lang,{maximumFractionDigits:digits}).format(value);
@@ -615,7 +612,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    (page()==='chat'&&valid?window.BPDisplay.copy('<section class="pro-card"><h2>行情摘要</h2><p class="sub">摘要基于当前报价和已收盘 K 线，不含财报分析或投资建议，不会保存到历史会话。</p><button type="button" class="outline" data-official="report" ')+(loading?'disabled':'')+window.BPDisplay.copy('>生成行情摘要</button>')+summary+'</section>':'')+
    series(v,rs,btc);
   if(periodFocus)out.querySelector('[data-official="btc-period"][aria-pressed="true"]')?.focus({preventScroll:true});
-  paintCorporate();paintBao();paintDerivatives();paintFiling();paintStockSearch();paintTerminalWatch();
+  paintCorporate();paintBao();paintDerivatives();paintFiling();paintStockSearch();paintTerminalWatch();derivativeCache.scan();
  }
  function rail(){
   const out=document.querySelector('[data-watch-count]');if(out)out.textContent=String(watch.size);
@@ -743,7 +740,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
  }
  setInterval(pollMarketQuote,60000);
  setInterval(pollCryptoMinute,60000);
- document.addEventListener('visibilitychange',()=>{if(document.hidden){autoQuote?.abort();stopMinutePoll();}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){autoQuote?.abort();stopMinutePoll();}derivativeCache.scan();});
  document.addEventListener('bp:market-select-btc',()=>{
   if(page()!=='market')return;
   if(kind!=='crypto'){select('BTC-USDT');marketSection='instrument';rerender();}
@@ -761,7 +758,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
     paintTerminalWatch();queueLabels();
    }
   }
-  if(group==='profile')profileSection=key;
+  if(group==='profile'){profileSection=key;derivativeCache.scan();}
  });
  document.addEventListener('bp:market-btc-snapshot',e=>{
   if(page()!=='market'||kind!=='crypto'||loading||!scope('btc_ticker',e.detail,''))return;
@@ -770,6 +767,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
 
  function draw(){
   const p=page();
+  if(p!=='profile')derivativeCache.pause();
   if(p!=='chat')research?.stopVoice();
   if(p!=='market'){autoQuote?.abort();autoQuote=null;stopMinutePoll();}
   if(!corpPage()){if(corporateRequest)stopCorporate(true);resetFiling();}
@@ -801,7 +799,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
    ((kind==='crypto'||stock.test(symbol))?window.BPDisplay.copy('<button type="button" class="outline" data-official="refresh">刷新行情</button>'):'')+'</div>'+(kind==='stock'?'<div id="official-stock-results"></div>':'')+profileSections()+'</div>';
   paint();
   if(suspended){suspended=false;const prior=restoreReport;restoreReport=false;load();report=prior;paint();}
-  return true;
+  derivativeCache.scan();return true;
  }
  body.addEventListener('toggle',e=>{if(e.target.matches('[data-terminal-watch]'))terminalWatchExpanded=e.target.open;},true);
  body.addEventListener('input',e=>{if(e.target.matches('[data-drawer-input]')){drawerFind=e.target.value;paintDrawer();return;}if(e.target.id==='official-symbol'){if(page()==='watch')watchQuery=e.target.value;else input=e.target.value;stopStockSearch();paintStockSearch();}});
@@ -884,7 +882,7 @@ window.MakeInlineMarket=function({body,page,rerender,navigate}){
   if(page()==='market'&&marketSection==='instrument')rerender();
   else if(page()==='market')paintTerminalWatch(true);
  }));
- document.addEventListener('bp:live-settings-changed',()=>{watchQuoteGeneration++;watchQuotes.clear();paintWatchQuotes();void refreshWatchQuotes();stopCorporate(true);stopBao(true);stop();if(pages[page()]&&!suspended&&(page()!=='market'||marketSection==='instrument'))load();});
+ document.addEventListener('bp:live-settings-changed',()=>{watchQuoteGeneration++;watchQuotes.clear();paintWatchQuotes();void refreshWatchQuotes();stopCorporate(true);stopBao(true);stop();if(pages[page()]&&!suspended&&(page()!=='market'||marketSection==='instrument'))load();derivativeCache.scan();});
  document.addEventListener('bp:research-select-history',event=>{
   const {symbol:key,id}=event.detail||{};
   if(page()!=='chat'||typeof key!=='string'||!(stock.test(key)||isCryptoKey(key))||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return;

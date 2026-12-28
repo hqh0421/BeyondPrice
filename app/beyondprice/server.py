@@ -81,7 +81,7 @@ DESKTOP_ASSETS = frozenset(
         "ai-voice.js", "ai-voice-worklet.js", "ai-voice.css",
         "page-sections.js", "page-sections.css",
         "brand/mark-mono.svg", "styles.css", "connections.css", "connections.js",
-        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "inline-market.js", "app.js", "notification-settings.js", "market-alert-settings.js",
+        "display-preferences.js", "workspace.js", "global-context.js", "hithink-ledger.js", "model-settings.css", "model-settings.js", "inline-settings.css", "inline-settings.js", "inline-market.css", "market-chart.js", "index-quotes.js", "market-board.js", "market-board.css", "derivative-cache.js", "inline-market.js", "app.js", "notification-settings.js", "market-alert-settings.js",
     )
 )
 
@@ -358,10 +358,17 @@ def make_handler(
                     return 200, market_overview.view()
                 if method != "POST" or self.headers.get("Origin", "").lower() != f"http://{self.headers.get('Host','').lower()}":
                     raise Problem(403, "CROSS_ORIGIN", "仅限同源本机工作台。")
+                if len(self.headers.get_all("Content-Length", []))!=1 or self.headers.get("Transfer-Encoding"):
+                    raise Problem(400,"INVALID_BODY","Invalid request framing")
+                timeout=self.connection.gettimeout()
                 try:
+                    self.connection.settimeout(5)
                     return 200, market_overview.interest(self._read_json(strict=True, max_bytes=512))
+                except TimeoutError:
+                    raise Problem(408,"INVALID_BODY","Request timeout") from None
                 except (ValueError, TypeError):
                     raise Problem(422, "MARKET_SCOPE_INVALID", "行情范围无效。") from None
+                finally:self.connection.settimeout(timeout)
             if watch_quotes and tail == ["watch-quotes"]:
                 if method != "GET" or qs or self.headers.get("X-BP-Local") != "1":
                     raise Problem(403, "LOCAL_ONLY", "仅限本机工作台。")

@@ -268,7 +268,7 @@ class WatchQuotes:
                 self.next=tick+GAP
             limited=self.overview.refresh(key,status,config,revision,self.stop)
             if limited:
-                group='crypto' if key=='btc' else 'macro' if key=='macro' else 'stock'
+                group='crypto' if key in {'btc','btc_derivatives'} else 'macro' if key=='macro' else 'stock'
                 with self.lock:self.group_due[group]=self.clock()+60
             return True
         finally:self.run_lock.release()

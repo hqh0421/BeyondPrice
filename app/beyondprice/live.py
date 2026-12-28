@@ -509,6 +509,7 @@ class LiveSources:
                 setattr(self, parts[name], new)
                 if name == "hithink":
                     self._set_public_source(self._public_ashare is not None)
+            if name=="okx_public":self._okx_derivatives=OkxDerivativesClient()
             if name == "okx_read":
                 self._default_account_version = uuid4().hex
             if operation == "reset" or storage == "vault":
@@ -579,6 +580,7 @@ class LiveSources:
         with self._config_lock:
             revision = self._config_revision
             hithink, okx, account, fallback = self.hithink, self.okx, self.account, self._last_good
+            derivatives = self._okx_derivatives
             standby = self._ashare_standby
             public_ashare_enabled = self._public_ashare is not None
             public_research = self._public_research
@@ -621,7 +623,7 @@ class LiveSources:
                 raise LiveError("OKX_PUBLIC_NOT_ENABLED")
             if symbol is not None:
                 raise LiveError("LIVE_INVALID_ACTION")
-            report = self._okx_derivatives.snapshot()
+            report = derivatives.snapshot()
             with self._config_lock:
                 self._check_revision(revision)
                 return report  # Independent observation, never a spot fallback or market tape.

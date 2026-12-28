@@ -11,6 +11,7 @@ from time import monotonic, time
 import re
 
 from .data.exchange_calendar import coverage
+from . import derivatives_cache as derivatives
 from .watch_quotes import BTC, CST, PRIMARY, PUBLIC, a_session, enabled, normalize, source_enabled, timestamp
 
 INDICES = {"000001.SH":"XSHG","000300.SH":"XSHG","399006.SZ":"XSHE"}
@@ -20,9 +21,9 @@ MACRO = {
     "us_real_10y":("percent","U.S. Department of the Treasury","https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve"),
     "usd_cny":("cny_per_usd","Federal Reserve Board H.10","https://www.federalreserve.gov/releases/h10/current/"),
 }
-KEYS = ("index","btc","macro",*("daily:"+key for key in INDICES))
+KEYS = ("index","btc","macro",*("daily:"+key for key in INDICES),derivatives.KEY)
 LEASE = 75
-TTL = {"index":60,"btc":30,"macro":900,**{"daily:"+key:3600 for key in INDICES}}
+TTL = {"index":60,"btc":30,"macro":900,**{"daily:"+key:3600 for key in INDICES},derivatives.KEY:derivatives.TTL}
 NUM = re.compile(r"-?[0-9]{1,24}(?:\.[0-9]{1,18})?")
 def number(x, positive=False, nonnegative=False):
     if not isinstance(x,str) or not NUM.fullmatch(x):
@@ -41,11 +42,11 @@ def day(x):
     return date.fromisoformat(x)
 
 def family(key):
-    return "crypto" if key=="btc" else "macro" if key=="macro" else "stock"
+    return "crypto" if key in {"btc",derivatives.KEY} else "macro" if key=="macro" else "stock"
 
 def authorized(key,status):
     if key=="macro":return True # Existing fixed public, no credentials; lease required.
-    if key=="btc":return bool(status.get("okx_public"))
+    if key in {"btc",derivatives.KEY}:return bool(status.get("okx_public"))
     return bool(status.get("hithink_market") or status.get("public_ashare_standby"))
 
 def _source(raw, now, status):
@@ -63,6 +64,7 @@ def _source(raw, now, status):
 def clean(key, raw, now, status):
     if not isinstance(raw,dict) or raw.get("stale") is True:
         raise ValueError("invalid data")
+    if key==derivatives.KEY:return derivatives.clean(raw,now,status)
     if key=="btc":
         q=normalize(BTC,raw,now,status)
         if q is None:raise ValueError("ticker scope")
@@ -140,6 +142,7 @@ class MarketOverview:
         self.lock=RLock()
         self.interests,self.entries,self.due,self.failures,self.closed_attempts={},{},{},{},{}
         self.obsolete=set()
+        self.derivative_leases={};self.derivative_released={}
         self.generation=getattr(live,"_market_revision",live._config_revision)
         self.cursor=0
         self.inflight=None
@@ -147,6 +150,7 @@ class MarketOverview:
     def interest(self,body):
         if not isinstance(body,dict):raise ValueError()
         section=body.get("section")
+        if section==derivatives.KEY:return self.derivative_interest(body)
         if section=="overview" and set(body)=={"section","index"} and isinstance(body["index"],str) and body["index"] in INDICES:
             keys=("index","btc","daily:"+body["index"])
         elif section=="macro" and set(body)=={"section"}:
@@ -157,9 +161,39 @@ class MarketOverview:
             for key in keys:self.interests[key]=until
         return {"accepted":True,"lease_seconds":LEASE}
 
+    def prune_derivative(self,tick):
+        for owners in (self.derivative_leases,self.derivative_released):
+            for key,expiry in tuple(owners.items()):
+                if tick>=expiry:owners.pop(key,None)
+        if self.derivative_leases:self.interests[derivatives.KEY]=max(self.derivative_leases.values())
+        else:self.interests.pop(derivatives.KEY,None)
+
+    def derivative_interest(self,body):
+        # One fixed public scope, bounded per-tab ownership and cancellation tombstones.
+        if (set(body)!={"section","lease_id","active","generation"} or type(body["active"]) is not bool or
+                type(body["generation"]) is not int or body["generation"]<0 or
+                not isinstance(body["lease_id"],str) or not re.fullmatch(r"[a-f0-9]{32}",body["lease_id"])):
+            raise ValueError("invalid derivative interest")
+        with self.live._config_lock,self.lock:
+            revision=getattr(self.live,"_market_revision",self.live._config_revision)
+            self.sync(revision);tick=self.clock();self.prune_derivative(tick);owner=body["lease_id"]
+            if body["generation"]!=revision:return {"accepted":False,"lease_seconds":0}
+            if not body["active"]:
+                if owner in self.derivative_leases or owner in self.derivative_released or len(self.derivative_leases)+len(self.derivative_released)<32:
+                    self.derivative_leases.pop(owner,None);self.derivative_released[owner]=tick+LEASE
+                self.prune_derivative(tick)
+                return {"accepted":True,"lease_seconds":0}
+            if (self.disabled or not authorized(derivatives.KEY,self.live.status()) or owner in self.derivative_released or
+                    owner not in self.derivative_leases and (len(self.derivative_leases)>=8 or len(self.derivative_leases)+len(self.derivative_released)>=32)):
+                return {"accepted":False,"lease_seconds":0}
+            self.derivative_leases[owner]=tick+LEASE;self.prune_derivative(tick)
+            return {"accepted":True,"lease_seconds":LEASE}
+
     def sync(self,revision):
         if revision<=self.generation:return
         self.generation=revision
+        self.derivative_leases.clear();self.derivative_released.clear();self.interests.pop(derivatives.KEY,None)
+        self.entries.pop(derivatives.KEY,None);self.obsolete.discard(derivatives.KEY)
         for key in KEYS:
             if key=="macro":continue
             if key in self.entries:self.obsolete.add(key)
@@ -168,7 +202,7 @@ class MarketOverview:
     def reserve(self,status,revision,tick,now,watch_btc,group_due):
         """Only called while the shared watch run_lock is held."""
         with self.lock:
-            self.sync(revision)
+            self.sync(revision);self.prune_derivative(tick)
             if revision!=self.generation or self.disabled or self.inflight:return None
             order=[(self.cursor+i)%len(KEYS) for i in range(len(KEYS))]
             for i in order:
@@ -210,9 +244,12 @@ class MarketOverview:
             prev=self.entries.get(key)
             old=prev and prev["data"]
             if key=="btc" and old and timestamp(old["ticker_generated_at"])>timestamp(data["ticker_generated_at"]):return False
-            receipt_field="retrieved_at" if key in {"macro","btc"} else "received_at"
+            receipt_field="retrieved_at" if key in {"macro","btc",derivatives.KEY} else "received_at"
+            if key==derivatives.KEY:
+                if not derivatives.usable(data) or old and derivatives.regressed(old,data):return False
+                if old and key in self.failures and timestamp(data[receipt_field])<=timestamp(old[receipt_field]):return False
             if old and timestamp(old[receipt_field])>timestamp(data[receipt_field]):return False
-            if old and key not in {"macro","btc"} and old["source"]==data["source"] and old.get("provider_batch_at") and data.get("provider_batch_at") and timestamp(data["provider_batch_at"])<timestamp(old["provider_batch_at"]):return False
+            if old and key not in {"macro","btc",derivatives.KEY} and old["source"]==data["source"] and old.get("provider_batch_at") and data.get("provider_batch_at") and timestamp(data["provider_batch_at"])<timestamp(old["provider_batch_at"]):return False
             if key=='index' and not any(r['status']=='reported' for r in data['items']):return False
             if key=='macro' and not any(r['status'] in {'available','stale'} for r in data['series']):return False
             if key=="index" and old and old["source"]==data["source"] and key not in self.obsolete:
@@ -253,8 +290,8 @@ class MarketOverview:
             with self.live._config_lock:
                 if self.live._config_revision!=config:return False
             try:
-                raw=self.macro.read() if key=="macro" else self.live.query("btc_ticker",None,record_market=False) if key=="btc" else self.live.index_quotes(None if key=="index" else key[6:])
-                limited=isinstance(raw,dict) and "RATE_LIMIT" in str(raw.get("fallback_reason",""))
+                raw=self.macro.read() if key=="macro" else self.live.query("btc_ticker",None,record_market=False) if key=="btc" else self.live.query("btc_derivatives",None,record_market=False) if key==derivatives.KEY else self.live.index_quotes(None if key=="index" else key[6:])
+                limited=(derivatives.limited(raw) if key==derivatives.KEY else isinstance(raw,dict) and "RATE_LIMIT" in str(raw.get("fallback_reason","")))
             except Exception as exc:
                 raw=None;limited="LIMIT" in str(getattr(exc,"code",""))
             with self.live._config_lock:
@@ -287,6 +324,7 @@ class MarketOverview:
             for key in KEYS:
                 entry=self.entries.get(key);data=entry and entry["data"]
                 if data and key!="macro" and not source_enabled(data["source"],status):data=None
+                if key==derivatives.KEY and data is not None:data=derivatives.view(data,now)
                 if not authorized(key,status):state="disabled"
                 elif self.disabled:state="paused"
                 elif key in self.failures:state="failed"
@@ -294,10 +332,11 @@ class MarketOverview:
                 elif data is None:state="loading" if key==self.inflight else "waiting"
                 elif key in self.obsolete:state="stale"
                 elif key=="index" and a_session("000001.SH",now)[0]!="open":state="closed"
+                elif key==derivatives.KEY and (now-timestamp(data["retrieved_at"])>=derivatives.STALE or not derivatives.usable(data)):state="stale"
                 elif key=="btc" and now-timestamp(data["ticker_generated_at"])>=60:state="stale"
                 elif key=="index" and now-timestamp(data["provider_batch_at"] or data["received_at"])>=120:state="stale"
                 elif key=="macro" and now-timestamp(data["retrieved_at"])>=1800:state="stale"
                 elif key.startswith("daily:") and datetime.fromtimestamp(entry["at"],CST).date()<datetime.fromtimestamp(now,CST).date():state="stale"
                 else:state="snapshot"
                 entries[key]={"state":state,"data":data}
-            return {"version":1,"retention":"session","entries":entries}
+            return {"version":1,"generation":self.generation,"retention":"session","entries":entries}
