@@ -17,8 +17,8 @@ import sys
 import tempfile
 import zipfile
 
-SDK_SHA = "fe691932a986284aa8fa29de6163517f5011ef26"
-SDK_WHEEL = "qianzhi_harness-0.2.0-py3-none-any.whl"
+SDK_SHA = "0e4b1d6805383b02e5c3888ecb03ac196834c1ec"
+SDK_WHEEL = "qianzhi_harness-0.4.0.dev2-py3-none-any.whl"
 SDK_BUILD_LOCK = "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2\n"
 LOCK = Path(__file__).with_name("harness-requirements.lock")
 
@@ -64,7 +64,7 @@ def main():
     sdk=out/SDK_WHEEL
     source_paths=[x for x in git(repo,"ls-tree","-r","--name-only",SDK_SHA,"src/qianzhi_harness").decode().splitlines() if x.endswith(".py")]
     with zipfile.ZipFile(sdk) as z:
-        dist="qianzhi_harness-0.2.0.dist-info/"
+        dist="qianzhi_harness-0.4.0.dev2.dist-info/"
         package_paths={x.removeprefix("src/") for x in source_paths}
         metadata_paths={dist+x for x in ("licenses/LICENSE", "METADATA", "WHEEL", "top_level.txt", "RECORD")}
         names=z.namelist();expected_paths=package_paths|metadata_paths
@@ -73,9 +73,27 @@ def main():
         if any(stat.S_ISLNK(info.external_attr >> 16) for info in z.infolist()):
             raise RuntimeError("SDK wheel symlink is forbidden")
         metadata=BytesParser(policy=policy.default).parsebytes(z.read(dist+"METADATA"))
-        expected_requires={"pydantic>=2.9", "httpx>=0.27", "aiosqlite>=0.20", 'pytest>=8.3; extra == "dev"', 'pytest-asyncio>=0.24; extra == "dev"', 'ruff>=0.7; extra == "dev"'}
+        expected_requires={
+            'pydantic>=2.9',
+            'httpx>=0.27',
+            'aiosqlite>=0.20',
+            'typing-extensions>=4.12.2; python_version < "3.12"',
+            'mcp<2,>=1.30; extra == "mcp"',
+            'jsonschema<5,>=4.25; extra == "mcp"',
+            'a2a-sdk[http-server]==1.4.1; extra == "a2a"',
+            'uvicorn==0.58.0; extra == "a2a"',
+            'psycopg[binary]<4,>=3.3; extra == "postgres"',
+            'mcp<2,>=1.30; extra == "all"',
+            'jsonschema<5,>=4.25; extra == "all"',
+            'a2a-sdk[http-server]==1.4.1; extra == "all"',
+            'uvicorn==0.58.0; extra == "all"',
+            'psycopg[binary]<4,>=3.3; extra == "all"',
+            'pytest>=8.3; extra == "dev"',
+            'pytest-asyncio>=0.24; extra == "dev"',
+            'ruff>=0.7; extra == "dev"',
+        }
         wheel_meta=BytesParser(policy=policy.default).parsebytes(z.read(dist+"WHEEL"))
-        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.2.0" or metadata["Requires-Python"]!=">=3.12"
+        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev2" or metadata["Requires-Python"]!=">=3.11"
                 or set(metadata.get_all("Requires-Dist", []))!=expected_requires
                 or wheel_meta["Root-Is-Purelib"]!="true" or wheel_meta.get_all("Tag",[])!=["py3-none-any"]
                 or z.read(dist+"top_level.txt")!=b"qianzhi_harness\n"):

@@ -56,7 +56,7 @@ def gate(report, metadata, expected_id, lock, now=None):
         name = canonical(m.group(1))
         if name != "pip":
             expected[name] = m.group(2)
-    expected["qianzhi-harness"] = "0.2.0"
+    expected["qianzhi-harness"] = "0.4.0.dev2"
     packages = py_results[0]["Packages"]
     actual = {canonical(p["Name"]): p["Version"] for p in packages}
     require(len(packages) == len(actual) and actual == expected, "Python runtime lock inventory differs")

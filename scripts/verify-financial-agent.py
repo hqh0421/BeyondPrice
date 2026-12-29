@@ -11,7 +11,7 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-from beyondprice.agent_research import ResearchBudget, AgentBudgetError, configured_price, harness_available, recommend_agent_mode, run_deep
+from beyondprice.agent_research import ResearchBudget, AgentBudgetError, configured_price, harness_available, recommend_agent_mode, run_deep, SDK_VERSION
 from beyondprice.ai_public_tools import collect_public_tools, plan_report_tools
 from beyondprice.data.research_sources import ResearchSources
 from beyondprice.model_settings import ModelSettingsError
@@ -35,7 +35,7 @@ def fact(tool):
 
 class BudgetCases(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.2.0")
+        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.4.0.dev2")
     def loop(self, required, responses=None, failed=(), defaults=(), price=None, menu_names="abcde"):
         menu={n:"Read "+n for n in menu_names}
         planner=Planner(responses);budget=ResearchBudget("a"*32,price=price);rows=[];tool_calls=[]
@@ -114,6 +114,54 @@ class BudgetCases(unittest.TestCase):
     def test_24_auto_ambiguity_and_analysis_standard(self):
         self.assertEqual(recommend_agent_mode("Compare AAPL and MSFT", {"status":"ambiguous"})["mode"],"standard")
         self.assertEqual(recommend_agent_mode("AAPL revenue trend analysis", {"status":"us_report","symbol":"AAPL"})["mode"],"standard")
+
+
+    def test_25_wrong_sdk_version_fails_closed_before_dispatch(self):
+        planner = Planner()
+        budget = ResearchBudget("a" * 32)
+        def execute(_):
+            self.fail("unavailable SDK must not dispatch data tools")
+        with patch("beyondprice.agent_research.version", return_value="0.2.0"):
+            self.assertFalse(harness_available())
+            with self.assertRaises(AgentBudgetError):
+                run_deep(menu={"a": "read"}, required=["a"], defaults=["a"],
+                         question="revenue", symbol="AAPL", models=planner,
+                         profile="b"*32, scope={}, budget=budget,
+                         execute=execute, evidence=[])
+        self.assertFalse(planner.calls)
+        self.assertFalse(budget.tools)
+
+    def test_26_native_sdk_rounds_and_model_scope(self):
+        from importlib.metadata import version
+        from qianzhi_harness import run_verify_refine
+        self.assertEqual(version("qianzhi-harness"), SDK_VERSION)
+        scope = {"context_limit": 65536, "model_revision": "c" * 32}
+        calls, evidence = [], []
+        class ScopedPlanner(Planner):
+            def generate_research(self, profile, messages, call_id, **options):
+                calls.append((profile, call_id, options))
+                return super().generate_research(profile, messages, call_id, **options)
+        def execute(name):
+            row = fact(name)
+            evidence.append(row)
+            return [row], "ok"
+        budget = ResearchBudget("a"*32)
+        with patch("qianzhi_harness.run_verify_refine", wraps=run_verify_refine) as actual:
+            trace = run_deep(menu={n:n for n in "abcd"}, required=list("abc"),
+                             defaults=[], question="revenue", symbol="AAPL",
+                             models=ScopedPlanner([{"tool_ids":["a","b"]},{"tool_ids":["c"]}]),
+                             profile="b"*32, scope=scope, budget=budget,
+                             execute=execute, evidence=evidence)
+        actual.assert_awaited_once()
+        self.assertEqual(actual.await_args.kwargs["max_rounds"], 3)
+        self.assertEqual(budget.rounds, 2)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len({call[1] for call in calls}), 2)
+        for profile, _, options in calls:
+            self.assertEqual(profile, "b"*32)
+            self.assertEqual(options, {"output_mode":"planner", **scope})
+        self.assertIn(f"sdk:qianzhi-harness:{SDK_VERSION}", trace)
+        self.assertEqual(budget.metadata()["sdk_version"], SDK_VERSION)
 
 
 if __name__=="__main__":unittest.main(verbosity=2)

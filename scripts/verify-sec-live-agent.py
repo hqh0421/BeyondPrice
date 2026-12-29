@@ -196,7 +196,7 @@ def check():
                         assert "planner:model" in item["tool_trace"], item["tool_trace"]
                     if AGENT_MODE == "deep":
                         b=item["quality_meta"]["agent_budget"]
-                        assert b["sdk_version"]=="0.2.0" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
+                        assert b["sdk_version"]=="0.4.0.dev2" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
                         assert not b["missing_tools"]
                     repeats = len(model_calls), len(upstream)
                     assert request(port,path,args,stream=True)[-1]["item"]["id"] == item["id"]
@@ -218,4 +218,14 @@ if __name__=="__main__":
     mode.add_argument("--live", action="store_true", help="Explicitly use SEC with BP_SEC_USER_AGENT; model stays mocked")
     parser.add_argument("--agent-mode", choices=("legacy","fast","standard","deep"), default="legacy")
     args=parser.parse_args(); OFFLINE = not args.live; AGENT_MODE=args.agent_mode
-    check()
+    if AGENT_MODE == "deep":
+        # Wrap (do not replace) the installed SDK so this HTTP acceptance proves
+        # the production entry point reaches it, exactly once per unique turn.
+        from qianzhi_harness import run_verify_refine
+        with patch("qianzhi_harness.run_verify_refine", wraps=run_verify_refine) as actual:
+            check()
+        assert actual.await_count == len(ISSUERS), actual.await_count
+        assert all(call.kwargs["max_rounds"] == 3 for call in actual.await_args_list)
+        print("Installed SDK exact verify/refine invocations:", actual.await_count)
+    else:
+        check()

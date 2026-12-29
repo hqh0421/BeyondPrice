@@ -10,7 +10,7 @@ from time import monotonic
 
 from .model_settings import ModelSettingsError, conservative_input_budget
 
-SDK_VERSION = "0.2.0"
+SDK_VERSION = "0.4.0.dev2"
 MAX_ROUNDS = 3
 MAX_TOOLS = 5
 MAX_PLANNER_OUTPUT = 768
@@ -240,7 +240,7 @@ def run_deep(*, menu, required, defaults, question, symbol, models, profile, sco
     if not required:
         required = defaults[:2] or list(menu)[:1]
     trace = trace_sink if trace_sink is not None else []
-    trace.extend(["agent:deep", "sdk:qianzhi-harness:0.2.0"])
+    trace.extend(["agent:deep", f"sdk:qianzhi-harness:{SDK_VERSION}"])
 
     def remaining():
         return {name: desc for name, desc in menu.items() if budget.can_tool(name)}
