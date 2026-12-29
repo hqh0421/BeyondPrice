@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">价格之外 · 本地投研架构</title><desc id="desc">工作台通过本地 HTTP 接口访问行情和投研服务，使用已配置的数据源、本地存储和可选模型或通知。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#617789"/></marker></defs>
+<rect x="1" y="1" width="958" height="468" rx="16" fill="#f7f9fb" stroke="#cfd8df"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif">
+<text x="480" y="35" font-size="21" font-weight="700" fill="#243745" text-anchor="middle">价格之外 · 本地投研架构</text>
+<path d="M480 119V151" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M480 219V240H168V265" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M480 219V265" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M480 240H792V265" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M168 347V375" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M480 347V375" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M792 347V375" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M620 306H636V406H652" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M308 306H324V406H340" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<rect x="350" y="54" width="260" height="65" rx="10" fill="#eef4f8" stroke="#b7c8d2"/>
+<text x="480.0" y="79" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Web 工作台</text>
+<text x="480.0" y="100" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">frontend/workbench</text>
+<rect x="350" y="151" width="260" height="68" rx="10" fill="#eef4f8" stroke="#b7c8d2"/>
+<text x="480.0" y="176" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">本地 HTTP API</text>
+<text x="480.0" y="197" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">beyondprice/server.py</text>
+<rect x="28" y="265" width="280" height="82" rx="10" fill="#fff" stroke="#b7c8d2"/>
+<text x="168.0" y="290" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">行情与账户服务</text>
+<text x="168.0" y="311" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">live.py · account_cache.py</text>
+<text x="168.0" y="329" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">行情展示 · 只读账户</text>
+<rect x="340" y="265" width="280" height="82" rx="10" fill="#fff" stroke="#b7c8d2"/>
+<text x="480.0" y="290" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">投研与证据</text>
+<text x="480.0" y="311" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">ai_research.py · research_studio.py</text>
+<text x="480.0" y="329" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">公开数据工具 · 证据引用</text>
+<rect x="652" y="265" width="280" height="82" rx="10" fill="#fff" stroke="#b7c8d2"/>
+<text x="792.0" y="290" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">可选本地功能</text>
+<text x="792.0" y="311" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">local_voice.py · notifications.py</text>
+<text x="792.0" y="329" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">语音转写 · 提醒设置</text>
+<rect x="28" y="375" width="280" height="62" rx="10" fill="#fff8eb" stroke="#b7c8d2"/>
+<text x="168.0" y="400" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">配置的外部数据源</text>
+<text x="168.0" y="421" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">公开行情 · 已授权账户</text>
+<rect x="340" y="375" width="280" height="62" rx="10" fill="#f0f8f5" stroke="#b7c8d2"/>
+<text x="480.0" y="400" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">本地持久化</text>
+<text x="480.0" y="421" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">SQLite · 配置 · 日志</text>
+<rect x="652" y="375" width="280" height="62" rx="10" fill="#fff8eb" stroke="#b7c8d2"/>
+<text x="792.0" y="400" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">可选外部服务</text>
+<text x="792.0" y="421" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">已配置模型 · 消息渠道</text>
+<text x="480" y="452" font-size="13" font-weight="500" fill="#435966" text-anchor="middle">本地单用户 · 不执行交易 · 外部访问取决于配置与授权</text>
+</g></svg>

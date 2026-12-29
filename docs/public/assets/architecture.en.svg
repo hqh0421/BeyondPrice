@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" role="img" aria-labelledby="title desc" xml:lang="en">
+<title id="title">BeyondPrice · Local research architecture</title><desc id="desc">The user-facing workbench calls a local HTTP API. Market services and research use configured providers, local storage, and optional models or notifications.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#617789"/></marker></defs>
+<rect x="1" y="1" width="958" height="468" rx="16" fill="#f7f9fb" stroke="#cfd8df"/>
+<g font-family="system-ui, Arial, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+<text x="480" y="35" font-size="21" font-weight="700" fill="#243745" text-anchor="middle">BeyondPrice · Local research architecture</text>
+<path d="M480 119V151" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M480 219V240H168V265" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M480 219V265" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M480 240H792V265" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M168 347V375" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M480 347V375" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M792 347V375" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M620 306H636V406H652" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<path d="M308 306H324V406H340" stroke="#617789" stroke-width="1.7" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<rect x="350" y="54" width="260" height="65" rx="10" fill="#eef4f8" stroke="#b7c8d2"/>
+<text x="480.0" y="79" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Web workbench</text>
+<text x="480.0" y="100" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">frontend/workbench</text>
+<rect x="350" y="151" width="260" height="68" rx="10" fill="#eef4f8" stroke="#b7c8d2"/>
+<text x="480.0" y="176" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Local HTTP API</text>
+<text x="480.0" y="197" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">beyondprice/server.py</text>
+<rect x="28" y="265" width="280" height="82" rx="10" fill="#fff" stroke="#b7c8d2"/>
+<text x="168.0" y="290" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Market &amp; account services</text>
+<text x="168.0" y="311" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">live.py · account_cache.py</text>
+<text x="168.0" y="329" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">Market views · read-only accounts</text>
+<rect x="340" y="265" width="280" height="82" rx="10" fill="#fff" stroke="#b7c8d2"/>
+<text x="480.0" y="290" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Research &amp; evidence</text>
+<text x="480.0" y="311" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">ai_research.py · research_studio.py</text>
+<text x="480.0" y="329" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">Public data tools · citations</text>
+<rect x="652" y="265" width="280" height="82" rx="10" fill="#fff" stroke="#b7c8d2"/>
+<text x="792.0" y="290" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Optional local features</text>
+<text x="792.0" y="311" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">local_voice.py · notifications.py</text>
+<text x="792.0" y="329" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">Transcription · alert settings</text>
+<rect x="28" y="375" width="280" height="62" rx="10" fill="#fff8eb" stroke="#b7c8d2"/>
+<text x="168.0" y="400" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Configured data providers</text>
+<text x="168.0" y="421" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">Public feeds · authorized accounts</text>
+<rect x="340" y="375" width="280" height="62" rx="10" fill="#f0f8f5" stroke="#b7c8d2"/>
+<text x="480.0" y="400" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Local persistence</text>
+<text x="480.0" y="421" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">SQLite · configuration · logs</text>
+<rect x="652" y="375" width="280" height="62" rx="10" fill="#fff8eb" stroke="#b7c8d2"/>
+<text x="792.0" y="400" font-size="17" font-weight="650" fill="#243745" text-anchor="middle">Optional external services</text>
+<text x="792.0" y="421" font-size="13" font-weight="400" fill="#435966" text-anchor="middle">Configured model · messaging</text>
+<text x="480" y="452" font-size="13" font-weight="500" fill="#435966" text-anchor="middle">Single local user · No order execution · External access depends on configuration and authorization</text>
+</g></svg>

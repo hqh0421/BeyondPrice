@@ -2,9 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-**开发/检索入口：[现行上下文与白名单](docs/public/CURRENT_CONTEXT.md)**；当前功能、待验收和历史参考分开，禁止默认从旧版本或旧分支取用。
-
-**看盘，不只看价格。** BeyondPrice 是面向 A 股与加密市场的本地只读投研工作台。把行情、基本面与宏观数据放在同一处，从一个问题出发，核对支持结论的证据。
+**看盘，不只看价格。** BeyondPrice 是面向 A 股与 BTC 市场的本地只读投研工作台。把行情、基本面与宏观数据放在同一处，从一个问题出发，核对支持结论的证据。
 
 ![价格之外：只读投研流程](docs/public/assets/research-workflow.zh-CN.svg)
 
@@ -17,7 +15,7 @@
 - **看账户**：授权后只读查看股票投资账本与 OKX 账户。不会发送订单，不提供个性化投资建议。
 - **在本机转写**：可选离线语音和流式预览，不要求显卡，不把音频交给外部模型。
 
-当前交付面向本机单用户。正式量化回测、策略执行和多租户生产 SaaS 不在当前交付范围。
+当前公开代码面向本机单用户，不执行交易，不提供生产级量化回测或多租户 SaaS。数据覆盖、模型质量和接口可用性依赖配置、授权与供应商状态；研究结论仍需人工核验，不构成投资建议。
 
 ## 快速开始
 
@@ -31,6 +29,12 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 不使用 Docker 时，可用 Python 3.11+ 原生运行；Windows 用 `.\scripts\run-local.ps1`，其他平台设置 `PYTHONPATH=app` 后运行 `python -m beyondprice.server`。详见[本地使用与验收](docs/public/README.md)。
 
+## 软件架构
+
+![价格之外软件架构](docs/public/assets/architecture.zh-CN.svg)
+
+浏览器工作台访问本地 Python HTTP 接口。行情与账户适配、投研编排与证据快照、工作台配置、可选语音与通知均为独立模块。已授权数据源及已配置模型为外部依赖；投研状态、配置和日志保存在本地。
+
 ## 文档导航
 
 | 如果你想…… | 看这里 |
@@ -43,6 +47,10 @@ docker compose -f docker/compose.yaml up -d --build --wait
 | 了解架构与后续计划 | [投研数据](docs/public/research-data.md) · [投研路线图（规划）](docs/public/research-roadmap.md) · [SaaS 基础设施边界（参考）](docs/public/saas-infra.md) |
 
 `app/` 放后端，`frontend/workbench/` 放工作台，`docker/` 放容器配置和验收脚本，`docs/public/` 放公开文档。贡献前请读[贡献指南](CONTRIBUTING.md)。
+
+## 开发
+
+本地开发可通过上述原生运行方式启动服务。仓库包含针对性验证脚本，例如[行情总览缓存](scripts/verify-market-overview-cache.py)、[投研流式响应](scripts/verify-research-stream.py)、[模型上下文](scripts/verify-model-context.py)。运行前阅读脚本并使用隔离的合成数据，避免真实供应商费用或账户访问。
 
 ## 许可证与数据权利
 
