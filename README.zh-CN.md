@@ -55,3 +55,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 ## 许可证与数据权利
 
 项目代码采用 [Apache-2.0](LICENSE)。商标、品牌素材、模型与第三方行情不随项目代码授权；使用、保存、商用或再分发前请核对各自许可。提交问题或补丁时，请勿附带真实密钥、账户资料、录音或数据库。
+
+## 参与项目
+
+[贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)

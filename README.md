@@ -57,3 +57,7 @@ Run the native server as described above for local development. The repository i
 ## License and data rights
 
 Project code is licensed under [Apache-2.0](LICENSE). Trademarks, branding assets, models, and third-party market data are not licensed under the project code license. Check their respective terms before using, storing, commercializing, or redistributing them. Never include real credentials, account information, recordings, or databases in issues or patches.
+
+## Community
+
+[Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
