@@ -49,7 +49,7 @@ python docker/verify-docker.py
 
 ## 启用千智 Harness 深研（可选）
 
-普通镜像仍可运行快问及标准投研，未安装 SDK 时明确关闭自动深研。SDK 源码固定为独立 [qianzhi-harness](https://github.com/hqh0421/qianzhi-harness) `0e4b1d6805383b02e5c3888ecb03ac196834c1ec`，版本 0.4.0.dev2。构建前在宿主机准备轮包目录，不将轮包、个人配置或密钥加入Git；仅支持 Linux amd64 Python 3.12 的当前锁。
+普通镜像仍可运行快问及标准投研，未安装 SDK 时明确关闭自动深研。SDK 源码固定为独立 [qianzhi-harness](https://github.com/hqh0421/qianzhi-harness) `aa47e6a1b9b9a762c353b094f278d7f48db088ac`，版本 0.4.0.dev6（独立开发候选，部署镜像仍须复验）。构建前在宿主机准备轮包目录，不将轮包、个人配置或密钥加入Git；仅支持 Linux amd64 Python 3.12 的当前锁。
 
 ```bash
 python docker/prepare-harness-wheelhouse.py --sdk-repo /path/to/qianzhi-harness --output /tmp/bp-harness-wheels --download

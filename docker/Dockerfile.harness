@@ -5,7 +5,7 @@ USER root
 RUN --mount=type=bind,source=.,target=/wheels,ro \
     cd /wheels && sha256sum -c SHA256SUMS && \
     python -m pip install --no-cache-dir --no-index --no-deps --force-reinstall --require-hashes --find-links=/wheels -r /wheels/harness-requirements.lock && \
-    python -m pip install --no-cache-dir --no-index --no-deps --force-reinstall /wheels/qianzhi_harness-0.4.0.dev2-py3-none-any.whl && \
+    python -m pip install --no-cache-dir --no-index --no-deps --force-reinstall /wheels/qianzhi_harness-0.4.0.dev6-py3-none-any.whl && \
     python -m pip check && python -c "from qianzhi_harness import run_verify_refine; assert callable(run_verify_refine)"
 USER 10001:10001
 

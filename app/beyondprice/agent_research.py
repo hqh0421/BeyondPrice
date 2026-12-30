@@ -10,7 +10,7 @@ from time import monotonic
 
 from .model_settings import ModelSettingsError, conservative_input_budget
 
-SDK_VERSION = "0.4.0.dev2"
+SDK_VERSION = "0.4.0.dev6"
 MAX_ROUNDS = 3
 MAX_TOOLS = 5
 MAX_PLANNER_OUTPUT = 768
@@ -96,6 +96,8 @@ class ResearchBudget:
     conflicts: list = field(default_factory=list)
     rounds: int = 0
     stop: str = ""
+    verification_termination: str | None = None
+    verification_ok: bool | None = None
     planner_disabled: bool = False
     planner_error: str | None = None
     on_checkpoint: object = None
@@ -162,6 +164,7 @@ class ResearchBudget:
                 "rounds": self.rounds, "model_plans": self.planner_calls, "final_calls": self.final_calls,
                 "tools_attempted": len(self.tools), "tool_states": dict(self.tools), "max_tools": MAX_TOOLS, "missing_tools": self.missing,
                 "conflicting_fields": self.conflicts, "stop": self.stop, "planner_error": self.planner_error,
+                "verification_termination": self.verification_termination, "verification_ok": self.verification_ok,
                 "conservative_input_units": self.planned_input, "max_input_units": MAX_INPUT_BUDGET,
                 "requested_output_upper_bound": self.planner_calls * MAX_PLANNER_OUTPUT + self.final_calls * MAX_FINAL_OUTPUT,
                 "currency_budget": ({"max_cny": str(self.price[2]), "reserved_cny": str(self.cost_reserved), "basis": "configured_upper_tariff"} if self.price else None), "observations": self.observations}
@@ -274,20 +277,21 @@ def run_deep(*, menu, required, defaults, question, symbol, models, profile, sco
         missing_untried = any(x in remaining() for x in budget.missing)
         useful_alternative = (not rows and bool(remaining())) or (bool(budget.missing) and any(x in remaining() for x in defaults))
         if not budget.missing and not budget.conflicts and rows:
-            budget.stop = "coverage_ready"
             return VerifyVerdict(ok=True)
         if not remaining() or len(budget.tools) >= MAX_TOOLS:
-            budget.stop = "budget_or_tools_exhausted"
-            return VerifyVerdict(ok=True)
+            return VerifyVerdict(ok=False, stop_reason="budget_or_tools_exhausted")
         if budget.rounds >= MAX_ROUNDS:
-            budget.stop = "round_budget_exhausted"
-            return VerifyVerdict(ok=True)
+            return VerifyVerdict(ok=False, stop_reason="round_budget_exhausted")
         if not (missing_untried or useful_alternative or budget.conflicts):
-            budget.stop = "unresolved_required_evidence"
-            return VerifyVerdict(ok=True)
+            return VerifyVerdict(ok=False, stop_reason="unresolved_required_evidence")
         return VerifyVerdict(ok=False, feedback="missing or conflicting evidence")
 
-    asyncio.run(run_verify_refine(generator=generator, verifier=verifier, max_rounds=MAX_ROUNDS))
-    trace.append("agent:stop:" + (budget.stop or "round_budget_exhausted"))
+    result = asyncio.run(run_verify_refine(generator=generator, verifier=verifier, max_rounds=MAX_ROUNDS))
+    # Only a native successful verification can claim evidence coverage. A safe
+    # early stop retains partial evidence for a qualified answer, not acceptance.
+    budget.verification_termination = result.termination
+    budget.verification_ok = result.ok
+    budget.stop = "coverage_ready" if result.ok else (result.stop_reason or "round_budget_exhausted")
+    trace.append("agent:stop:" + budget.stop)
     budget.checkpoint()
     return trace

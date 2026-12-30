@@ -35,7 +35,7 @@ def fact(tool):
 
 class BudgetCases(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.4.0.dev2")
+        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.4.0.dev6")
     def loop(self, required, responses=None, failed=(), defaults=(), price=None, menu_names="abcde"):
         menu={n:"Read "+n for n in menu_names}
         planner=Planner(responses);budget=ResearchBudget("a"*32,price=price);rows=[];tool_calls=[]
@@ -46,7 +46,7 @@ class BudgetCases(unittest.TestCase):
         trace=run_deep(menu=menu,required=required,defaults=defaults,question="Financial research",symbol="AAPL",models=planner,profile="b"*32,scope={},budget=budget,execute=execute,evidence=rows)
         return budget,planner,tool_calls,rows,trace
     def test_01_single_fact_no_extra_round(self):
-        b,p,t,r,_=self.loop(["a"],[{"tool_ids":["a"]}]);self.assertEqual((b.rounds,t,len(p.calls)),(1,["a"],1));self.assertFalse(b.missing)
+        b,p,t,r,_=self.loop(["a"],[{"tool_ids":["a"]}]);self.assertEqual((b.rounds,t,len(p.calls)),(1,["a"],1));self.assertFalse(b.missing);self.assertEqual((b.verification_ok,b.verification_termination,b.stop),(True,"verified","coverage_ready"))
     def test_02_two_facts_first_round(self):
         b,p,t,r,_=self.loop(["a","b"],[{"tool_ids":["a","b"]}]);self.assertEqual((b.rounds,t),(1,["a","b"]))
     def test_03_three_requirements_replans(self):
@@ -56,9 +56,9 @@ class BudgetCases(unittest.TestCase):
     def test_05_five_requirements_global_cap(self):
         b,p,t,r,_=self.loop(list("abcde"),[{"tool_ids":["a","b"]},{"tool_ids":["c","d"]}]);self.assertEqual((b.rounds,t),(3,list("abcde")));self.assertLessEqual(len(p.calls),3)
     def test_06_six_requirements_no_sixth_call(self):
-        b,p,t,r,_=self.loop(list("abcdef"),[{"tool_ids":["a","b"]},{"tool_ids":["c","d"]},{"tool_ids":["e","f"]}],menu_names="abcdef");self.assertEqual(len(t),5);self.assertEqual(b.missing,["f"])
+        b,p,t,r,_=self.loop(list("abcdef"),[{"tool_ids":["a","b"]},{"tool_ids":["c","d"]},{"tool_ids":["e","f"]}],menu_names="abcdef");self.assertEqual(len(t),5);self.assertEqual(b.missing,["f"]);self.assertEqual((b.verification_ok,b.verification_termination,b.stop),(False,"stopped","budget_or_tools_exhausted"))
     def test_07_failed_tool_no_repeat(self):
-        b,p,t,r,_=self.loop(["a"],[{"tool_ids":["a"]},{"tool_ids":["b"]}],failed=["a"],defaults=["b"]);self.assertEqual(t,["a","b"]);self.assertEqual(b.missing,["a"]);self.assertEqual(b.tools["a"],"no_evidence")
+        b,p,t,r,_=self.loop(["a"],[{"tool_ids":["a"]},{"tool_ids":["b"]}],failed=["a"],defaults=["b"]);self.assertEqual(t,["a","b"]);self.assertEqual(b.missing,["a"]);self.assertEqual(b.tools["a"],"no_evidence");self.assertEqual((b.verification_ok,b.verification_termination,b.stop),(False,"stopped","unresolved_required_evidence"))
     def test_08_unknown_rejected_and_no_replan_charge(self):
         b,p,t,r,_=self.loop(["a","b","c"],[{"tool_ids":["evil"]}]);self.assertEqual(t,list("abc"));self.assertEqual(len(p.calls),1);self.assertTrue(b.planner_disabled)
     def test_09_duplicate_rejected(self):
@@ -162,6 +162,41 @@ class BudgetCases(unittest.TestCase):
             self.assertEqual(options, {"output_mode":"planner", **scope})
         self.assertIn(f"sdk:qianzhi-harness:{SDK_VERSION}", trace)
         self.assertEqual(budget.metadata()["sdk_version"], SDK_VERSION)
+        self.assertEqual(budget.metadata()["verification_termination"], "verified")
+        self.assertIs(budget.metadata()["verification_ok"], True)
+
+    def test_27_all_missing_never_verified(self):
+        b,p,t,r,trace=self.loop(["a"], failed=["a"], menu_names="a")
+        self.assertEqual((len(p.calls),t,r,b.rounds),(0,["a"],[],1))
+        self.assertEqual((b.verification_ok,b.verification_termination,b.stop),(False,"stopped","budget_or_tools_exhausted"))
+        self.assertIn("agent:stop:budget_or_tools_exhausted",trace)
+        self.assertNotIn("agent:stop:coverage_ready",trace)
+
+    def test_28_round_budget_conflict_never_verified(self):
+        b=ResearchBudget("a"*32);rows=[];calls=[]
+        planner=Planner([{"tool_ids":["a","b"]},{"tool_ids":["c"]},{"tool_ids":["d"]}])
+        def execute(name):
+            calls.append(name)
+            data=[dict(fact("revenue"),value="1" if name=="a" else "2")] if name in "ab" else [fact(name)]
+            rows.extend(data)
+            return data,"ok"
+        trace=run_deep(menu={x:x for x in "abcdef"},required=["a","b"],defaults=[],question="revenue",
+                       symbol="AAPL",models=planner,profile="b"*32,scope={},budget=b,execute=execute,evidence=rows)
+        self.assertEqual((b.rounds,calls,b.conflicts),(3,list("abcd"),["revenue"]))
+        self.assertEqual((b.verification_ok,b.verification_termination,b.stop),(False,"stopped","round_budget_exhausted"))
+        self.assertIn("agent:stop:round_budget_exhausted",trace)
+
+    def test_29_pending_result_unknown_and_final_verified_in_checkpoint(self):
+        b=ResearchBudget("a"*32);checkpoints=[];b.on_checkpoint=lambda state:checkpoints.append(dict(state))
+        evidence=[]
+        def execute(name):
+            r=[fact(name)];evidence.extend(r);return r,"ok"
+        b.checkpoint()
+        run_deep(menu={"a":"read"}, required=["a"], defaults=[], question="revenue",
+                 symbol="AAPL", models=Planner(), profile="b"*32, scope={}, budget=b, execute=execute,evidence=evidence)
+        self.assertIsNone(checkpoints[0]["verification_ok"])
+        self.assertIsNone(checkpoints[0]["verification_termination"])
+        self.assertEqual((checkpoints[-1]["verification_ok"],checkpoints[-1]["verification_termination"]),(True,"verified"))
 
 
 if __name__=="__main__":unittest.main(verbosity=2)

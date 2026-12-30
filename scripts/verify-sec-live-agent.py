@@ -22,6 +22,7 @@ ISSUERS = {"AAPL": 320193, "MSFT": 789019}
 SYMBOLS = {value: key for key, value in ISSUERS.items()}
 OFFLINE = True
 AGENT_MODE = "legacy"
+MISSING_QUARTER = False
 VALID_TYPES = ("sec_tickers", "sec_submissions", "sec_facts")
 
 
@@ -44,9 +45,9 @@ def fixture(url):
               "NetIncomeLoss": 12000, "NetCashProvidedByUsedInOperatingActivities": 32000}
     quarter = dict(fact,start="2025-04-01",end="2025-06-30",filed="2025-07-29",accn=early,fy=2025,fp="Q2",form="10-Q")
     return {"cik": cik, "entityName": "Synthetic fixture",
-            "facts": {"us-gaap": {tag: {"units": {"USD": [{**fact, "val": value},
+            "facts": {"us-gaap": {tag: {"units": {"USD": [{**fact, "val": value}] + ([] if MISSING_QUARTER else [
                 {**quarter, "start": "2025-01-01" if tag.startswith("NetCash") else quarter["start"],
-                  "val":value//3}]}} for tag, value in values.items()}}}
+                  "val":value//3}])}} for tag, value in values.items()}}}
 
 
 @contextmanager
@@ -109,6 +110,13 @@ def check():
                     checkpoint=pending["agent_progress"]
                     assert checkpoint["rounds"]>=1 and checkpoint["model_plans"]>=1
                     assert checkpoint["final_calls"]==(0 if is_plan else 1)
+                    if not is_plan:
+                        expected = "stopped" if MISSING_QUARTER else "verified"
+                        assert checkpoint["verification_termination"] == expected
+                        assert checkpoint["verification_ok"] is (not MISSING_QUARTER)
+                        quality = prompt["agent_evidence_quality"]
+                        assert quality["verification_termination"] == expected
+                        assert quality["verification_ok"] is (not MISSING_QUARTER)
 
             if is_plan:
                 if AGENT_MODE == "deep":
@@ -121,6 +129,8 @@ def check():
                 evidence = prompt["evidence"]
                 hit = next(item for item in evidence if item["kind"] in ("filed_fact", "sec_quarterly_fact"))
                 answer = "# 结论与分歧\n\n验证使用模拟模型，证据 [" + hit["id"] + "]。"
+                if MISSING_QUARTER:
+                    answer += "\n\nRequired quarterly evidence is missing. This is not complete coverage."
             self.send_response(200)
             if payload.get("stream"):
                 self.send_header("Content-Type","text/event-stream")
@@ -179,16 +189,20 @@ def check():
                     facts = [e for e in item["evidence"] if e["kind"] == "filed_fact"]
                     quarters = [e for e in item["evidence"] if e["kind"] == "sec_quarterly_fact"]
                     filings = [e for e in item["evidence"] if e["kind"] == "sec_filing_index"]
-                    assert quarters if AGENT_MODE == "fast" else facts and quarters and filings
+                    if MISSING_QUARTER:
+                        assert facts and not quarters and filings
+                    else:
+                        assert quarters if AGENT_MODE == "fast" else facts and quarters and filings
+                        assert any(e["field"] == "revenue" and e["period_basis"] == "standalone_quarter" for e in quarters)
+                        assert any(e["field"] == "ocf" and e["period_basis"] == "fiscal_ytd" for e in quarters)
                     assert all(row["url"].startswith(target_url) for row in facts + quarters + filings)
-                    assert any(e["field"] == "revenue" and e["period_basis"] == "standalone_quarter" for e in quarters)
-                    assert any(e["field"] == "ocf" and e["period_basis"] == "fiscal_ytd" for e in quarters)
                     if AGENT_MODE != "fast":
                         assert {"revenue","ocf"} <= {e["field"] for e in facts}
                         assert any(e["value"] in ("10-K","10-K/A") for e in filings)
                         assert any(e["value"] in ("10-Q","10-Q/A") for e in filings)
                         assert any(e["value"] in ("8-K","8-K/A") for e in filings)
-                        assert {f"sec_financials:{symbol}:ok", f"sec_quarterly:{symbol}:ok", f"sec_filings:{symbol}:ok"} <= set(item["tool_trace"])
+                        quarterly_state = "no_evidence" if MISSING_QUARTER else "ok"
+                        assert {f"sec_financials:{symbol}:ok", f"sec_quarterly:{symbol}:{quarterly_state}", f"sec_filings:{symbol}:ok"} <= set(item["tool_trace"])
                     else:
                         assert not facts and not filings and f"sec_quarterly:{symbol}:ok" in item["tool_trace"]
                     assert item["quality_meta"]["studio_subject"] == symbol
@@ -196,8 +210,15 @@ def check():
                         assert "planner:model" in item["tool_trace"], item["tool_trace"]
                     if AGENT_MODE == "deep":
                         b=item["quality_meta"]["agent_budget"]
-                        assert b["sdk_version"]=="0.4.0.dev2" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
-                        assert not b["missing_tools"]
+                        assert b["sdk_version"]=="0.4.0.dev6" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
+                        if MISSING_QUARTER:
+                            assert b["missing_tools"] == ["sec_quarterly"] and not b["verification_ok"], b
+                            assert b["verification_termination"] == "stopped" and b["stop"] == "unresolved_required_evidence", b
+                            assert "agent:stop:coverage_ready" not in item["tool_trace"]
+                            assert "agent:stop:unresolved_required_evidence" in item["tool_trace"]
+                        else:
+                            assert not b["missing_tools"] and b["verification_ok"] is True, b
+                            assert b["verification_termination"] == "verified" and b["stop"] == "coverage_ready", b
                     repeats = len(model_calls), len(upstream)
                     assert request(port,path,args,stream=True)[-1]["item"]["id"] == item["id"]
                     assert repeats == (len(model_calls),len(upstream))
@@ -217,7 +238,11 @@ if __name__=="__main__":
     mode.add_argument("--fixture", action="store_true", help="Offline synthetic SEC data (default)")
     mode.add_argument("--live", action="store_true", help="Explicitly use SEC with BP_SEC_USER_AGENT; model stays mocked")
     parser.add_argument("--agent-mode", choices=("legacy","fast","standard","deep"), default="legacy")
+    parser.add_argument("--missing-quarter", action="store_true", help="Fixture-only missing required quarterly evidence")
     args=parser.parse_args(); OFFLINE = not args.live; AGENT_MODE=args.agent_mode
+    MISSING_QUARTER=args.missing_quarter
+    if MISSING_QUARTER and (not OFFLINE or AGENT_MODE != "deep"):
+        parser.error("--missing-quarter requires fixture-only deep mode")
     if AGENT_MODE == "deep":
         # Wrap (do not replace) the installed SDK so this HTTP acceptance proves
         # the production entry point reaches it, exactly once per unique turn.

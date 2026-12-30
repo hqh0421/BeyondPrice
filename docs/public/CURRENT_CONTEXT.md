@@ -1,5 +1,7 @@
 # BeyondPrice 现行上下文（唯一开发入口）
 
+> 2026-12-30 SDK 开发候选（非正式 main/部署）：固定 qianzhi-harness 0.4.0.dev6 / Git `aa47e6a1b9b9a762c353b094f278d7f48db088ac`，未解决缺口不得返回验证成功，具体回归和发布边界见[金融研究 Agent 架构](research-agent-architecture.md)。
+
 > 2026-12-28 维护核对：当前正式 GitHub main 为 `817b14001c18833e3e45132fcbb150abc94acde3`，旧 dev/0.1.0-research-slice 远端分支已收口删除，不复建。当前独立候选仅补已授权 OKX_PUBLIC 的 BTC 标的档案可见“衍生品”标签页共享缓存与后台租约；正式主线、运行实例、真实模型/交易均未改动。具体边界与状态见[本地缓存与自动刷新职责](local-data-refresh.md)。其余本文中的旧提交与历史验收记录只作追溯，以本段最新事实及实际代码为准。
 
 

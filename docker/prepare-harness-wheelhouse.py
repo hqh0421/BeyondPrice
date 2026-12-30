@@ -17,8 +17,8 @@ import sys
 import tempfile
 import zipfile
 
-SDK_SHA = "0e4b1d6805383b02e5c3888ecb03ac196834c1ec"
-SDK_WHEEL = "qianzhi_harness-0.4.0.dev2-py3-none-any.whl"
+SDK_SHA = "aa47e6a1b9b9a762c353b094f278d7f48db088ac"
+SDK_WHEEL = "qianzhi_harness-0.4.0.dev6-py3-none-any.whl"
 SDK_BUILD_LOCK = "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2\n"
 LOCK = Path(__file__).with_name("harness-requirements.lock")
 
@@ -64,7 +64,7 @@ def main():
     sdk=out/SDK_WHEEL
     source_paths=[x for x in git(repo,"ls-tree","-r","--name-only",SDK_SHA,"src/qianzhi_harness").decode().splitlines() if x.endswith(".py")]
     with zipfile.ZipFile(sdk) as z:
-        dist="qianzhi_harness-0.4.0.dev2.dist-info/"
+        dist="qianzhi_harness-0.4.0.dev6.dist-info/"
         package_paths={x.removeprefix("src/") for x in source_paths}
         metadata_paths={dist+x for x in ("licenses/LICENSE", "METADATA", "WHEEL", "top_level.txt", "RECORD")}
         names=z.namelist();expected_paths=package_paths|metadata_paths
@@ -93,7 +93,7 @@ def main():
             'ruff>=0.7; extra == "dev"',
         }
         wheel_meta=BytesParser(policy=policy.default).parsebytes(z.read(dist+"WHEEL"))
-        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev2" or metadata["Requires-Python"]!=">=3.11"
+        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev6" or metadata["Requires-Python"]!=">=3.11"
                 or set(metadata.get_all("Requires-Dist", []))!=expected_requires
                 or wheel_meta["Root-Is-Purelib"]!="true" or wheel_meta.get_all("Tag",[])!=["py3-none-any"]
                 or z.read(dist+"top_level.txt")!=b"qianzhi_harness\n"):

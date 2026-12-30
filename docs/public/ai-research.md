@@ -97,3 +97,5 @@ docker build --network none --build-context voice_wheels=.local/voice-assets/whe
 ## 研究 Agent 工具范围与编排边界
 
 当前 25 个工具定义包括 A 股 17、BTC 3、SEC 3、公共宏观 1、经审核公司披露证据 1。未启用或不适用于当前标的的工具不得被模型调用。SEC 历史年度、季度及公告共享同一发行人读取批次，保存证据原链接，模型请求压缩重复元数据而不丢证据编号。标准模式保持一次规划、总五工具及一次生成；深研已接入真实SDK有界Verify&Refine，最多3轮、同一5工具上限。默认自动意图识别，手动可覆盖；深研需确认。对标、预算与验收边界见 [金融研究 Agent 架构](research-agent-architecture.md)。
+
+深度研报的取证循环区分证据覆盖检查通过与预算停止：历史或结果元数据 `agent_budget.verification_ok` 为 `true`、`verification_termination` 为 `verified` 时，仅表示已取得本轮必要工具证据且未发现可比较事实冲突，并非投资结论已核验。若为 `false/stopped`，可在已取到的证据范围内生成说明，但必须保留具体停止原因、缺失来源和冲突项，不得声称证据完备；无任何有效证据时仍不启动最终模型。进行中的检查点为未确定状态，不标记成功。
