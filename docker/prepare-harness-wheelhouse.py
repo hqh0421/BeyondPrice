@@ -5,9 +5,7 @@ import csv
 from email import policy
 from email.parser import BytesParser
 import io
-import os
 import stat
-import venv
 import hashlib
 from pathlib import Path
 import re
@@ -17,9 +15,9 @@ import sys
 import tempfile
 import zipfile
 
-SDK_SHA = "aa47e6a1b9b9a762c353b094f278d7f48db088ac"
-SDK_WHEEL = "qianzhi_harness-0.4.0.dev6-py3-none-any.whl"
-SDK_BUILD_LOCK = "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2\n"
+SDK_SHA = "1579d685a3522c65a0654d6c50017146ffb3324e"
+SDK_WHEEL = "qianzhi_harness-0.4.0.dev8-py3-none-any.whl"
+SDK_WHEEL_SHA256 = "cb2fa626ac26a56c1d9a8b285d0c1d1b4b0fb1fc19c140d21d3a9ba79e108acb"
 LOCK = Path(__file__).with_name("harness-requirements.lock")
 
 def digest(p):
@@ -36,7 +34,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sdk-repo",required=True,type=Path)
     ap.add_argument("--output",required=True,type=Path)
-    ap.add_argument("--download",action="store_true",help="Explicitly download locked wheel dependencies and build source wheel")
+    ap.add_argument("--download",action="store_true",help="Explicitly download locked wheel dependencies and the published SDK wheel")
     ap.add_argument("--platform", choices=("manylinux2014_x86_64", "musllinux_1_1_x86_64"), default="manylinux2014_x86_64")
     a=ap.parse_args(); repo=a.sdk_repo.resolve(); out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
     lock = LOCK if a.platform == "manylinux2014_x86_64" else LOCK.with_name("harness-requirements-alpine.lock")
@@ -44,27 +42,22 @@ def main():
         raise RuntimeError("SDK source commit mismatch")
     if a.download:
         subprocess.run([sys.executable,"-m","pip","download","--disable-pip-version-check","--no-input","--require-hashes","--no-deps","--only-binary=:all:","--platform",a.platform,"--implementation","cp","--python-version","312","--abi","cp312","--index-url","https://pypi.org/simple","-r",str(lock),"-d",str(out)],check=True)
-        with tempfile.TemporaryDirectory(prefix="bp-sdk-source-") as temp:
-            z=Path(temp)/"sdk.zip"; src=Path(temp)/"sdk"
-            subprocess.run(["git","-C",str(repo),"archive","--format=zip","-o",str(z),SDK_SHA],check=True)
-            with zipfile.ZipFile(z) as archive: archive.extractall(src)  # trusted own Git tree, fixed commit
-            # Resolve only the pinned, hash-verified build backend.  The SDK build
-            # runs with no package index and no automatic build isolation downloads.
-            tooling=Path(temp)/"tooling"; tooling.mkdir()
-            build_lock=tooling/"build.lock";build_lock.write_text(SDK_BUILD_LOCK,encoding="ascii")
-            subprocess.run([sys.executable,"-m","pip","download","--disable-pip-version-check","--no-input","--require-hashes","--no-deps","--only-binary=:all:","--index-url","https://pypi.org/simple","-r",str(build_lock),"-d",str(tooling)],check=True)
-            build_venv=Path(temp)/"build-env";venv.EnvBuilder(with_pip=True).create(build_venv)
-            build_python=build_venv/("Scripts/python.exe" if os.name=="nt" else "bin/python")
-            subprocess.run([str(build_python),"-m","pip","install","--disable-pip-version-check","--no-input","--no-index","--no-deps","--require-hashes","--find-links",str(tooling),"-r",str(build_lock)],check=True)
-            subprocess.run([str(build_python),"-m","pip","wheel","--disable-pip-version-check","--no-input","--no-build-isolation","--no-deps","--no-index","--wheel-dir",str(out),str(src)],check=True)
+        # Download the exact immutable published package; do not rebuild a
+        # different artifact that happens to share its version number.
+        with tempfile.TemporaryDirectory(prefix="bp-sdk-release-") as temp:
+            sdk_lock=Path(temp)/"sdk.lock"
+            sdk_lock.write_text(f"qianzhi-harness==0.4.0.dev8 --hash=sha256:{SDK_WHEEL_SHA256}\n",encoding="ascii")
+            subprocess.run([sys.executable,"-m","pip","download","--disable-pip-version-check","--no-input","--require-hashes","--no-deps","--only-binary=:all:","--platform",a.platform,"--implementation","cp","--python-version","312","--abi","cp312","--index-url","https://pypi.org/simple","-r",str(sdk_lock),"-d",str(out)],check=True)
     expected={line.split("--hash=sha256:")[1].strip() for line in lock.read_text().splitlines() if line and not line.startswith("#")}
     wheels=[p for p in out.glob("*.whl") if p.name!=SDK_WHEEL]
     if len(wheels)!=len(expected) or {digest(p) for p in wheels}!=expected:
         raise RuntimeError("Locked dependency wheel hashes or count mismatch")
     sdk=out/SDK_WHEEL
+    if digest(sdk)!=SDK_WHEEL_SHA256:
+        raise RuntimeError("Published SDK wheel SHA256 mismatch")
     source_paths=[x for x in git(repo,"ls-tree","-r","--name-only",SDK_SHA,"src/qianzhi_harness").decode().splitlines() if x.endswith(".py")]
     with zipfile.ZipFile(sdk) as z:
-        dist="qianzhi_harness-0.4.0.dev6.dist-info/"
+        dist="qianzhi_harness-0.4.0.dev8.dist-info/"
         package_paths={x.removeprefix("src/") for x in source_paths}
         metadata_paths={dist+x for x in ("licenses/LICENSE", "METADATA", "WHEEL", "top_level.txt", "RECORD")}
         names=z.namelist();expected_paths=package_paths|metadata_paths
@@ -93,7 +86,7 @@ def main():
             'ruff>=0.7; extra == "dev"',
         }
         wheel_meta=BytesParser(policy=policy.default).parsebytes(z.read(dist+"WHEEL"))
-        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev6" or metadata["Requires-Python"]!=">=3.11"
+        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev8" or metadata["Requires-Python"]!=">=3.11"
                 or set(metadata.get_all("Requires-Dist", []))!=expected_requires
                 or wheel_meta["Root-Is-Purelib"]!="true" or wheel_meta.get_all("Tag",[])!=["py3-none-any"]
                 or z.read(dist+"top_level.txt")!=b"qianzhi_harness\n"):

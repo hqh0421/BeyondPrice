@@ -35,7 +35,7 @@ def fact(tool):
 
 class BudgetCases(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.4.0.dev6")
+        self.assertTrue(harness_available(), "Install pinned actual qianzhi-harness 0.4.0.dev8")
     def loop(self, required, responses=None, failed=(), defaults=(), price=None, menu_names="abcde"):
         menu={n:"Read "+n for n in menu_names}
         planner=Planner(responses);budget=ResearchBudget("a"*32,price=price);rows=[];tool_calls=[]

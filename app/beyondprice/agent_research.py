@@ -10,7 +10,7 @@ from time import monotonic
 
 from .model_settings import ModelSettingsError, conservative_input_budget
 
-SDK_VERSION = "0.4.0.dev6"
+SDK_VERSION = "0.4.0.dev8"
 MAX_ROUNDS = 3
 MAX_TOOLS = 5
 MAX_PLANNER_OUTPUT = 768

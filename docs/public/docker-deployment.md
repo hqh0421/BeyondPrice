@@ -49,7 +49,7 @@ python docker/verify-docker.py
 
 ## 启用千智 Harness 深研（可选）
 
-普通镜像仍可运行快问及标准投研，未安装 SDK 时明确关闭自动深研。SDK 源码固定为独立 [qianzhi-harness](https://github.com/hqh0421/qianzhi-harness) `aa47e6a1b9b9a762c353b094f278d7f48db088ac`，版本 0.4.0.dev6（独立开发候选，部署镜像仍须复验）。构建前在宿主机准备轮包目录，不将轮包、个人配置或密钥加入Git；仅支持 Linux amd64 Python 3.12 的当前锁。
+普通镜像仍可运行快问及标准投研，未安装 SDK 时明确关闭自动深研。SDK 源码固定为独立 [qianzhi-harness](https://github.com/hqh0421/qianzhi-harness) `1579d685a3522c65a0654d6c50017146ffb3324e`，版本 0.4.0.dev8（独立开发候选，部署镜像仍须复验）。构建前在宿主机准备轮包目录，不将轮包、个人配置或密钥加入Git；仅支持 Linux amd64 Python 3.12 的当前锁。
 
 ```bash
 python docker/prepare-harness-wheelhouse.py --sdk-repo /path/to/qianzhi-harness --output /tmp/bp-harness-wheels --download
@@ -58,6 +58,6 @@ docker build --pull=false --network=none -f "$PWD/docker/Dockerfile.harness" --b
 BP_HARNESS_IMAGE=beyondprice-harness:local docker compose -f docker/compose.yaml -f docker/compose.harness.yaml up -d --no-build --pull never
 ```
 
-轮包准备校验全部固定SDK模块源码（归一化Windows行尾）及许可证、13个构建依赖SHA256；安装在镜像构建阶段离线完成。镜像导入后通过 `/api/v1/ai-research/capabilities` 确认 `deep=true`。可选 `BP_RESEARCH_DEEP_PRICE` 仅本地部署环境设置为 JSON，例如 `{"profile_id":"<32位当前模型ID>","model_revision":"<32位当前版本>","input_cny_per_million":"1.00","output_cny_per_million":"2.00","max_cny":"0.10"}`（数字为接口演示而非厂商报价）。费率须用户核实且绑定当前模型版本，保守请求量预留不是精确账单；未配置时UI明确提示金额无硬上限。
+轮包准备校验发布 wheel 的固定 SHA256（cb2fa626ac26a56c1d9a8b285d0c1d1b4b0fb1fc19c140d21d3a9ba79e108acb）、全部固定SDK模块源码（归一化Windows行尾）及许可证、13个构建依赖SHA256；安装在镜像构建阶段离线完成。镜像导入后通过 `/api/v1/ai-research/capabilities` 确认 `deep=true`。可选 `BP_RESEARCH_DEEP_PRICE` 仅本地部署环境设置为 JSON，例如 `{"profile_id":"<32位当前模型ID>","model_revision":"<32位当前版本>","input_cny_per_million":"1.00","output_cny_per_million":"2.00","max_cny":"0.10"}`（数字为接口演示而非厂商报价）。费率须用户核实且绑定当前模型版本，保守请求量预留不是精确账单；未配置时UI明确提示金额无硬上限。
 
 验收：`python docker/verify-docker.py --image sha256:<本机SDK镜像ID> --require-harness` 使用一个独立临时容器、合成两发行人、真实SDK与Mock、持久化及静态页面；不会触发付费模型、真实账户或真实SEC。临时资源全部回收。
