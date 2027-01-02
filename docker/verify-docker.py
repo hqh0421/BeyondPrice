@@ -56,7 +56,7 @@ def exercise(port, recreate, read_operational, require_harness=False):
     for file in ("styles.css", "connections.css", "connections.js", "inline-settings.css",
                  "inline-settings.js", "inline-market.css", "inline-market.js", "app.js", "brand/mark-mono.svg",
                  "ai-research.js", "ai-tools.js", "ai-history.js", "turn-rail.js", "turn-rail.css", "model-settings.js", "model-settings.css", "hithink-ledger.js", "display-preferences.js",
-                 "factor-pool.js", "research-document.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
+                 "factor-pool.js", "derivative-cache.js", "research-document.js", "workspace.js", "ai-tools.css", "notification-settings.js", "market-alert-settings.js", "market-board.js", "market-board.css"):
         require(request("/workbench/" + file) == (workbench / file).read_bytes(), f"stale workspace {file}")
     request("/workbench/research-studio.html", status=302, redirect="/workbench/")
     draft = "a" * 32

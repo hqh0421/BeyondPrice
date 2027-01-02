@@ -92,3 +92,5 @@
 !frontend/workbench/research-document.js
 
 !app/beyondprice/agent_research.py
+!app/beyondprice/derivatives_cache.py
+!frontend/workbench/derivative-cache.js

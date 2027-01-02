@@ -1,6 +1,6 @@
 # BeyondPrice 现行上下文（唯一开发入口）
 
-> 2027-01-01 SDK 开发候选（非正式 main/部署）：固定 qianzhi-harness 0.4.0.dev8 / Git `1579d685a3522c65a0654d6c50017146ffb3324e`，未解决缺口不得返回验证成功，具体回归和发布边界见[金融研究 Agent 架构](research-agent-architecture.md)。
+> 2027-01-02 主线回流验收：已将 `feature/harness-dev8-evidence-stop-20270101`（固定 `qianzhi-harness 0.4.0.dev8` / Git `1579d685a3522c65a0654d6c50017146ffb3324e`，PyPI wheel SHA256 `cb2fa626ac26a56c1d9a8b285d0c1d1b4b0fb1fc19c140d21d3a9ba79e108acb`）与 Docker 运行时打包漏项修复（`derivatives_cache.py`、`derivative-cache.js`）回流合入 `main`。Linux CPython 3.12 隔离验收通过 19 组 209 项离线 Python 回归（含金融 Agent 29 项）、8 个 SEC 合成 HTTP/SSE 场景、44 个 JS/CJS 语法与 76 项精度/7 项衍生品缓存纯 Node 断言、glibc/musl 双平台 13 个依赖 wheel 与 38 个 SDK 源文件逐哈希核验，以及剥离 `pip` 的只读容器 `--network none` 冒烟（`/api/v1/ready`、`capabilities.deep=true`、`/workbench/derivative-cache.js`、`entrypoint.py check`）。未验收边界：未运行 Playwright/Edge 浏览器回归、未在宿主机桥接网络下运行 `docker/verify-docker.py` 完整 Compose 重建（当前 Linux 沙箱内核缺少 `br_netfilter`）、未执行容器漏洞扫描，亦未调用真实模型、真实行情/账户或生产部署。远端历史废弃与已合入分支已清理；独立量化分支 `feat/unified-quant-platform` 未合入且继续保留。详见[金融研究 Agent 架构](research-agent-architecture.md)。
 
 > 2026-12-28 维护核对：当前正式 GitHub main 为 `817b14001c18833e3e45132fcbb150abc94acde3`，旧 dev/0.1.0-research-slice 远端分支已收口删除，不复建。当前独立候选仅补已授权 OKX_PUBLIC 的 BTC 标的档案可见“衍生品”标签页共享缓存与后台租约；正式主线、运行实例、真实模型/交易均未改动。具体边界与状态见[本地缓存与自动刷新职责](local-data-refresh.md)。其余本文中的旧提交与历史验收记录只作追溯，以本段最新事实及实际代码为准。
 
