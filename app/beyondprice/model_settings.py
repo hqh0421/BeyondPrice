@@ -19,6 +19,17 @@ from uuid import uuid4
 
 
 from .credential_vault import CredentialVault, VaultError
+from .local_cli_models import (
+    CLI_PROVIDERS,
+    LocalCliError,
+    canonical_cli_endpoint,
+    cli_runtime_status,
+    generate_cli_once,
+    is_cli_provider,
+    probe_cli,
+)
+
+_ALL_PROVIDERS = ("openai_compatible", "ollama", *CLI_PROVIDERS)
 
 
 class ModelSettingsError(ValueError):
@@ -78,7 +89,8 @@ _FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
 _NAT64_PREFIXES = tuple(ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48"))
 _PROBE_STATES = frozenset({"available", "model_not_found", "auth_failed", "unsupported",
                            "unreachable", "blocked", "dns_fake_ip", "dns_unavailable", "missing_key", "rate_limited",
-                           "endpoint_error", "timeout", "empty_response", "context_exceeded"})
+                           "endpoint_error", "timeout", "empty_response", "context_exceeded",
+                           "cli_disabled", "cli_not_found"})
 
 
 def _resolve_model_direct(host):
@@ -235,6 +247,8 @@ def _probe(profile, key, *, reported_usage=None):
     if _zhishu_local(profile):
         return _zhishu_probe(profile, key)  # GET catalog only, no inference or token consumption.
     deadline = monotonic() + _PROBE_TIMEOUT
+    if is_cli_provider(profile.get("provider")):
+        return probe_cli(profile, deadline=deadline, reported_usage=reported_usage)
     try:
         body = _research_payload(profile, [{"role": "user", "content": "Reply only: OK."}], probe=True)
         _, counts = _generate_once(profile, key, body, deadline, probe=True)
@@ -484,6 +498,15 @@ def _stream_provider_reply(resp, ollama, deadline, on_delta):
 
 
 def _generate_once(profile, key, body, deadline, *, probe=False, on_delta=None):
+    if is_cli_provider(profile.get("provider")):
+        try:
+            payload = json.loads(body)
+            messages = payload.get("messages") if isinstance(payload, dict) else None
+            return generate_cli_once(profile, messages, deadline, probe=probe, on_delta=on_delta)
+        except LocalCliError as exc:
+            raise ModelSettingsError(exc.state, counts=exc.counts) from None
+        except (ValueError, TypeError, RecursionError):
+            raise ModelSettingsError("unsupported") from None
     # Retry only an unsuccessful DNS resolution before connecting/sending any model data.
     # Unsafe DNS answers and any transport/model failure are never retried automatically.
     try:
@@ -733,7 +756,8 @@ class ModelSettings:
                 profiles.append(profile)
             active = next((p for p in profiles if p["id"] == default_id), None)
             return {"profile": active, "profiles": profiles, "default_id": default_id,
-                    "key_configured": bool(active and active["key_configured"]), "research_integration": "explicit_read_only", "vault_state": self._vault.state}
+                    "key_configured": bool(active and active["key_configured"]), "research_integration": "explicit_read_only",
+                    "vault_state": self._vault.state, "local_cli": cli_runtime_status()}
 
     def _test(self, profile, key, version):
         result = []
@@ -817,15 +841,22 @@ class ModelSettings:
                     label = model
                 elif not _label(label, 80):
                     raise ModelSettingsError()
-                if (provider not in ("openai_compatible", "ollama") or not _label(model, 160) or model in {".", ".."}
+                if (provider not in _ALL_PROVIDERS or not _label(model, 160) or model in {".", ".."}
                         or not _label(label, 160) or credential not in ("session", "vault", "environment", "none")
                         or not isinstance(api_key, str) or (api_key and
                         (credential not in ("session", "vault") or not re.fullmatch(r"[\x21-\x7e]{1,1024}", api_key)))):
                     raise ModelSettingsError()
-                try:
-                    endpoint = _endpoint(endpoint)
-                except ValueError:
-                    raise ModelSettingsError() from None
+                if is_cli_provider(provider):
+                    if credential != "none" or api_key:
+                        raise ModelSettingsError()
+                    expected_endpoint = canonical_cli_endpoint(provider)
+                    if endpoint != expected_endpoint:
+                        raise ModelSettingsError()
+                else:
+                    try:
+                        endpoint = _endpoint(endpoint)
+                    except ValueError:
+                        raise ModelSettingsError() from None
                 saved = profile_id or uuid4().hex
                 same = old and (provider, endpoint, model) == (old["provider"], old["endpoint"], old["model"])
                 identity_changed = not same or credential != old["credential"] or bool(api_key)
@@ -934,7 +965,7 @@ class ModelSettings:
             with self._lock, closing(self._db()) as db:
                 db.execute("BEGIN")
                 profile = self._get(db, profile_id)
-                if profile is None or profile["provider"] not in ("openai_compatible", "ollama"):
+                if profile is None or profile["provider"] not in _ALL_PROVIDERS:
                     raise ModelSettingsError()
                 if model_revision is not None and model_revision != profile["model_revision"]:
                     raise ModelSettingsError("profile_changed")
@@ -942,6 +973,7 @@ class ModelSettings:
                 if profile["credential"] != "none" and not key:
                     raise ModelSettingsError("missing_key")
             gateway = _zhishu_local(profile)
+            local_cli = is_cli_provider(profile["provider"])
             if gateway:
                 if not _zhishu_key(key):
                     raise ModelSettingsError("auth_failed")
@@ -958,7 +990,7 @@ class ModelSettings:
         if not _RESEARCH_WORKERS.acquire(blocking=False):
             raise ModelSettingsError("busy")
         result = []
-        deadline = monotonic() + (45 if gateway and on_delta is None else _RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT)
+        deadline = monotonic() + (45 if (gateway or local_cli) and on_delta is None else _RESEARCH_TIMEOUT if on_delta is None else _STREAM_RESEARCH_TIMEOUT)
 
         def run():
             try:
@@ -1008,7 +1040,7 @@ class ModelSettings:
         if gateway and on_delta is not None and wire_delta is None:
             on_delta(response[0])
         return {"answer": response[0], "model": profile["model"],
-                **({"transport":"zhishu_stream" if wire_delta is not None else "zhishu_nonstream", "gateway_request_id":profile["_zhishu_request_id"]} if gateway else {}),
+                **({"transport":"zhishu_stream" if wire_delta is not None else "zhishu_nonstream", "gateway_request_id":profile["_zhishu_request_id"]} if gateway else {"transport": "local_cli:" + profile["provider"]} if local_cli else {}),
                 "generation_limits": {"context_window": effective_context, "requested_output_tokens": output_tokens,
                                       "provider_output_tokens": counts[1],
                                       "finish_reason": reason},
@@ -1024,7 +1056,7 @@ class ModelSettings:
         """
         counts = (input_tokens, output_tokens, total_tokens)
         if (not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)
-                or provider not in ("openai_compatible", "ollama") or not _label(model, 160)
+                or provider not in _ALL_PROVIDERS or not _label(model, 160)
                 or all(v is None for v in counts)
                 or any(v is not None and (type(v) is not int or not 0 <= v <= 1_000_000_000) for v in counts)):
             raise ModelSettingsError()

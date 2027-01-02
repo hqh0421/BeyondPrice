@@ -15,3 +15,5 @@
 
 
 三档Agent验收（Python环境需已安装锁定SDK0.4.0.dev8）：`python scripts/verify-financial-agent.py`；`python scripts/verify-sec-live-agent.py --fixture --agent-mode fast|standard|deep`（分别执行，深研失败覆盖可另加 `--missing-quarter`，只允许 fixture）；`python scripts/verify-financial-agent-ui.py` 真实Edge自动/手动双尺寸。运行全套之前默认清空付费模型配置，仅使用临时库和Mock。
+
+本机 CLI 模型后端离线验收：`python scripts/verify-local-cli-models.py`。使用临时目录中的合成假 `codex`/`agy`/`codebuddy` 脚本，验证默认关闭、容器强制拒绝、白名单路径校验、`BP_*` 密钥环境剥离、流式/非流式解析、超时终止不重放，以及与 `qianzhi-harness 0.4.0.dev8`（`run_deep` 及 `ChatModelBase`/`ModelDispatchHooks`）的端到端衔接；不调用真实 CLI、真实账户或外网。

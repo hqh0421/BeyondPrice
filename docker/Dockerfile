@@ -9,7 +9,7 @@ WORKDIR /opt/beyondprice
 RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/beyondprice /var/log/beyondprice
 
 COPY LICENSE docker/entrypoint.py ./
-COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py app/beyondprice/operations.py app/beyondprice/live.py app/beyondprice/model_settings.py app/beyondprice/workspace.py ./app/beyondprice/
+COPY app/beyondprice/__init__.py app/beyondprice/server.py app/beyondprice/worker.py app/beyondprice/operations.py app/beyondprice/live.py app/beyondprice/model_settings.py app/beyondprice/local_cli_models.py app/beyondprice/workspace.py ./app/beyondprice/
 COPY app/beyondprice/account_cache.py app/beyondprice/credential_vault.py app/beyondprice/notifications.py app/beyondprice/market_alerts.py app/beyondprice/watch_quotes.py app/beyondprice/market_overview.py app/beyondprice/derivatives_cache.py ./app/beyondprice/
 COPY app/beyondprice/data/research_sources.py app/beyondprice/data/research_model.py ./app/beyondprice/data/
 COPY app/beyondprice/research_studio.py app/beyondprice/ai_research.py app/beyondprice/factor_pool.py ./app/beyondprice/

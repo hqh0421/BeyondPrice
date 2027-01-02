@@ -202,7 +202,7 @@ def _plan(menu, question, symbol, budget, models, profile, scope):
         return ids, "model"
     except (ModelSettingsError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
         # Only sanitized categories, never upstream body or credentials.
-        budget.planner_error = (exc.state if isinstance(exc, ModelSettingsError) and exc.state in {"timeout", "auth_failed", "rate_limited", "context_input_limit", "context_exceeded", "unsupported", "blocked", "busy", "unreachable", "profile_changed"} else "invalid_plan")
+        budget.planner_error = (exc.state if isinstance(exc, ModelSettingsError) and exc.state in {"timeout", "auth_failed", "rate_limited", "context_input_limit", "context_exceeded", "unsupported", "blocked", "busy", "unreachable", "profile_changed", "cli_disabled", "cli_not_found"} else "invalid_plan")
         # No repeat of a potentially billed failed planning dispatch.
         budget.planner_disabled = True
         budget.checkpoint()
@@ -226,6 +226,69 @@ def _conflicts(rows):
         elif isinstance(value, str):
             seen[fields] = value
     return sorted(conflicts)
+
+
+def build_harness_chat_model(models, profile_id, call_prefix, *, output_mode="brief", scope=None):
+    """Build a qianzhi_harness.ChatModelBase adapter backed by BeyondPrice ModelSettings.
+
+    Works uniformly for local CLI backends (codex_cli, agy_cli, codebuddy_cli) as well as
+    HTTP/Ollama profiles, reporting observed receipts inside an active Harness dispatch scope.
+    """
+    if not harness_available():
+        raise AgentBudgetError("harness unavailable")
+    from qianzhi_harness import AIMessage, ChatModelBase, ModelReceipt, current_model_dispatch, report_model_receipt
+
+    extra_scope = dict(scope or {})
+
+    class _BeyondPriceHarnessChatModel(ChatModelBase):
+        def __init__(self, bound_tools=()):
+            self._bound_tools = tuple(bound_tools)
+            self._seq = 0
+
+        def bind_tools(self, tools):
+            return _BeyondPriceHarnessChatModel(bound_tools=tools)
+
+        async def ainvoke(self, messages):
+            self._seq += 1
+            role_map = {"system": "system", "human": "user", "user": "user", "ai": "assistant", "assistant": "assistant"}
+            normalized = []
+            for msg in messages:
+                raw_role = (
+                    getattr(msg, "role", None)
+                    or getattr(msg, "type", None)
+                    or (msg.get("role") or msg.get("type") if isinstance(msg, dict) else None)
+                )
+                role = role_map.get(raw_role)
+                content = getattr(msg, "content", None) if not isinstance(msg, dict) else msg.get("content")
+                if role and isinstance(content, str) and content.strip():
+                    normalized.append({"role": role, "content": content})
+            if not normalized:
+                raise AgentBudgetError("empty messages")
+            call_id = f"{call_prefix}:m{self._seq}"
+            dispatch = current_model_dispatch()
+            result = await asyncio.to_thread(
+                models.generate_research,
+                profile_id,
+                normalized,
+                call_id,
+                output_mode=output_mode,
+                **extra_scope,
+            )
+            limits = result.get("generation_limits") or {}
+            out_tokens = limits.get("provider_output_tokens")
+            usage = {"output_tokens": out_tokens} if type(out_tokens) is int and out_tokens >= 0 else None
+            if dispatch is not None:
+                report_model_receipt(
+                    dispatch,
+                    ModelReceipt(
+                        attempt_id=f"{call_id}:a1",
+                        provider_receipt_id=result.get("gateway_request_id"),
+                        usage=usage,
+                    ),
+                )
+            return AIMessage(content=result["answer"])
+
+    return _BeyondPriceHarnessChatModel()
 
 
 def run_deep(*, menu, required, defaults, question, symbol, models, profile, scope, budget,

@@ -93,4 +93,5 @@
 
 !app/beyondprice/agent_research.py
 !app/beyondprice/derivatives_cache.py
+!app/beyondprice/local_cli_models.py
 !frontend/workbench/derivative-cache.js

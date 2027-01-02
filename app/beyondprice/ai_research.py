@@ -817,6 +817,8 @@ class AiResearch:
                     "empty_response": "AI_RESEARCH_MODEL_EMPTY_RESPONSE",
                     "truncated_response": "AI_RESEARCH_MODEL_TRUNCATED_RESPONSE",
                     "gateway_recorded": "AI_RESEARCH_GATEWAY_ALREADY_RECORDED",
+                    "cli_disabled": "AI_RESEARCH_MODEL_CLI_DISABLED",
+                    "cli_not_found": "AI_RESEARCH_MODEL_CLI_NOT_FOUND",
                     "unsupported": "AI_RESEARCH_MODEL_UNSUPPORTED",
                 }.get(exc.state, "AI_RESEARCH_MODEL_UNAVAILABLE")
                 raise ResearchProblem(502, code) from None

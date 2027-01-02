@@ -6,7 +6,9 @@
   const t=(a,b)=>zh()?a:b;
   const esc=x=>String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const nb=n=>Number.isSafeInteger(n)&&n>=0?new Intl.NumberFormat(zh()?'zh-CN':'en-US').format(n):'—';
-  const names={openai_compatible:t('兼容 OpenAI 接口','OpenAI-compatible'),ollama:'Ollama'};
+  const names={openai_compatible:t('兼容 OpenAI 接口','OpenAI-compatible'),ollama:'Ollama',codex_cli:t('Codex CLI（本机）','Codex CLI (local)'),agy_cli:t('Antigravity CLI（本机 agy）','Antigravity CLI (local agy)'),codebuddy_cli:t('CodeBuddy CLI（本机）','CodeBuddy CLI (local)')};
+  const cliEndpoints={codex_cli:'cli://codex',agy_cli:'cli://agy',codebuddy_cli:'cli://codebuddy'};
+  const isCli=p=>Object.hasOwn(cliEndpoints,p);
   const endpoint='/api/v1/models/';
   async function req(path, data){
     const r=await fetch(endpoint+path,{method:data?'POST':'GET',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
@@ -33,6 +35,8 @@
       dns_unavailable:t('模型域名解析失败；未发送测试请求','Model DNS resolution failed; no test request was sent'),
       missing_key:t('当前没有可用密钥','No usable key configured'),
       rate_limited:t('服务限流，稍后重试','Rate limited; retry later'),
+      cli_disabled:t('本机 CLI 模型未启用（仅原生 Python 模式设 BP_ENABLE_LOCAL_CLI_MODELS=1 可用）','Local CLI models are disabled (native host requires BP_ENABLE_LOCAL_CLI_MODELS=1)'),
+      cli_not_found:t('未在允许路径或 PATH 中找到对应本机 CLI 可执行文件','Local CLI executable was not found in the allowed paths or PATH'),
     };
     const label=(name,title,input,cls='')=>'<label'+(cls?' class="'+cls+'"':'')+(name==='api_key'?' data-model-key-row hidden':'')+'>'+title+input+'<small id="model-error-'+name+'" class="bp-field-error" hidden></small></label>';
     const required=n=>' aria-required="true" aria-describedby="model-error-'+n+'"';
@@ -50,10 +54,10 @@
       '<small class="bp-model-url sub">'+text('请按服务商确认的上限填写。留空表示未知；连接测试不验证容量上限。','Enter the limits confirmed by your provider. Leave blank if unknown; connection tests do not verify capacity.')+'</small>'+
       label('api_key','API Key','<input name="api_key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-describedby="model-error-api_key">')+
       '<label class="bp-model-url bp-model-dns"><span><input type="checkbox" name="public_dns"> '+text('使用公网 DNS 直连（仅公网 HTTPS 模型域名）','Use public DNS direct connection (public HTTPS model hostname only)')+'</span><small>'+text('将当前域名发送至 Google Public DNS；不发送密钥或问题，仍校验公网地址和原域名 TLS 证书。仅在确认服务为公网且系统 DNS 返回虚拟地址时启用。','Sends only this hostname to Google Public DNS; no key or question. Public addresses and original-host TLS remain checked. Enable only for a confirmed public service when system DNS returns a proxy address.')+'</small><small data-model-dns-environment hidden>'+text('部署侧凭据可能在产品之外轮换，仅部署侧精确域名允许清单可启用公网 DNS；此配置选项不可用。','Deployment credentials may rotate outside the product. Only the deployment exact-host allowlist can enable public DNS; this option is unavailable.')+'</small><small data-model-dns-deployment hidden>'+text('部署已允许此域名公网 DNS；取消勾选不关闭部署侧策略。','Deployment policy already enables public DNS for this hostname; clearing the checkbox does not change that policy.')+'</small></label>'+
-      '</div><p class="sub">'+text('智枢连接测试仅查询可用模型，不发起推理。','Zhishu connection tests list available models without inference.')+'</p><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
+      '</div><p class="sub" data-model-cli-state hidden></p><p class="sub">'+text('智枢连接测试仅查询可用模型，不发起推理。','Zhishu connection tests list available models without inference.')+'</p><p data-model-key-state></p><div class="bp-pref-actions"><button type="submit">'+text('保存配置','Save settings')+'</button><button type="button" data-model-test>'+text('验证已保存模型','Test saved model')+'</button><button type="button" data-model-default>'+text('设为默认','Set default')+'</button><button type="button" data-model-clear>'+text('移除模型','Remove model')+'</button></div>'+
       '</form><p role="status" class="bp-model-status" data-model-status></p></section>';
     const q=s=>root.querySelector(s), form=q('[data-model-form]'), fields=form.elements, status=q('[data-model-status]'), list=q('[data-model-list]');
-    let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled';
+    let ready=false,busy=false,profiles=[],defaultId=null,selected=null,vaultState='disabled',localCli={enabled:false,container:false,providers:{}};
     const active=()=>profiles.find(p=>p.id===selected);
     const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(id);
     const setStatus=s=>{if(root.isConnected)status.textContent=s;};
@@ -64,20 +68,47 @@
       if(message)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
     }
     function keyState(){
+      const cli=isCli(fields.provider.value);
+      if(cli){
+        fields.endpoint.value=cliEndpoints[fields.provider.value];
+        fields.endpoint.readOnly=true;
+        fields.credential.value='none';
+        fields.credential.disabled=true;
+        fields.public_dns.checked=false;
+        fields.public_dns.disabled=true;
+        if(!fields.model.value.trim())fields.model.value='default';
+      }else{
+        fields.endpoint.readOnly=false;
+        if(Object.values(cliEndpoints).includes(fields.endpoint.value))fields.endpoint.value='';
+      }
+      const cliBox=q('[data-model-cli-state]');
+      cliBox.hidden=!cli;
+      if(cli){
+        const info=localCli?.providers?.[fields.provider.value];
+        cliBox.textContent=localCli?.container
+          ? t('当前为容器运行环境，已按安全边界禁用本机 CLI 模型；仅原生 Python 本机运行并显式设置 BP_ENABLE_LOCAL_CLI_MODELS=1 时可用。','Local CLI models are blocked inside containers. Run natively on the host with BP_ENABLE_LOCAL_CLI_MODELS=1.')
+          : !localCli?.enabled
+          ? t('本机 CLI 模型默认关闭。原生运行请设置环境变量 BP_ENABLE_LOCAL_CLI_MODELS=1（可选配 BP_CODEX_CLI_PATH / BP_AGY_CLI_PATH / BP_CODEBUDDY_CLI_PATH 白名单路径）。模型 ID 填 default 使用该 CLI 默认模型。','Local CLI models are off by default. Set BP_ENABLE_LOCAL_CLI_MODELS=1 natively (and optional BP_*_CLI_PATH). Use "default" as Model ID for the CLI default model.')
+          : info?.available
+          ? t('已检测到本机 CLI（免填 HTTP API Key，仅本机只读非交互调用，不向子进程透传 BeyondPrice 密钥）。模型 ID 填 default 使用 CLI 默认模型。','Local CLI detected (no HTTP API key needed; runs read-only non-interactively without BeyondPrice secrets). Use "default" for the CLI default model.')
+          : t('本机 CLI 模式已开启，但未在允许目录或 PATH 中找到该 CLI 可执行文件。','Local CLI mode is enabled, but this CLI executable was not found in allowed paths or PATH.');
+      }
       const encrypted=fields.credential.value==='vault', session=fields.credential.value==='session', deployment=fields.credential.value==='environment';
-      fields.public_dns.disabled=!ready||busy||deployment;
-      if(deployment)fields.public_dns.checked=false;
+      fields.public_dns.disabled=!ready||busy||deployment||cli;
+      if(deployment||cli)fields.public_dns.checked=false;
       q('[data-model-dns-environment]').hidden=!deployment;
       fields.credential.querySelector('[value=vault]').disabled=vaultState!=='ready';
-      q('[data-model-key-row]').hidden=!(session||encrypted);
-      fields.api_key.disabled=!(session||encrypted)||busy||!ready||encrypted&&vaultState!=='ready';
-      if(!session&&!encrypted){fields.api_key.value='';error('api_key');}
-      q('[data-model-key-state]').textContent=fields.credential.value==='environment'?
+      q('[data-model-key-row]').hidden=cli||!(session||encrypted);
+      fields.api_key.disabled=cli||!(session||encrypted)||busy||!ready||encrypted&&vaultState!=='ready';
+      if(cli||(!session&&!encrypted)){fields.api_key.value='';error('api_key');}
+      q('[data-model-key-state]').textContent=cli?
+        t('本机 CLI 复用你已完成的本机命令行登录态，BeyondPrice 不读取或保存其凭据。','Local CLI reuses your existing local CLI sign-in; BeyondPrice does not read or store its credentials.') :
+        fields.credential.value==='environment'?
         t('部署侧密钥只用于已指定的可信地址，不会显示。','Deployment key is used only for its pinned trusted endpoint and is never shown.') :
         encrypted?(vaultState==='ready'?t('保存时在本机加密，重启可恢复。已存密钥不回填。更换接口、类型或模型时须重新录入。','Saved keys survive restarts and are never shown. Re-enter it if the endpoint, API type, or model changes.'):t('本机加密库未启用或无法解锁；已保存的密钥不会被显示。','The local vault is unavailable or locked. Saved keys are never displayed.')):
         session?t('密钥不写入磁盘或浏览器。更换地址或模型后需重新录入。','The key is not stored on disk or in the browser. Re-enter it when changing the endpoint or model.') :
         t('适用于无需密钥的服务。','Use with a service that does not require a key.');
-      if(active()?.credential===fields.credential.value&&fields.credential.value!=='none')
+      if(!cli&&active()?.credential===fields.credential.value&&fields.credential.value!=='none')
         q('[data-model-key-state]').append(' '+(active().key_configured?t('当前已配置。','Currently configured.'):t('当前没有密钥。','No key is currently available.')));
     }
     function controls(){
@@ -116,7 +147,9 @@
     }
     function load(r,payload){
       if(!Array.isArray(r.profiles)||!r.profiles.every(p=>validId(p?.id)&&typeof p.model==='string'))throw Error();
-      vaultState=['ready','locked'].includes(r.vault_state)?r.vault_state:'disabled';profiles=r.profiles;defaultId=r.default_id;ready=true;
+      vaultState=['ready','locked'].includes(r.vault_state)?r.vault_state:'disabled';
+      localCli=r.local_cli&&typeof r.local_cli==='object'?r.local_cli:{enabled:false,container:false,providers:{}};
+      profiles=r.profiles;defaultId=r.default_id;ready=true;
       const choice=payload?.action==='save'?(r.last_saved_id||payload.id||selected||defaultId):payload?.action==='delete'?(profiles.find(p=>p.id===defaultId)?.id||profiles[0]?.id||null):payload?selected:defaultId||profiles[0]?.id||null;
       open(choice);
     }
@@ -136,13 +169,16 @@
       }finally{busy=false;controls();}
     }
     function validate(){
-      const model=fields.model.value.trim(), endpoint=fields.endpoint.value.trim(), problems={};
-      if(!model)problems.model=t('请输入服务商提供的模型 ID。','Enter the exact model ID from your provider.');
-      try{
-        const u=new URL(endpoint);
-        const local=['localhost','127.0.0.1','[::1]'].includes(u.hostname);
-        if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||local&&u.protocol==='http:'))throw Error();
-      }catch{problems.endpoint=endpoint?t('请输入 HTTPS 地址；本机接口可用 HTTP。不要带密钥、参数或锚点。','Use HTTPS, or HTTP for a loopback endpoint. Omit credentials, query and fragment.') : t('请输入接口基础地址。','Enter the API base URL.');}
+      const provider=fields.provider.value, cli=isCli(provider);
+      const model=fields.model.value.trim(), endpoint=cli?cliEndpoints[provider]:fields.endpoint.value.trim(), problems={};
+      if(!model)problems.model=cli?t('请输入模型 ID，或填 default 使用该 CLI 默认模型。','Enter a model ID, or "default" for the CLI default model.'):t('请输入服务商提供的模型 ID。','Enter the exact model ID from your provider.');
+      if(!cli){
+        try{
+          const u=new URL(endpoint);
+          const local=['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+          if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||local&&u.protocol==='http:'))throw Error();
+        }catch{problems.endpoint=endpoint?t('请输入 HTTPS 地址；本机接口可用 HTTP。不要带密钥、参数或锚点。','Use HTTPS, or HTTP for a loopback endpoint. Omit credentials, query and fragment.') : t('请输入接口基础地址。','Enter the API base URL.');}
+      }
       const cap=(name,min,max)=>{const raw=fields.namedItem(name).value;if(!raw)return null;const n=Number(raw);if(!Number.isSafeInteger(n)||n<min||n>max)problems[name]=t('请输入有效的整数上限。','Enter a valid integer limit.');return n;};
       const context_window=cap('context_window',1024,16777216),max_output_tokens=cap('max_output_tokens',64,262144);
       if(context_window!==null&&max_output_tokens!==null&&max_output_tokens>=context_window)problems.max_output_tokens=t('最大输出必须小于上下文窗口。','Maximum output must be smaller than the context window.');
@@ -152,7 +188,7 @@
       return {model,endpoint,context_window,max_output_tokens};
     }
     ['model','endpoint','api_key','context_window','max_output_tokens'].forEach(k=>fields.namedItem(k).addEventListener('input',()=>error(k)));
-    for(const k of ['provider','endpoint','model','api_key'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.public_dns.checked=false;if(k==='endpoint')q('[data-model-dns-deployment]').hidden=true;});
+    for(const k of ['provider','endpoint','model','api_key'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.public_dns.checked=false;if(k==='endpoint')q('[data-model-dns-deployment]').hidden=true;if(k==='provider')keyState();});
     for(const k of ['provider','endpoint','model'])fields.namedItem(k).addEventListener(k==='provider'?'change':'input',()=>{fields.context_window.value='';fields.max_output_tokens.value='';});
     fields.credential.addEventListener('change',()=>{fields.public_dns.checked=false;keyState();});
     list.addEventListener('click',e=>{const b=e.target.closest('[data-model-id]');if(!busy&&b){open(b.dataset.modelId);list.querySelector('[aria-pressed=true]')?.focus();setStatus('');}});
@@ -161,11 +197,12 @@
     form.addEventListener('submit',ev=>{
       ev.preventDefault();if(!ready||busy)return;
       const v=validate();if(!v)return;
-      const mode=fields.credential.value;
+      const cli=isCli(fields.provider.value);
+      const mode=cli?'none':fields.credential.value;
       if(mode==='vault'&&vaultState!=='ready'){setStatus(t('本机加密库不可用，未保存。','The vault is unavailable; nothing was saved.'));return;}
       const api_key=['session','vault'].includes(mode)?fields.api_key.value:'';
       fields.api_key.value='';
-      void settings({action:'save',id:selected,label:fields.label.value.trim(),provider:fields.provider.value,...v,credential:fields.credential.value,api_key,public_dns:fields.public_dns.checked});
+      void settings({action:'save',id:selected,label:fields.label.value.trim(),provider:fields.provider.value,...v,credential:mode,api_key,public_dns:cli?false:fields.public_dns.checked});
     });
     q('[data-model-test]').addEventListener('click',()=>{if(active()&&!busy)void settings({action:'test',id:selected});});
     q('[data-model-default]').addEventListener('click',()=>{if(active()&&!busy)void settings({action:'select',id:selected});});

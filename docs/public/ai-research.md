@@ -99,3 +99,10 @@ docker build --network none --build-context voice_wheels=.local/voice-assets/whe
 当前 25 个工具定义包括 A 股 17、BTC 3、SEC 3、公共宏观 1、经审核公司披露证据 1。未启用或不适用于当前标的的工具不得被模型调用。SEC 历史年度、季度及公告共享同一发行人读取批次，保存证据原链接，模型请求压缩重复元数据而不丢证据编号。标准模式保持一次规划、总五工具及一次生成；深研已接入真实SDK有界Verify&Refine，最多3轮、同一5工具上限。默认自动意图识别，手动可覆盖；深研需确认。对标、预算与验收边界见 [金融研究 Agent 架构](research-agent-architecture.md)。
 
 深度研报的取证循环区分证据覆盖检查通过与预算停止：历史或结果元数据 `agent_budget.verification_ok` 为 `true`、`verification_termination` 为 `verified` 时，仅表示已取得本轮必要工具证据且未发现可比较事实冲突，并非投资结论已核验。若为 `false/stopped`，可在已取到的证据范围内生成说明，但必须保留具体停止原因、缺失来源和冲突项，不得声称证据完备；无任何有效证据时仍不启动最终模型。进行中的检查点为未确定状态，不标记成功。
+
+## 本机 CLI 模型后端（Codex / Antigravity agy / CodeBuddy）
+
+- **定位与角色**：`codex_cli`（`cli://codex`）、`agy_cli`（`cli://agy`）、`codebuddy_cli`（`cli://codebuddy`）可作为本机模型后端接入 AI 投研，经由 `qianzhi-harness`（`0.4.0.dev8`）统一编排取证规划与最终综合，复用你已完成的本机 CLI 登录态，无需单独填写 HTTP API Key（凭据来源固定为 `none`，`public_dns` 固定关闭）。模型 ID 可填 `default` 使用对应 CLI 默认模型，或填写具体模型 ID。
+- **原生宿主限定与显式开关**：默认关闭。仅在本机原生 Python 运行且显式设置 `BP_ENABLE_LOCAL_CLI_MODELS=1` 时启用；容器运行环境（检测到 `/.dockerenv`、`/run/.containerenv`、容器 cgroup 或 `BP_RUNTIME_CONTAINER=1`）始终强制拒绝（`blocked`），不向容器挂载或穿透宿主机 CLI 凭据。
+- **白名单路径与隔离执行**：可通过环境变量显式指定可执行文件绝对路径 `BP_CODEX_CLI_PATH`、`BP_AGY_CLI_PATH`、`BP_CODEBUDDY_CLI_PATH`，以及可选目录白名单 `BP_LOCAL_CLI_ALLOWED_DIRS`。仅允许对应 CLI 规范文件名，拒绝 shell 目标与任意路径。子进程以 `shell=False` 在空临时目录中非交互只读模式运行（`codex exec --sandbox read-only --ephemeral --json`、`agy -p --input-format stream-json --output-format stream-json --mode default`、`codebuddy -p --permission-mode plan`），启动前剥离全部 `BP_*` 环境变量以避免泄露本机密钥库/账户凭据，受字节与墙钟超时硬限制，超时终止进程组且不自动重试。前端接口仅返回布尔可用状态，不暴露宿主机绝对路径。
+- **用量与未验收边界**：仅记录 CLI 在结构化 JSON/NDJSON 中实际回传的整数词元用量，缺失记为未知不推算。当前仅完成离线合成假 CLI 与真实 `qianzhi-harness 0.4.0.dev8` 编排/容器拒绝回归；真实已安装 `codex`/`agy`/`codebuddy` 命令行版本、真实账号登录态、计费配额与研报质量仍需在本机原生环境单独验证。

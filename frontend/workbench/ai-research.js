@@ -196,6 +196,8 @@ window.MakeAIResearch=function(){
    EMPTY_RESPONSE:t('模型服务返回了结果，但没有可显示的正文。建议先核对用量。','The service returned a result without visible text. Check usage before resending.'),
    TRUNCATED_RESPONSE:t('模型返回的正文不完整，未作为报告保存。建议先核对用量。','The reply was incomplete and was not saved as a report. Check usage before resending.'),
    UNSUPPORTED:t('模型服务返回了无法识别的格式，未作为报告保存。','The reply format was not supported, so it was not saved as a report.'),
+   CLI_DISABLED:t('本机 CLI 模型未启用，本次未发送。原生运行需设置 BP_ENABLE_LOCAL_CLI_MODELS=1。','Local CLI models are disabled; nothing was sent. Native host runs require BP_ENABLE_LOCAL_CLI_MODELS=1.'),
+   CLI_NOT_FOUND:t('未找到配置的本机 CLI 可执行文件，本次未发送。请检查安装或白名单路径。','The local CLI executable was not found; nothing was sent. Check your installation or allowed path.'),
   };
   if(typeof code==='string'&&code.startsWith('AI_RESEARCH_MODEL_')&&Object.hasOwn(modelIssues,modelState))return modelIssues[modelState];
   if(code==='AI_RESEARCH_TURN_UNCERTAIN')return t('无法确认模型是否已处理这次请求，未再调用模型。','The model may already have processed this request. It was not replayed.');
