@@ -1,5 +1,7 @@
 # BeyondPrice 现行上下文（唯一开发入口）
 
+> 2027-01-02 dev9 候选验收：基于当前 main 完成正式 PyPI SDK 0.4.0.dev9 升级，金融取证、引用约束、预算、失败停止与重放保护保持不变。Windows CPython 3.12.12 的独立固定哈希安装通过 209 项 Python 回归、因子预算独立断言与 AAPL/MSFT 八个合成 HTTP/SSE 场景；glibc/musl 各 13 个依赖 wheel 与 39 个 SDK 源文件、许可证、RECORD 逐哈希核验。同名篡改 wheel 及实际旧 dev8 安装均被拒绝。未调用真实模型、账户或行情，未执行 dev9 镜像构建、镜像扫描或浏览器验收，不能将本次回归视为生产部署或研报质量验收。
+
 > 2027-01-02 主线回流验收：已将 `feature/harness-dev8-evidence-stop-20270101`（固定 `qianzhi-harness 0.4.0.dev8` / Git `1579d685a3522c65a0654d6c50017146ffb3324e`，PyPI wheel SHA256 `cb2fa626ac26a56c1d9a8b285d0c1d1b4b0fb1fc19c140d21d3a9ba79e108acb`）与 Docker 运行时打包漏项修复（`derivatives_cache.py`、`derivative-cache.js`）回流合入 `main`。Linux CPython 3.12 隔离验收通过 19 组 209 项离线 Python 回归（含金融 Agent 29 项）、8 个 SEC 合成 HTTP/SSE 场景、44 个 JS/CJS 语法与 76 项精度/7 项衍生品缓存纯 Node 断言、glibc/musl 双平台 13 个依赖 wheel 与 38 个 SDK 源文件逐哈希核验，以及剥离 `pip` 的只读容器 `--network none` 冒烟（`/api/v1/ready`、`capabilities.deep=true`、`/workbench/derivative-cache.js`、`entrypoint.py check`）。未验收边界：未运行 Playwright/Edge 浏览器回归、未在宿主机桥接网络下运行 `docker/verify-docker.py` 完整 Compose 重建（当前 Linux 沙箱内核缺少 `br_netfilter`）、未执行容器漏洞扫描，亦未调用真实模型、真实行情/账户或生产部署。远端历史废弃与已合入分支已清理；独立量化分支 `feat/unified-quant-platform` 未合入且继续保留。详见[金融研究 Agent 架构](research-agent-architecture.md)。
 
 > 2026-12-28 维护核对：当前正式 GitHub main 为 `817b14001c18833e3e45132fcbb150abc94acde3`，旧 dev/0.1.0-research-slice 远端分支已收口删除，不复建。当前独立候选仅补已授权 OKX_PUBLIC 的 BTC 标的档案可见“衍生品”标签页共享缓存与后台租约；正式主线、运行实例、真实模型/交易均未改动。具体边界与状态见[本地缓存与自动刷新职责](local-data-refresh.md)。其余本文中的旧提交与历史验收记录只作追溯，以本段最新事实及实际代码为准。
