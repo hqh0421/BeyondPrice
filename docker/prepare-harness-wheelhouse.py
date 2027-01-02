@@ -15,9 +15,9 @@ import sys
 import tempfile
 import zipfile
 
-SDK_SHA = "1579d685a3522c65a0654d6c50017146ffb3324e"
-SDK_WHEEL = "qianzhi_harness-0.4.0.dev8-py3-none-any.whl"
-SDK_WHEEL_SHA256 = "cb2fa626ac26a56c1d9a8b285d0c1d1b4b0fb1fc19c140d21d3a9ba79e108acb"
+SDK_SHA = "47439515ebf97c95599f4e192268123daf2e530e"
+SDK_WHEEL = "qianzhi_harness-0.4.0.dev9-py3-none-any.whl"
+SDK_WHEEL_SHA256 = "32b918a63337062b90acd5d2b10119fa57319c0185316fc02ad753f6e18bfdbc"
 LOCK = Path(__file__).with_name("harness-requirements.lock")
 
 def digest(p):
@@ -46,7 +46,7 @@ def main():
         # different artifact that happens to share its version number.
         with tempfile.TemporaryDirectory(prefix="bp-sdk-release-") as temp:
             sdk_lock=Path(temp)/"sdk.lock"
-            sdk_lock.write_text(f"qianzhi-harness==0.4.0.dev8 --hash=sha256:{SDK_WHEEL_SHA256}\n",encoding="ascii")
+            sdk_lock.write_text(f"qianzhi-harness==0.4.0.dev9 --hash=sha256:{SDK_WHEEL_SHA256}\n",encoding="ascii")
             subprocess.run([sys.executable,"-m","pip","download","--disable-pip-version-check","--no-input","--require-hashes","--no-deps","--only-binary=:all:","--platform",a.platform,"--implementation","cp","--python-version","312","--abi","cp312","--index-url","https://pypi.org/simple","-r",str(sdk_lock),"-d",str(out)],check=True)
     expected={line.split("--hash=sha256:")[1].strip() for line in lock.read_text().splitlines() if line and not line.startswith("#")}
     wheels=[p for p in out.glob("*.whl") if p.name!=SDK_WHEEL]
@@ -57,7 +57,7 @@ def main():
         raise RuntimeError("Published SDK wheel SHA256 mismatch")
     source_paths=[x for x in git(repo,"ls-tree","-r","--name-only",SDK_SHA,"src/qianzhi_harness").decode().splitlines() if x.endswith(".py")]
     with zipfile.ZipFile(sdk) as z:
-        dist="qianzhi_harness-0.4.0.dev8.dist-info/"
+        dist="qianzhi_harness-0.4.0.dev9.dist-info/"
         package_paths={x.removeprefix("src/") for x in source_paths}
         metadata_paths={dist+x for x in ("licenses/LICENSE", "METADATA", "WHEEL", "top_level.txt", "RECORD")}
         names=z.namelist();expected_paths=package_paths|metadata_paths
@@ -86,7 +86,7 @@ def main():
             'ruff>=0.7; extra == "dev"',
         }
         wheel_meta=BytesParser(policy=policy.default).parsebytes(z.read(dist+"WHEEL"))
-        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev8" or metadata["Requires-Python"]!=">=3.11"
+        if (metadata["Name"]!="qianzhi-harness" or metadata["Version"]!="0.4.0.dev9" or metadata["Requires-Python"]!=">=3.11"
                 or set(metadata.get_all("Requires-Dist", []))!=expected_requires
                 or wheel_meta["Root-Is-Purelib"]!="true" or wheel_meta.get_all("Tag",[])!=["py3-none-any"]
                 or z.read(dist+"top_level.txt")!=b"qianzhi_harness\n"):

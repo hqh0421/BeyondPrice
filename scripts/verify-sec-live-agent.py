@@ -210,7 +210,7 @@ def check():
                         assert "planner:model" in item["tool_trace"], item["tool_trace"]
                     if AGENT_MODE == "deep":
                         b=item["quality_meta"]["agent_budget"]
-                        assert b["sdk_version"]=="0.4.0.dev8" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
+                        assert b["sdk_version"]=="0.4.0.dev9" and b["rounds"]==2 and b["model_plans"]==2 and b["tools_attempted"]==3 and b["final_calls"]==1, (b,item["tool_trace"])
                         if MISSING_QUARTER:
                             assert b["missing_tools"] == ["sec_quarterly"] and not b["verification_ok"], b
                             assert b["verification_termination"] == "stopped" and b["stop"] == "unresolved_required_evidence", b
